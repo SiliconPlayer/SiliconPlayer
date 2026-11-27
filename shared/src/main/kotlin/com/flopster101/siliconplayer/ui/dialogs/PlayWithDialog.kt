@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.flopster101.siliconplayer.ui.theme.Radius
+import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.NativeBridge
@@ -123,7 +124,10 @@ internal fun PlayWithDialog(
     // The platform core is not in the native registry, so it is appended
     // last and only when the device can actually decode this file.
     val platformEnabled = remember(prefs) {
-        prefs.getBoolean(AppPreferenceKeys.PLATFORM_DOLBY_DECODER, true)
+        prefs.getBoolean(
+            AppPreferenceKeys.PLATFORM_DOLBY_DECODER,
+            AppDefaults.OutputPipeline.platformDolbyDecoder
+        )
     }
     val platformSupported = isDecoderSupportedOnCurrentPlatform(DecoderNames.PLATFORM_DOLBY)
     // Deciding this needs a header probe, so the row appears once it lands.

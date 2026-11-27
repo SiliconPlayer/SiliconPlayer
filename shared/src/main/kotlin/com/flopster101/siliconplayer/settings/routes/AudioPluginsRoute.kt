@@ -1,6 +1,7 @@
 package com.flopster101.siliconplayer
 
 import com.flopster101.siliconplayer.ui.theme.Radius
+import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.isDecoderSupportedOnCurrentPlatform
@@ -322,7 +323,10 @@ internal fun AudioPluginsRouteContent(
         val platformPrefs = LocalAppPreferences.current
         val platformEnabled = remember {
             mutableStateOf(
-                platformPrefs.getBoolean(AppPreferenceKeys.PLATFORM_DOLBY_DECODER, true)
+                platformPrefs.getBoolean(
+                    AppPreferenceKeys.PLATFORM_DOLBY_DECODER,
+                    AppDefaults.OutputPipeline.platformDolbyDecoder
+                )
             )
         }
         Spacer(modifier = Modifier.height(2.dp))

@@ -30,7 +30,7 @@ private fun audioBackendKeys(): List<TypedPrefValue> = listOf(
     boolV(AppPreferenceKeys.BIT_PERFECT_USB_AUDIO, false),
     floatV(AppPreferenceKeys.DIRECT_UAC_MANUAL_VOLUME, 1.0f),
     stringV(AppPreferenceKeys.DIRECT_UAC_VOLUME_MODE, DirectUacVolumeMode.System.storageValue),
-    boolV(AppPreferenceKeys.PLATFORM_DOLBY_DECODER, true),
+    boolV(AppPreferenceKeys.PLATFORM_DOLBY_DECODER, AppDefaults.OutputPipeline.platformDolbyDecoder),
     boolV(AppPreferenceKeys.PLATFORM_DOLBY_PARALLEL_VIS, true),
     intV(AppPreferenceKeys.PLATFORM_DOLBY_VIS_SOURCE, 0),
     boolV(AppPreferenceKeys.UAC_SETTLE_PILOT_TONE, false)

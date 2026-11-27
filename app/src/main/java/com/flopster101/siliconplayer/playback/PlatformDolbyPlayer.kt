@@ -9,6 +9,7 @@ import android.media.MediaPlayer
 import android.media.AudioAttributes
 import android.os.Handler
 import android.os.HandlerThread
+import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.BitPerfectCoordinator
 import com.flopster101.siliconplayer.NativeBridge
@@ -509,7 +510,10 @@ internal object PlatformDolbyPlayer {
             AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE
         )
         if (playWithRouting != PLAY_WITH_FORCE &&
-            !prefs.getBoolean(AppPreferenceKeys.PLATFORM_DOLBY_DECODER, true)
+            !prefs.getBoolean(
+                AppPreferenceKeys.PLATFORM_DOLBY_DECODER,
+                AppDefaults.OutputPipeline.platformDolbyDecoder
+            )
         ) {
             return false
         }
