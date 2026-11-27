@@ -441,6 +441,7 @@ void AudioEngine::releaseCurrentDecoder() {
     }
     destroyDecoderInBackground(std::move(decoder));
     refreshMetadataCacheLocked();
+    clearDecoderInfoCaches();
     cachedDurationSeconds.store(0.0);
     resetResamplerStateLocked();
     effectChain.reset();
@@ -517,6 +518,7 @@ void AudioEngine::setUrl(const char* url, const char* forcedDecoder) {
         }
         destroyDecoderInBackground(std::move(decoder));
         refreshMetadataCacheLocked();
+        clearDecoderInfoCaches();
         cachedDurationSeconds.store(0.0);
         resetResamplerStateLocked();
         effectChain.reset();
@@ -640,6 +642,7 @@ void AudioEngine::setUrl(const char* url, const char* forcedDecoder) {
         }
         cachedDurationSeconds.store(decoder->getDuration());
         refreshMetadataCacheLocked();
+        clearDecoderInfoCaches();
         resetResamplerStateLocked();
         positionSeconds.store(0.0);
         sharedAbsoluteInputPositionBaseSeconds = 0.0;

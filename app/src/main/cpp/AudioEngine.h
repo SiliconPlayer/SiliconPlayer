@@ -11,6 +11,7 @@
 #include <memory>
 #include <vector>
 #include <unordered_map>
+#include <functional>
 #include <array>
 #include <chrono>
 #include "ChannelScopeSharedState.h"
@@ -725,6 +726,30 @@ private:
     mutable std::vector<std::string> toggleChannelNamesCache;
     mutable uint64_t toggleChannelNamesCacheSerial = 0;
     mutable bool toggleChannelNamesCacheValid = false;
+    // Last good values for the decoder-specific info getters. A track info
+    // poll issues dozens of them; under contention they must all serve the
+    // same snapshot instead of mixing fresh values with blank defaults.
+    struct DecoderInfoCache {
+        mutable std::mutex mutex;
+        std::unordered_map<std::string, std::string> strings;
+        std::unordered_map<std::string, int> ints;
+        std::unordered_map<std::string, int64_t> int64s;
+        std::unordered_map<std::string, float> floats;
+        std::vector<uint8_t> channelAvailability;
+        bool channelAvailabilityValid = false;
+        uint64_t serial = 0;
+        std::chrono::steady_clock::time_point updatedAt;
+        bool valid = false;
+    };
+    mutable DecoderInfoCache decoderInfoCache;
+    std::string getCachedCoreString(const char* key, const char* infoKey);
+    std::string getCachedCoreString(const char* key, const std::function<std::string()>& read);
+    int getCachedCoreInt(const char* key, const char* infoKey, int fallback);
+    int getCachedCoreInt(const char* key, const std::function<int()>& read, int fallback = 0);
+    int64_t getCachedCoreInt64(const char* key, const char* infoKey, int64_t fallback);
+    float getCachedCoreFloat(const char* key, const char* infoKey, float fallback);
+    std::vector<uint8_t> getCachedChannelAvailability();
+    void clearDecoderInfoCaches();
     std::thread seekWorkerThread;
     std::mutex seekWorkerMutex;
     std::condition_variable seekWorkerCv;

@@ -5,7 +5,180 @@
 #include "SiliconLog.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <functional>
+
+namespace {
+constexpr auto kDecoderInfoTtl = std::chrono::milliseconds(200);
+}
+
+void AudioEngine::clearDecoderInfoCaches() {
+    std::lock_guard<std::mutex> lock(decoderInfoCache.mutex);
+    decoderInfoCache.strings.clear();
+    decoderInfoCache.ints.clear();
+    decoderInfoCache.int64s.clear();
+    decoderInfoCache.floats.clear();
+    decoderInfoCache.channelAvailability.clear();
+    decoderInfoCache.channelAvailabilityValid = false;
+    decoderInfoCache.valid = false;
+    std::lock_guard<std::mutex> namesLock(toggleChannelNamesCacheMutex);
+    toggleChannelNamesCacheValid = false;
+    toggleChannelNamesCache.clear();
+}
+
+std::string AudioEngine::getCachedCoreString(const char* key, const char* infoKey) {
+    return getCachedCoreString(key, [this, infoKey] { return decoder->getCoreStringInfo(infoKey); });
+}
+
+std::string AudioEngine::getCachedCoreString(const char* key, const std::function<std::string()>& read) {
+    const uint64_t serial = decoderSerial.load(std::memory_order_relaxed);
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        auto it = decoderInfoCache.strings.find(key);
+        if (decoderInfoCache.valid && decoderInfoCache.serial == serial &&
+            now - decoderInfoCache.updatedAt < kDecoderInfoTtl &&
+            it != decoderInfoCache.strings.end()) {
+            return it->second;
+        }
+    }
+    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
+    if (!lock.owns_lock() || !decoder) {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        auto it = decoderInfoCache.strings.find(key);
+        return it != decoderInfoCache.strings.end() ? it->second : std::string();
+    }
+    const std::string value = read();
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        decoderInfoCache.serial = serial;
+        decoderInfoCache.updatedAt = now;
+        decoderInfoCache.valid = true;
+        decoderInfoCache.strings[key] = value;
+    }
+    return value;
+}
+
+int AudioEngine::getCachedCoreInt(const char* key, const char* infoKey, int fallback) {
+    return getCachedCoreInt(key, [this, infoKey, fallback] {
+        return decoder->getCoreIntInfo(infoKey, fallback);
+    }, fallback);
+}
+
+int AudioEngine::getCachedCoreInt(const char* key, const std::function<int()>& read, int fallback) {
+    const uint64_t serial = decoderSerial.load(std::memory_order_relaxed);
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        auto it = decoderInfoCache.ints.find(key);
+        if (decoderInfoCache.valid && decoderInfoCache.serial == serial &&
+            now - decoderInfoCache.updatedAt < kDecoderInfoTtl &&
+            it != decoderInfoCache.ints.end()) {
+            return it->second;
+        }
+    }
+    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
+    if (!lock.owns_lock() || !decoder) {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        auto it = decoderInfoCache.ints.find(key);
+        return it != decoderInfoCache.ints.end() ? it->second : fallback;
+    }
+    const int value = read();
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        decoderInfoCache.serial = serial;
+        decoderInfoCache.updatedAt = now;
+        decoderInfoCache.valid = true;
+        decoderInfoCache.ints[key] = value;
+    }
+    return value;
+}
+
+int64_t AudioEngine::getCachedCoreInt64(const char* key, const char* infoKey, int64_t fallback) {
+    const uint64_t serial = decoderSerial.load(std::memory_order_relaxed);
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        auto it = decoderInfoCache.int64s.find(key);
+        if (decoderInfoCache.valid && decoderInfoCache.serial == serial &&
+            now - decoderInfoCache.updatedAt < kDecoderInfoTtl &&
+            it != decoderInfoCache.int64s.end()) {
+            return it->second;
+        }
+    }
+    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
+    if (!lock.owns_lock() || !decoder) {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        auto it = decoderInfoCache.int64s.find(key);
+        return it != decoderInfoCache.int64s.end() ? it->second : fallback;
+    }
+    const int64_t value = decoder->getCoreInt64Info(infoKey, fallback);
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        decoderInfoCache.serial = serial;
+        decoderInfoCache.updatedAt = now;
+        decoderInfoCache.valid = true;
+        decoderInfoCache.int64s[key] = value;
+    }
+    return value;
+}
+
+float AudioEngine::getCachedCoreFloat(const char* key, const char* infoKey, float fallback) {
+    const uint64_t serial = decoderSerial.load(std::memory_order_relaxed);
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        auto it = decoderInfoCache.floats.find(key);
+        if (decoderInfoCache.valid && decoderInfoCache.serial == serial &&
+            now - decoderInfoCache.updatedAt < kDecoderInfoTtl &&
+            it != decoderInfoCache.floats.end()) {
+            return it->second;
+        }
+    }
+    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
+    if (!lock.owns_lock() || !decoder) {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        auto it = decoderInfoCache.floats.find(key);
+        return it != decoderInfoCache.floats.end() ? it->second : fallback;
+    }
+    const float value = decoder->getCoreFloatInfo(infoKey, fallback);
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        decoderInfoCache.serial = serial;
+        decoderInfoCache.updatedAt = now;
+        decoderInfoCache.valid = true;
+        decoderInfoCache.floats[key] = value;
+    }
+    return value;
+}
+
+std::vector<uint8_t> AudioEngine::getCachedChannelAvailability() {
+    const uint64_t serial = decoderSerial.load(std::memory_order_relaxed);
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        if (decoderInfoCache.channelAvailabilityValid && decoderInfoCache.serial == serial &&
+            now - decoderInfoCache.updatedAt < kDecoderInfoTtl) {
+            return decoderInfoCache.channelAvailability;
+        }
+    }
+    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
+    if (!lock.owns_lock() || !decoder) {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        return decoderInfoCache.channelAvailability;
+    }
+    const std::vector<uint8_t> value = decoder->getToggleChannelAvailability();
+    {
+        std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+        decoderInfoCache.serial = serial;
+        decoderInfoCache.updatedAt = now;
+        decoderInfoCache.valid = true;
+        decoderInfoCache.channelAvailability = value;
+        decoderInfoCache.channelAvailabilityValid = true;
+    }
+    return value;
+}
 
 bool AudioEngine::consumeNaturalEndEvent() {
     return naturalEndPending.exchange(false);
@@ -113,19 +286,11 @@ std::string AudioEngine::getArtist() {
 }
 
 std::string AudioEngine::getComposer() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) {
-        return "";
-    }
-    return decoder->getComposer();
+    return getCachedCoreString("getComposer", [this] { return decoder->getComposer(); });
 }
 
 std::string AudioEngine::getGenre() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) {
-        return "";
-    }
-    return decoder->getGenre();
+    return getCachedCoreString("getGenre", [this] { return decoder->getGenre(); });
 }
 
 std::string AudioEngine::getAlbum() {
@@ -147,19 +312,11 @@ std::string AudioEngine::getAlbum() {
 }
 
 std::string AudioEngine::getYear() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) {
-        return "";
-    }
-    return decoder->getYear();
+    return getCachedCoreString("getYear", [this] { return decoder->getYear(); });
 }
 
 std::string AudioEngine::getDate() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) {
-        return "";
-    }
-    return decoder->getDate();
+    return getCachedCoreString("getDate", [this] { return decoder->getDate(); });
 }
 
 std::string AudioEngine::getCopyright() {
@@ -253,19 +410,11 @@ int AudioEngine::getDisplayChannelCount() {
 }
 
 int AudioEngine::getChannelCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) {
-        return 0;
-    }
-    return decoder->getChannelCount();
+    return getCachedCoreInt("getChannelCount", [this] { return decoder->getChannelCount(); });
 }
 
 int AudioEngine::getBitDepth() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) {
-        return 0;
-    }
-    return decoder->getBitDepth();
+    return getCachedCoreInt("getBitDepth", [this] { return decoder->getBitDepth(); });
 }
 
 std::string AudioEngine::getBitDepthLabel() {
@@ -453,255 +602,173 @@ int AudioEngine::getOutputStreamSampleRateHz() const {
 }
 
 std::string AudioEngine::getCurrentFormatLabel() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getFormatLabel();
+    return getCachedCoreString("getCurrentFormatLabel", [this] { return decoder->getFormatLabel(); });
 }
 
 std::string AudioEngine::getOpenMptModuleTypeLong() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("moduleTypeLong");
+    return getCachedCoreString("getOpenMptModuleTypeLong", "moduleTypeLong");
 }
 
 std::string AudioEngine::getOpenMptTracker() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("tracker");
+    return getCachedCoreString("getOpenMptTracker", "tracker");
 }
 
 std::string AudioEngine::getOpenMptSongMessage() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("songMessage");
+    return getCachedCoreString("getOpenMptSongMessage", "songMessage");
 }
 
 int AudioEngine::getOpenMptOrderCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("orderCount", 0);
+    return getCachedCoreInt("getOpenMptOrderCount", "orderCount", 0);
 }
 
 int AudioEngine::getOpenMptPatternCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("patternCount", 0);
+    return getCachedCoreInt("getOpenMptPatternCount", "patternCount", 0);
 }
 
 int AudioEngine::getOpenMptInstrumentCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("instrumentCount", 0);
+    return getCachedCoreInt("getOpenMptInstrumentCount", "instrumentCount", 0);
 }
 
 int AudioEngine::getOpenMptSampleCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("sampleCount", 0);
+    return getCachedCoreInt("getOpenMptSampleCount", "sampleCount", 0);
 }
 
 std::string AudioEngine::getOpenMptInstrumentNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("instrumentNames");
+    return getCachedCoreString("getOpenMptInstrumentNames", "instrumentNames");
 }
 
 std::string AudioEngine::getOpenMptSampleNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sampleNames");
+    return getCachedCoreString("getOpenMptSampleNames", "sampleNames");
 }
 
 std::string AudioEngine::getXmpInstrumentNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("instrumentNames");
+    return getCachedCoreString("getXmpInstrumentNames", "instrumentNames");
 }
 
 std::string AudioEngine::getXmpSampleNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sampleNames");
+    return getCachedCoreString("getXmpSampleNames", "sampleNames");
 }
 
 std::string AudioEngine::getXmpFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("moduleTypeLong");
+    return getCachedCoreString("getXmpFormatName", "moduleTypeLong");
 }
 
 int AudioEngine::getUfmodInfo(const std::string& name) {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo(name.c_str(), 0);
+    return getCachedCoreInt(name.c_str(), [this, &name] {
+        return decoder->getCoreIntInfo(name.c_str(), 0);
+    });
 }
 
 std::string AudioEngine::getXmpSongMessage() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("songMessage");
+    return getCachedCoreString("getXmpSongMessage", "songMessage");
 }
 
 std::string AudioEngine::getXmpModuleMd5() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("moduleMd5");
+    return getCachedCoreString("getXmpModuleMd5", "moduleMd5");
 }
 
 std::string AudioEngine::getXmpMixerName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("mixerName");
+    return getCachedCoreString("getXmpMixerName", "mixerName");
 }
 
 int AudioEngine::getXmpChannelCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("channelCount", 0);
+    return getCachedCoreInt("getXmpChannelCount", "channelCount", 0);
 }
 
 int AudioEngine::getXmpOrderCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("orderCount", 0);
+    return getCachedCoreInt("getXmpOrderCount", "orderCount", 0);
 }
 
 int AudioEngine::getXmpPatternCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("patternCount", 0);
+    return getCachedCoreInt("getXmpPatternCount", "patternCount", 0);
 }
 
 int AudioEngine::getXmpTrackCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("trackCount", 0);
+    return getCachedCoreInt("getXmpTrackCount", "trackCount", 0);
 }
 
 int AudioEngine::getXmpInstrumentCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("instrumentCount", 0);
+    return getCachedCoreInt("getXmpInstrumentCount", "instrumentCount", 0);
 }
 
 int AudioEngine::getXmpSampleCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("sampleCount", 0);
+    return getCachedCoreInt("getXmpSampleCount", "sampleCount", 0);
 }
 
 int AudioEngine::getXmpInitialSpeed() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("initialSpeed", 0);
+    return getCachedCoreInt("getXmpInitialSpeed", "initialSpeed", 0);
 }
 
 int AudioEngine::getXmpInitialBpm() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("initialBpm", 0);
+    return getCachedCoreInt("getXmpInitialBpm", "initialBpm", 0);
 }
 
 int AudioEngine::getXmpRestartPosition() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("restartPosition", 0);
+    return getCachedCoreInt("getXmpRestartPosition", "restartPosition", 0);
 }
 
 int AudioEngine::getXmpCurrentOrder() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentOrder", 0);
+    return getCachedCoreInt("getXmpCurrentOrder", "currentOrder", 0);
 }
 
 int AudioEngine::getXmpCurrentPattern() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentPattern", 0);
+    return getCachedCoreInt("getXmpCurrentPattern", "currentPattern", 0);
 }
 
 int AudioEngine::getXmpCurrentRow() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentRow", 0);
+    return getCachedCoreInt("getXmpCurrentRow", "currentRow", 0);
 }
 
 int AudioEngine::getXmpCurrentTick() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentTick", 0);
+    return getCachedCoreInt("getXmpCurrentTick", "currentTick", 0);
 }
 
 int AudioEngine::getXmpCurrentSpeed() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentSpeed", 0);
+    return getCachedCoreInt("getXmpCurrentSpeed", "currentSpeed", 0);
 }
 
 int AudioEngine::getXmpCurrentBpm() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentBpm", 0);
+    return getCachedCoreInt("getXmpCurrentBpm", "currentBpm", 0);
 }
 
 int AudioEngine::getXmpLoopCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("loopCount", 0);
+    return getCachedCoreInt("getXmpLoopCount", "loopCount", 0);
 }
 
 std::string AudioEngine::getAyflyFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("formatName");
+    return getCachedCoreString("getAyflyFormatName", "formatName");
 }
 
 std::string AudioEngine::getAyflyChipName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("chipName");
+    return getCachedCoreString("getAyflyChipName", "chipName");
 }
 
 std::string AudioEngine::getAyflyPlayerName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("playerName");
+    return getCachedCoreString("getAyflyPlayerName", "playerName");
 }
 
 std::string AudioEngine::getAyflyMixerName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("mixerName");
+    return getCachedCoreString("getAyflyMixerName", "mixerName");
 }
 
 int AudioEngine::getAyflyChannelCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("channelCount", 0);
+    return getCachedCoreInt("getAyflyChannelCount", "channelCount", 0);
 }
 
 int AudioEngine::getAyflyLoopPointMs() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("loopPointMs", 0);
+    return getCachedCoreInt("getAyflyLoopPointMs", "loopPointMs", 0);
 }
 
 int AudioEngine::getAyflySubsongCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("subsongCount", 0);
+    return getCachedCoreInt("getAyflySubsongCount", "subsongCount", 0);
 }
 
 int AudioEngine::getAyflyCurrentSubsong() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentSubsong", 0);
+    return getCachedCoreInt("getAyflyCurrentSubsong", "currentSubsong", 0);
 }
 
 int AudioEngine::getAyflyInterruptHz() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("interruptHz", 0);
+    return getCachedCoreInt("getAyflyInterruptHz", "interruptHz", 0);
 }
 
 std::vector<float> AudioEngine::getOpenMptChannelVuLevels() {
@@ -1101,334 +1168,239 @@ std::vector<std::string> AudioEngine::getDecoderToggleChannelNames() {
         return names;
     }
     std::lock_guard<std::mutex> cacheLock(toggleChannelNamesCacheMutex);
-    if (toggleChannelNamesCacheValid && toggleChannelNamesCacheSerial == serial) {
-        return toggleChannelNamesCache;
-    }
+    // Seeks bump the serial without changing the channel layout, so a stale
+    // name list is still better than an empty one. Decoder installs clear it.
+    if (toggleChannelNamesCacheValid) return toggleChannelNamesCache;
     return {};
 }
 
 std::vector<uint8_t> AudioEngine::getDecoderToggleChannelAvailability() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return {};
-    return decoder->getToggleChannelAvailability();
+    return getCachedChannelAvailability();
 }
 
 void AudioEngine::setDecoderToggleChannelMuted(int channelIndex, bool enabled) {
     std::lock_guard<std::mutex> lock(decoderMutex);
     if (!decoder) return;
     decoder->setToggleChannelMuted(channelIndex, enabled);
+    std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+    decoderInfoCache.ints["toggleMute:" + std::to_string(channelIndex)] = enabled ? 1 : 0;
 }
 
 bool AudioEngine::getDecoderToggleChannelMuted(int channelIndex) {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getToggleChannelMuted(channelIndex);
+    const std::string key = "toggleMute:" + std::to_string(channelIndex);
+    return getCachedCoreInt(key.c_str(), [this, channelIndex] {
+        return decoder->getToggleChannelMuted(channelIndex) ? 1 : 0;
+    }) != 0;
 }
 
 void AudioEngine::clearDecoderToggleChannelMutes() {
     std::lock_guard<std::mutex> lock(decoderMutex);
     if (!decoder) return;
     decoder->clearToggleChannelMutes();
+    std::lock_guard<std::mutex> cacheLock(decoderInfoCache.mutex);
+    for (auto& entry : decoderInfoCache.ints) {
+        if (entry.first.rfind("toggleMute:", 0) == 0) entry.second = 0;
+    }
 }
 
 std::string AudioEngine::getVgmGameName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("gameName");
+    return getCachedCoreString("getVgmGameName", "gameName");
 }
 
 std::string AudioEngine::getVgmSystemName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("systemName");
+    return getCachedCoreString("getVgmSystemName", "systemName");
 }
 
 std::string AudioEngine::getVgmReleaseDate() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("releaseDate");
+    return getCachedCoreString("getVgmReleaseDate", "releaseDate");
 }
 
 std::string AudioEngine::getVgmEncodedBy() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("encodedBy");
+    return getCachedCoreString("getVgmEncodedBy", "encodedBy");
 }
 
 std::string AudioEngine::getVgmNotes() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("notes");
+    return getCachedCoreString("getVgmNotes", "notes");
 }
 
 std::string AudioEngine::getVgmFileVersion() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("fileVersion");
+    return getCachedCoreString("getVgmFileVersion", "fileVersion");
 }
 
 int AudioEngine::getVgmDeviceCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("deviceCount", 0);
+    return getCachedCoreInt("getVgmDeviceCount", "deviceCount", 0);
 }
 
 std::string AudioEngine::getVgmUsedChipList() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("usedChipList");
+    return getCachedCoreString("getVgmUsedChipList", "usedChipList");
 }
 
 bool AudioEngine::getVgmHasLoopPoint() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("hasLoopPoint", 0) != 0;
+    return getCachedCoreInt("getVgmHasLoopPoint", "hasLoopPoint", 0) != 0;
 }
 
 std::string AudioEngine::getFfmpegCodecName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("codecName");
+    return getCachedCoreString("getFfmpegCodecName", "codecName");
 }
 
 std::string AudioEngine::getFfmpegContainerName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("containerName");
+    return getCachedCoreString("getFfmpegContainerName", "containerName");
 }
 
 std::string AudioEngine::getFfmpegSampleFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sampleFormatName");
+    return getCachedCoreString("getFfmpegSampleFormatName", "sampleFormatName");
 }
 
 std::string AudioEngine::getFfmpegChannelLayoutName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("channelLayoutName");
+    return getCachedCoreString("getFfmpegChannelLayoutName", "channelLayoutName");
 }
 
 std::string AudioEngine::getFfmpegEncoderName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("encoderName");
+    return getCachedCoreString("getFfmpegEncoderName", "encoderName");
 }
 
 std::string AudioEngine::getGmeSystemName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("systemName");
+    return getCachedCoreString("getGmeSystemName", "systemName");
 }
 
 std::string AudioEngine::getGmeGameName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("gameName");
+    return getCachedCoreString("getGmeGameName", "gameName");
 }
 
 std::string AudioEngine::getGmeCopyright() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("copyright");
+    return getCachedCoreString("getGmeCopyright", "copyright");
 }
 
 std::string AudioEngine::getGmeComment() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("comment");
+    return getCachedCoreString("getGmeComment", "comment");
 }
 
 std::string AudioEngine::getGmeDumper() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("dumper");
+    return getCachedCoreString("getGmeDumper", "dumper");
 }
 
 int AudioEngine::getGmeTrackCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("trackCount", 0);
+    return getCachedCoreInt("getGmeTrackCount", "trackCount", 0);
 }
 
 int AudioEngine::getGmeVoiceCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("voiceCount", 0);
+    return getCachedCoreInt("getGmeVoiceCount", "voiceCount", 0);
 }
 
 bool AudioEngine::getGmeHasLoopPoint() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("hasLoopPoint", 0) != 0;
+    return getCachedCoreInt("getGmeHasLoopPoint", "hasLoopPoint", 0) != 0;
 }
 
 int AudioEngine::getGmeLoopStartMs() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("loopStartMs", -1);
+    return getCachedCoreInt("getGmeLoopStartMs", "loopStartMs", -1);
 }
 
 int AudioEngine::getGmeLoopLengthMs() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("loopLengthMs", -1);
+    return getCachedCoreInt("getGmeLoopLengthMs", "loopLengthMs", -1);
 }
 
 std::string AudioEngine::getLazyUsf2GameName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("gameName");
+    return getCachedCoreString("getLazyUsf2GameName", "gameName");
 }
 
 std::string AudioEngine::getLazyUsf2Copyright() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("copyright");
+    return getCachedCoreString("getLazyUsf2Copyright", "copyright");
 }
 
 std::string AudioEngine::getLazyUsf2Year() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("year");
+    return getCachedCoreString("getLazyUsf2Year", "year");
 }
 
 std::string AudioEngine::getLazyUsf2UsfBy() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("usfBy");
+    return getCachedCoreString("getLazyUsf2UsfBy", "usfBy");
 }
 
 std::string AudioEngine::getLazyUsf2LengthTag() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("lengthTag");
+    return getCachedCoreString("getLazyUsf2LengthTag", "lengthTag");
 }
 
 std::string AudioEngine::getLazyUsf2FadeTag() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("fadeTag");
+    return getCachedCoreString("getLazyUsf2FadeTag", "fadeTag");
 }
 
 bool AudioEngine::getLazyUsf2EnableCompare() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("enableCompare", 0) != 0;
+    return getCachedCoreInt("getLazyUsf2EnableCompare", "enableCompare", 0) != 0;
 }
 
 bool AudioEngine::getLazyUsf2EnableFifoFull() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("enableFifoFull", 0) != 0;
+    return getCachedCoreInt("getLazyUsf2EnableFifoFull", "enableFifoFull", 0) != 0;
 }
 
 std::string AudioEngine::getVio2sfGameName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("gameName");
+    return getCachedCoreString("getVio2sfGameName", "gameName");
 }
 
 std::string AudioEngine::getVio2sfCopyright() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("copyright");
+    return getCachedCoreString("getVio2sfCopyright", "copyright");
 }
 
 std::string AudioEngine::getVio2sfYear() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("year");
+    return getCachedCoreString("getVio2sfYear", "year");
 }
 
 std::string AudioEngine::getVio2sfComment() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("comment");
+    return getCachedCoreString("getVio2sfComment", "comment");
 }
 
 std::string AudioEngine::getVio2sfLengthTag() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("lengthTag");
+    return getCachedCoreString("getVio2sfLengthTag", "lengthTag");
 }
 
 std::string AudioEngine::getVio2sfFadeTag() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("fadeTag");
+    return getCachedCoreString("getVio2sfFadeTag", "fadeTag");
 }
 
 std::string AudioEngine::getLibupseGameName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("gameName");
+    return getCachedCoreString("getLibupseGameName", "gameName");
 }
 
 std::string AudioEngine::getLibupseCopyright() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("copyright");
+    return getCachedCoreString("getLibupseCopyright", "copyright");
 }
 
 std::string AudioEngine::getLibupseYear() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("year");
+    return getCachedCoreString("getLibupseYear", "year");
 }
 
 std::string AudioEngine::getLibupseComment() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("comment");
+    return getCachedCoreString("getLibupseComment", "comment");
 }
 
 std::string AudioEngine::getLibupseLengthTag() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("lengthTag");
+    return getCachedCoreString("getLibupseLengthTag", "lengthTag");
 }
 
 std::string AudioEngine::getLibupseFadeTag() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("fadeTag");
+    return getCachedCoreString("getLibupseFadeTag", "fadeTag");
 }
 
 std::string AudioEngine::getViogsfGameName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("gameName");
+    return getCachedCoreString("getViogsfGameName", "gameName");
 }
 
 std::string AudioEngine::getViogsfCopyright() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("copyright");
+    return getCachedCoreString("getViogsfCopyright", "copyright");
 }
 
 std::string AudioEngine::getViogsfYear() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("year");
+    return getCachedCoreString("getViogsfYear", "year");
 }
 
 std::string AudioEngine::getViogsfComment() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("comment");
+    return getCachedCoreString("getViogsfComment", "comment");
 }
 
 std::string AudioEngine::getViogsfLengthTag() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("lengthTag");
+    return getCachedCoreString("getViogsfLengthTag", "lengthTag");
 }
 
 std::string AudioEngine::getViogsfFadeTag() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("fadeTag");
+    return getCachedCoreString("getViogsfFadeTag", "fadeTag");
 }
 
 std::string AudioEngine::getNezplugppCopyright() {
@@ -1522,625 +1494,417 @@ std::string AudioEngine::getNezplugppSubtuneInfo() {
 }
 
 std::string AudioEngine::getSidFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidFormatName");
+    return getCachedCoreString("getSidFormatName", "sidFormatName");
 }
 
 std::string AudioEngine::getSidClockName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidClockName");
+    return getCachedCoreString("getSidClockName", "sidClockName");
 }
 
 std::string AudioEngine::getSidSpeedName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidSpeedName");
+    return getCachedCoreString("getSidSpeedName", "sidSpeedName");
 }
 
 std::string AudioEngine::getSidCompatibilityName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidCompatibilityName");
+    return getCachedCoreString("getSidCompatibilityName", "sidCompatibilityName");
 }
 
 std::string AudioEngine::getSidBackendName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidBackendName");
+    return getCachedCoreString("getSidBackendName", "sidBackendName");
 }
 
 int AudioEngine::getSidChipCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("sidChipCount", 0);
+    return getCachedCoreInt("getSidChipCount", "sidChipCount", 0);
 }
 
 std::string AudioEngine::getSidModelSummary() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidModelSummary");
+    return getCachedCoreString("getSidModelSummary", "sidModelSummary");
 }
 
 std::string AudioEngine::getSidCurrentModelSummary() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidCurrentModelSummary");
+    return getCachedCoreString("getSidCurrentModelSummary", "sidCurrentModelSummary");
 }
 
 std::string AudioEngine::getSidBaseAddressSummary() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidBaseAddressSummary");
+    return getCachedCoreString("getSidBaseAddressSummary", "sidBaseAddressSummary");
 }
 
 std::string AudioEngine::getSidCommentSummary() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sidCommentSummary");
+    return getCachedCoreString("getSidCommentSummary", "sidCommentSummary");
 }
 
 std::string AudioEngine::getSc68FormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("formatName");
+    return getCachedCoreString("getSc68FormatName", "formatName");
 }
 
 std::string AudioEngine::getSc68HardwareName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("hardwareName");
+    return getCachedCoreString("getSc68HardwareName", "hardwareName");
 }
 
 std::string AudioEngine::getSc68PlatformName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("platformName");
+    return getCachedCoreString("getSc68PlatformName", "platformName");
 }
 
 std::string AudioEngine::getSc68ReplayName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("replayName");
+    return getCachedCoreString("getSc68ReplayName", "replayName");
 }
 
 int AudioEngine::getSc68ReplayRateHz() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("replayRateHz", 0);
+    return getCachedCoreInt("getSc68ReplayRateHz", "replayRateHz", 0);
 }
 
 int AudioEngine::getSc68TrackCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("trackCount", 0);
+    return getCachedCoreInt("getSc68TrackCount", "trackCount", 0);
 }
 
 std::string AudioEngine::getSc68AlbumName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("albumName");
+    return getCachedCoreString("getSc68AlbumName", "albumName");
 }
 
 std::string AudioEngine::getSc68Year() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("year");
+    return getCachedCoreString("getSc68Year", "year");
 }
 
 std::string AudioEngine::getSc68Ripper() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("ripper");
+    return getCachedCoreString("getSc68Ripper", "ripper");
 }
 
 std::string AudioEngine::getSc68Converter() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("converter");
+    return getCachedCoreString("getSc68Converter", "converter");
 }
 
 std::string AudioEngine::getSc68Timer() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("timer");
+    return getCachedCoreString("getSc68Timer", "timer");
 }
 
 bool AudioEngine::getSc68CanAsid() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("canAsid", 0) != 0;
+    return getCachedCoreInt("getSc68CanAsid", "canAsid", 0) != 0;
 }
 
 bool AudioEngine::getSc68UsesYm() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("usesYm", 0) != 0;
+    return getCachedCoreInt("getSc68UsesYm", "usesYm", 0) != 0;
 }
 
 bool AudioEngine::getSc68UsesSte() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("usesSte", 0) != 0;
+    return getCachedCoreInt("getSc68UsesSte", "usesSte", 0) != 0;
 }
 
 bool AudioEngine::getSc68UsesAmiga() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("usesAmiga", 0) != 0;
+    return getCachedCoreInt("getSc68UsesAmiga", "usesAmiga", 0) != 0;
 }
 
 std::string AudioEngine::getAdplugDescription() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("description");
+    return getCachedCoreString("getAdplugDescription", "description");
 }
 
 int AudioEngine::getAdplugPatternCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("patternCount", 0);
+    return getCachedCoreInt("getAdplugPatternCount", "patternCount", 0);
 }
 
 int AudioEngine::getAdplugCurrentPattern() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentPattern", 0);
+    return getCachedCoreInt("getAdplugCurrentPattern", "currentPattern", 0);
 }
 
 int AudioEngine::getAdplugOrderCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("orderCount", 0);
+    return getCachedCoreInt("getAdplugOrderCount", "orderCount", 0);
 }
 
 int AudioEngine::getAdplugCurrentOrder() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentOrder", 0);
+    return getCachedCoreInt("getAdplugCurrentOrder", "currentOrder", 0);
 }
 
 int AudioEngine::getAdplugCurrentRow() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentRow", 0);
+    return getCachedCoreInt("getAdplugCurrentRow", "currentRow", 0);
 }
 
 int AudioEngine::getAdplugCurrentSpeed() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentSpeed", 0);
+    return getCachedCoreInt("getAdplugCurrentSpeed", "currentSpeed", 0);
 }
 
 int AudioEngine::getAdplugInstrumentCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("instrumentCount", 0);
+    return getCachedCoreInt("getAdplugInstrumentCount", "instrumentCount", 0);
 }
 
 std::string AudioEngine::getAdplugInstrumentNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("instrumentNames");
+    return getCachedCoreString("getAdplugInstrumentNames", "instrumentNames");
 }
 
 std::string AudioEngine::getHivelyFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("formatName");
+    return getCachedCoreString("getHivelyFormatName", "formatName");
 }
 
 int AudioEngine::getHivelyFormatVersion() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("formatVersion", 0);
+    return getCachedCoreInt("getHivelyFormatVersion", "formatVersion", 0);
 }
 
 int AudioEngine::getHivelyPositionCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("positionCount", 0);
+    return getCachedCoreInt("getHivelyPositionCount", "positionCount", 0);
 }
 
 int AudioEngine::getHivelyRestartPosition() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("restartPosition", -1);
+    return getCachedCoreInt("getHivelyRestartPosition", "restartPosition", -1);
 }
 
 int AudioEngine::getHivelyTrackLengthRows() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("trackLengthRows", 0);
+    return getCachedCoreInt("getHivelyTrackLengthRows", "trackLengthRows", 0);
 }
 
 int AudioEngine::getHivelyTrackCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("trackCount", 0);
+    return getCachedCoreInt("getHivelyTrackCount", "trackCount", 0);
 }
 
 int AudioEngine::getHivelyInstrumentCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("instrumentCount", 0);
+    return getCachedCoreInt("getHivelyInstrumentCount", "instrumentCount", 0);
 }
 
 int AudioEngine::getHivelySpeedMultiplier() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("speedMultiplier", 0);
+    return getCachedCoreInt("getHivelySpeedMultiplier", "speedMultiplier", 0);
 }
 
 int AudioEngine::getHivelyCurrentPosition() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("currentPosition", -1);
+    return getCachedCoreInt("getHivelyCurrentPosition", "currentPosition", -1);
 }
 
 int AudioEngine::getHivelyCurrentRow() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("currentRow", -1);
+    return getCachedCoreInt("getHivelyCurrentRow", "currentRow", -1);
 }
 
 int AudioEngine::getHivelyCurrentTempo() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentTempo", 0);
+    return getCachedCoreInt("getHivelyCurrentTempo", "currentTempo", 0);
 }
 
 int AudioEngine::getHivelyMixGainPercent() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("mixGainPercent", 0);
+    return getCachedCoreInt("getHivelyMixGainPercent", "mixGainPercent", 0);
 }
 
 std::string AudioEngine::getHivelyInstrumentNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("instrumentNames");
+    return getCachedCoreString("getHivelyInstrumentNames", "instrumentNames");
 }
 
 std::string AudioEngine::getKlystrackFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("formatName");
+    return getCachedCoreString("getKlystrackFormatName", "formatName");
 }
 
 int AudioEngine::getKlystrackTrackCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("trackCount", 0);
+    return getCachedCoreInt("getKlystrackTrackCount", "trackCount", 0);
 }
 
 int AudioEngine::getKlystrackInstrumentCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("instrumentCount", 0);
+    return getCachedCoreInt("getKlystrackInstrumentCount", "instrumentCount", 0);
 }
 
 int AudioEngine::getKlystrackSongLengthRows() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("songLengthRows", 0);
+    return getCachedCoreInt("getKlystrackSongLengthRows", "songLengthRows", 0);
 }
 
 int AudioEngine::getKlystrackCurrentRow() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("currentRow", -1);
+    return getCachedCoreInt("getKlystrackCurrentRow", "currentRow", -1);
 }
 
 std::string AudioEngine::getKlystrackInstrumentNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("instrumentNames");
+    return getCachedCoreString("getKlystrackInstrumentNames", "instrumentNames");
 }
 
 std::string AudioEngine::getDnfamitrackerInstrumentNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("instrumentNames");
+    return getCachedCoreString("getDnfamitrackerInstrumentNames", "instrumentNames");
 }
 
 std::string AudioEngine::getDnfamitrackerSampleNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sampleNames");
+    return getCachedCoreString("getDnfamitrackerSampleNames", "sampleNames");
 }
 
 std::string AudioEngine::getDnfamitrackerFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("formatName");
+    return getCachedCoreString("getDnfamitrackerFormatName", "formatName");
 }
 
 std::string AudioEngine::getDnfamitrackerSystemName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("systemName");
+    return getCachedCoreString("getDnfamitrackerSystemName", "systemName");
 }
 
 std::string AudioEngine::getDnfamitrackerExpansionChips() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("expansionChips");
+    return getCachedCoreString("getDnfamitrackerExpansionChips", "expansionChips");
 }
 
 std::string AudioEngine::getDnfamitrackerCurrentSongTitle() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("currentSongTitle");
+    return getCachedCoreString("getDnfamitrackerCurrentSongTitle", "currentSongTitle");
 }
 
 int AudioEngine::getDnfamitrackerSongChannelCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("songChannelCount", 0);
+    return getCachedCoreInt("getDnfamitrackerSongChannelCount", "songChannelCount", 0);
 }
 
 int AudioEngine::getDnfamitrackerSongCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("songCount", 0);
+    return getCachedCoreInt("getDnfamitrackerSongCount", "songCount", 0);
 }
 
 int AudioEngine::getDnfamitrackerFrameCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("frameCount", 0);
+    return getCachedCoreInt("getDnfamitrackerFrameCount", "frameCount", 0);
 }
 
 int AudioEngine::getDnfamitrackerRowsPerPattern() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("rowsPerPattern", 0);
+    return getCachedCoreInt("getDnfamitrackerRowsPerPattern", "rowsPerPattern", 0);
 }
 
 int AudioEngine::getDnfamitrackerSongSpeed() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("songSpeed", 0);
+    return getCachedCoreInt("getDnfamitrackerSongSpeed", "songSpeed", 0);
 }
 
 int AudioEngine::getDnfamitrackerSongTempo() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("songTempo", 0);
+    return getCachedCoreInt("getDnfamitrackerSongTempo", "songTempo", 0);
 }
 
 int AudioEngine::getDnfamitrackerCurrentFrame() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("currentFrame", -1);
+    return getCachedCoreInt("getDnfamitrackerCurrentFrame", "currentFrame", -1);
 }
 
 int AudioEngine::getDnfamitrackerCurrentRow() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("currentRow", -1);
+    return getCachedCoreInt("getDnfamitrackerCurrentRow", "currentRow", -1);
 }
 
 std::string AudioEngine::getFurnaceInstrumentNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("instrumentNames");
+    return getCachedCoreString("getFurnaceInstrumentNames", "instrumentNames");
 }
 
 std::string AudioEngine::getFurnaceSampleNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("sampleNames");
+    return getCachedCoreString("getFurnaceSampleNames", "sampleNames");
 }
 
 std::string AudioEngine::getFurnaceFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("formatName");
+    return getCachedCoreString("getFurnaceFormatName", "formatName");
 }
 
 int AudioEngine::getFurnaceSongVersion() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("songVersion", 0);
+    return getCachedCoreInt("getFurnaceSongVersion", "songVersion", 0);
 }
 
 std::string AudioEngine::getFurnaceSystemName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("systemName");
+    return getCachedCoreString("getFurnaceSystemName", "systemName");
 }
 
 std::string AudioEngine::getFurnaceSystemNames() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("systemNames");
+    return getCachedCoreString("getFurnaceSystemNames", "systemNames");
 }
 
 int AudioEngine::getFurnaceSystemCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("systemCount", 0);
+    return getCachedCoreInt("getFurnaceSystemCount", "systemCount", 0);
 }
 
 int AudioEngine::getFurnaceSongChannelCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("songChannelCount", 0);
+    return getCachedCoreInt("getFurnaceSongChannelCount", "songChannelCount", 0);
 }
 
 int AudioEngine::getFurnaceInstrumentCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("instrumentCount", 0);
+    return getCachedCoreInt("getFurnaceInstrumentCount", "instrumentCount", 0);
 }
 
 int AudioEngine::getFurnaceWavetableCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("wavetableCount", 0);
+    return getCachedCoreInt("getFurnaceWavetableCount", "wavetableCount", 0);
 }
 
 int AudioEngine::getFurnaceSampleCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("sampleCount", 0);
+    return getCachedCoreInt("getFurnaceSampleCount", "sampleCount", 0);
 }
 
 int AudioEngine::getFurnaceOrderCount() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("orderCount", 0);
+    return getCachedCoreInt("getFurnaceOrderCount", "orderCount", 0);
 }
 
 int AudioEngine::getFurnaceRowsPerPattern() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("rowsPerPattern", 0);
+    return getCachedCoreInt("getFurnaceRowsPerPattern", "rowsPerPattern", 0);
 }
 
 int AudioEngine::getFurnaceCurrentOrder() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("currentOrder", -1);
+    return getCachedCoreInt("getFurnaceCurrentOrder", "currentOrder", -1);
 }
 
 int AudioEngine::getFurnaceCurrentRow() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("currentRow", -1);
+    return getCachedCoreInt("getFurnaceCurrentRow", "currentRow", -1);
 }
 
 int AudioEngine::getFurnaceCurrentTick() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return -1;
-    return decoder->getCoreIntInfo("currentTick", -1);
+    return getCachedCoreInt("getFurnaceCurrentTick", "currentTick", -1);
 }
 
 int AudioEngine::getFurnaceCurrentSpeed() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentSpeed", 0);
+    return getCachedCoreInt("getFurnaceCurrentSpeed", "currentSpeed", 0);
 }
 
 int AudioEngine::getFurnaceGrooveLength() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("grooveLength", 0);
+    return getCachedCoreInt("getFurnaceGrooveLength", "grooveLength", 0);
 }
 
 float AudioEngine::getFurnaceCurrentHz() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0.0f;
-    return decoder->getCoreFloatInfo("currentHz", 0.0f);
+    return getCachedCoreFloat("getFurnaceCurrentHz", "currentHz", 0.0f);
 }
 
 std::string AudioEngine::getUadeFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("formatName");
+    return getCachedCoreString("getUadeFormatName", "formatName");
 }
 
 std::string AudioEngine::getUadeModuleName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("moduleName");
+    return getCachedCoreString("getUadeModuleName", "moduleName");
 }
 
 std::string AudioEngine::getUadePlayerName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("playerName");
+    return getCachedCoreString("getUadePlayerName", "playerName");
 }
 
 std::string AudioEngine::getUadeModuleFileName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("moduleFileName");
+    return getCachedCoreString("getUadeModuleFileName", "moduleFileName");
 }
 
 std::string AudioEngine::getUadePlayerFileName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("playerFileName");
+    return getCachedCoreString("getUadePlayerFileName", "playerFileName");
 }
 
 std::string AudioEngine::getUadeModuleMd5() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("moduleMd5");
+    return getCachedCoreString("getUadeModuleMd5", "moduleMd5");
 }
 
 std::string AudioEngine::getUadeDetectionExtension() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("detectionExtension");
+    return getCachedCoreString("getUadeDetectionExtension", "detectionExtension");
 }
 
 std::string AudioEngine::getUadeDetectedFormatName() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("detectedFormatName");
+    return getCachedCoreString("getUadeDetectedFormatName", "detectedFormatName");
 }
 
 std::string AudioEngine::getUadeDetectedFormatVersion() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return "";
-    return decoder->getCoreStringInfo("detectedFormatVersion");
+    return getCachedCoreString("getUadeDetectedFormatVersion", "detectedFormatVersion");
 }
 
 bool AudioEngine::getUadeDetectionByContent() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("detectionByContent", 0) != 0;
+    return getCachedCoreInt("getUadeDetectionByContent", "detectionByContent", 0) != 0;
 }
 
 bool AudioEngine::getUadeDetectionIsCustom() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return false;
-    return decoder->getCoreIntInfo("detectionIsCustom", 0) != 0;
+    return getCachedCoreInt("getUadeDetectionIsCustom", "detectionIsCustom", 0) != 0;
 }
 
 int AudioEngine::getUadeSubsongMin() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("subsongMin", 0);
+    return getCachedCoreInt("getUadeSubsongMin", "subsongMin", 0);
 }
 
 int AudioEngine::getUadeSubsongMax() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("subsongMax", 0);
+    return getCachedCoreInt("getUadeSubsongMax", "subsongMax", 0);
 }
 
 int AudioEngine::getUadeSubsongDefault() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("subsongDefault", 0);
+    return getCachedCoreInt("getUadeSubsongDefault", "subsongDefault", 0);
 }
 
 int AudioEngine::getUadeCurrentSubsong() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreIntInfo("currentSubsong", 0);
+    return getCachedCoreInt("getUadeCurrentSubsong", "currentSubsong", 0);
 }
 
 int64_t AudioEngine::getUadeModuleBytes() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreInt64Info("moduleBytes", 0);
+    return getCachedCoreInt64("getUadeModuleBytes", "moduleBytes", 0);
 }
 
 int64_t AudioEngine::getUadeSongBytes() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreInt64Info("songBytes", 0);
+    return getCachedCoreInt64("getUadeSongBytes", "songBytes", 0);
 }
 
 int64_t AudioEngine::getUadeSubsongBytes() {
-    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
-    if (!lock.owns_lock() || !decoder) return 0;
-    return decoder->getCoreInt64Info("subsongBytes", 0);
+    return getCachedCoreInt64("getUadeSubsongBytes", "subsongBytes", 0);
 }
