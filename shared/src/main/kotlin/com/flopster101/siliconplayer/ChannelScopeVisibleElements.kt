@@ -45,6 +45,7 @@ private fun channelScopeDecoderNameForCoreId(coreId: String): String? {
         "klystrack" -> DecoderNames.KLYSTRACK
         "hivelytracker" -> DecoderNames.HIVELY_TRACKER
         "dnfamitracker" -> DecoderNames.LIB_DN_FAMITRACKER
+        "ayfly" -> DecoderNames.AYFLY
         "uade" -> DecoderNames.UADE
         "libupse" -> DecoderNames.LIB_UPSE
         "viogsf" -> DecoderNames.VIOGSF
@@ -118,6 +119,11 @@ private fun channelScopeVisibleElementOptionCatalog(): List<ChannelScopeVisibleE
             coreId = "furnace",
             coreLabel = "Furnace",
             elementId = ChannelScopeVisibleElementId.Sample
+        ),
+        ChannelScopeVisibleElementOption(
+            coreId = "ayfly",
+            coreLabel = "AyFly",
+            elementId = ChannelScopeVisibleElementId.Volume
         ),
         ChannelScopeVisibleElementOption(
             coreId = "gme",
@@ -269,6 +275,7 @@ internal fun channelScopeCoreIdForDecoderName(decoderName: String?): String? {
         DecoderNames.KLYSTRACK -> "klystrack"
         DecoderNames.HIVELY_TRACKER -> "hivelytracker"
         DecoderNames.LIB_DN_FAMITRACKER -> "dnfamitracker"
+        DecoderNames.AYFLY -> "ayfly"
         DecoderNames.UADE -> "uade"
         DecoderNames.LIB_UPSE -> "libupse"
         DecoderNames.VIOGSF -> "viogsf"

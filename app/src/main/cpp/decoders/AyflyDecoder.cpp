@@ -556,6 +556,10 @@ void AyflyDecoder::applyToggleChannelMutesLocked() {
     }
 }
 
+int AyflyDecoder::getChannelScopeTextCapabilities() const {
+    return AudioDecoder::kScopeTextNote | AudioDecoder::kScopeTextVolume;
+}
+
 std::vector<int32_t> AyflyDecoder::getChannelScopeTextState(int maxChannels) {
     std::lock_guard<std::mutex> lock(decodeMutex);
     if (!channelScopeState) return {};
@@ -567,14 +571,25 @@ std::vector<int32_t> AyflyDecoder::getChannelScopeTextState(int maxChannels) {
     constexpr int kTextStride = 10;
     constexpr int kFlagActive = 1 << 0;
     std::vector<int32_t> flat(static_cast<size_t>(totalChannels) * kTextStride, -1);
+    bool hasText = false;
     for (int ch = 0; ch < totalChannels; ++ch) {
         const float recentPeak = vu[static_cast<size_t>(ch)];
         const size_t base = static_cast<size_t>(ch) * kTextStride;
+        int32_t fields[AY_CHANNEL_TEXT_FIELD_COUNT] = {};
+        const int written = song == nullptr ? 0 : ay_getchanneltextstate(
+                song, static_cast<unsigned long>(ch), fields, AY_CHANNEL_TEXT_FIELD_COUNT);
+        const int note = written > AY_CHANNEL_TEXT_NOTE
+                ? fields[AY_CHANNEL_TEXT_NOTE] : -1;
+        int volume = -1;
+        if (written > AY_CHANNEL_TEXT_VOLUME && fields[AY_CHANNEL_TEXT_VOLUME] >= 0) {
+            volume = std::clamp(fields[AY_CHANNEL_TEXT_VOLUME] * 255 / 15, 0, 255);
+        }
         int flags = 0;
-        if (recentPeak > 0.0015f) flags |= kFlagActive;
+        if (recentPeak > 0.0015f || note > 0 || volume > 0) flags |= kFlagActive;
+        if (note > 0) hasText = true;
         flat[base + 0] = ch;
-        flat[base + 1] = -1; // AY players expose no pattern events
-        flat[base + 2] = -1; // No tracker volume here; meters are not volume.
+        flat[base + 1] = note;
+        flat[base + 2] = volume;
         flat[base + 3] = 0;
         flat[base + 4] = -1;
         flat[base + 5] = 0;
@@ -583,5 +598,6 @@ std::vector<int32_t> AyflyDecoder::getChannelScopeTextState(int maxChannels) {
         flat[base + 8] = -1;
         flat[base + 9] = flags;
     }
+    if (!hasText) return {};
     return flat;
 }
