@@ -70,6 +70,7 @@ import com.flopster101.siliconplayer.VerticalScrollbarTrack
 import com.flopster101.siliconplayer.WatchDialogContainer
 import com.flopster101.siliconplayer.adaptiveDialogModifier
 import com.flopster101.siliconplayer.adaptiveDialogProperties
+import com.flopster101.siliconplayer.audio.EffectChain
 import com.flopster101.siliconplayer.audio.SpatializerBackend
 import com.flopster101.siliconplayer.audio.readSpatializerConfig
 import com.flopster101.siliconplayer.audio.shouldShowSpatializerNode
@@ -91,6 +92,7 @@ import com.flopster101.siliconplayer.resolveDecoderArtworkHintForFileName
 import com.flopster101.siliconplayer.sourceIdForCachedFileName
 import com.flopster101.siliconplayer.stripRemoteCacheHashPrefix
 import com.flopster101.siliconplayer.ui.icons.CableIcon
+import com.flopster101.siliconplayer.ui.icons.EqualizerIcon
 import com.flopster101.siliconplayer.ui.icons.HdmiIcon
 import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.ui.theme.SemanticColors
@@ -128,7 +130,8 @@ private object SoftBurstShape : Shape {
 /**
  * Material Design 3 Expressive Audio Output & Signal Chain Inspector Dialog.
  * Displays real-time audio pipeline topology:
- * (Source File) -> (Decoder) -> (Optional Resampler) -> (Optional Spatializer) -> (Output Sink)
+ * (Source File) -> (Decoder) -> (Optional Resampler) -> (Optional Spatializer)
+ * -> (Optional DSP effects) -> (Output Sink)
  */
 @Composable
 internal fun AudioOutputDetailsDialog(
@@ -223,9 +226,13 @@ internal fun AudioOutputDetailsDialog(
         effectiveChannels,
         spatializerConfig
     )
+    val activeEffectCount = EffectChain.fromJson(NativeBridge.getEffectChain())
+        .nodes.count { it.enabled }
+    val hasActiveDspEffects = activeEffectCount > 0
     val stageCount = 3 +
         (if (isResamplingActive) 1 else 0) +
-        (if (isSpatializerActive) 1 else 0)
+        (if (isSpatializerActive) 1 else 0) +
+        (if (hasActiveDspEffects) 1 else 0)
 
     val storageSourceLabel = when {
         resolvedSourceId?.startsWith("smb://", ignoreCase = true) == true ||
@@ -376,9 +383,11 @@ internal fun AudioOutputDetailsDialog(
     val decoderRole = SemanticColors.decoder(MaterialTheme.colorScheme)
     val resamplerRole = SemanticColors.resampler(MaterialTheme.colorScheme)
     val spatializerRole = SemanticColors.spatializer(MaterialTheme.colorScheme)
+    val effectsRole = SemanticColors.effects(MaterialTheme.colorScheme)
     val outputRole = SemanticColors.output(MaterialTheme.colorScheme, isBitPerfectActive)
     val badgeRole = SemanticColors.neutral(MaterialTheme.colorScheme)
-    val seamsAreBitPerfect = isBitPerfectActive && !isResamplingActive && !isSpatializerActive
+    val seamsAreBitPerfect = isBitPerfectActive && !isResamplingActive &&
+        !isSpatializerActive && !hasActiveDspEffects
     val seamRailColor = if (seamsAreBitPerfect) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
     } else {
@@ -582,12 +591,36 @@ internal fun AudioOutputDetailsDialog(
                                         badgeContainerColor = badgeRole.container,
                                         badgeContentColor = badgeRole.content,
                                         subtitleItems = listOfNotNull(
-                                            "$rateLabel • Binaural",
+                                            rateLabel.takeIf { it != "Unknown" },
                                             when (spatializerConfig.backend) {
                                                 SpatializerBackend.LibSpatialAudio -> "libspatialaudio"
                                                 SpatializerBackend.SteamAudio -> "Steam Audio"
                                                 SpatializerBackend.Off -> null
                                             }
+                                        ),
+                                        isFirst = false,
+                                        isLast = false,
+                                    )
+                                }
+
+                                if (hasActiveDspEffects) {
+                                    SignalChainNodeCard(
+                                        icon = {
+                                            Icon(
+                                                imageVector = EqualizerIcon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        },
+                                        iconContainerColor = effectsRole.container,
+                                        iconContentColor = effectsRole.content,
+                                        title = "DSP effects",
+                                        badgeText = "DSP",
+                                        badgeContainerColor = badgeRole.container,
+                                        badgeContentColor = badgeRole.content,
+                                        subtitleItems = listOfNotNull(
+                                            rateLabel.takeIf { it != "Unknown" },
+                                            "$activeEffectCount active"
                                         ),
                                         isFirst = false,
                                         isLast = false,

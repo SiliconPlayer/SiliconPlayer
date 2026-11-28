@@ -32,6 +32,11 @@ object SemanticColors {
         content = colors.primary
     )
 
+    fun effects(colors: ColorScheme) = SemanticColor(
+        container = colors.surfaceContainerHighest,
+        content = colors.primary
+    )
+
     fun output(colors: ColorScheme, active: Boolean = false) = if (active) {
         SemanticColor(container = colors.primary, content = colors.onPrimary)
     } else {
