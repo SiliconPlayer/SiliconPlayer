@@ -89,6 +89,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -678,7 +679,7 @@ private fun EffectChainEditorSection(
                     }
                 }
 
-                CompactOutlinedActionIconButton(
+                CompactActionIconButton(
                     icon = Icons.Default.Save,
                     contentDescription = "Save preset",
                     enabled = true,
@@ -693,7 +694,7 @@ private fun EffectChainEditorSection(
                     }
                 )
 
-                CompactOutlinedActionIconButton(
+                CompactActionIconButton(
                     icon = Icons.Default.DeleteOutline,
                     contentDescription = "Delete preset",
                     enabled = canDeleteCurrentPreset,
@@ -916,7 +917,7 @@ private fun EffectChainEditorSection(
                     }
                 },
                 confirmButton = {
-                    OutlinedButton(
+                    TextButton(
                         onClick = {
                             if (isCustom) {
                                 customSavedChains[selectedScope] = EffectChain.Empty
@@ -939,8 +940,7 @@ private fun EffectChainEditorSection(
                             activeModal = null
                         },
                         shape = Radius.ControlCompact,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
+                        colors = ButtonDefaults.textButtonColors(
                             contentColor = MaterialTheme.colorScheme.error
                         )
                     ) {
@@ -973,8 +973,7 @@ private fun CompactLabeledDropdownField(
                 .clip(Radius.Control)
                 .clickable(onClick = onClick),
             shape = Radius.Control,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            color = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Row(
                 modifier = Modifier
@@ -1004,7 +1003,7 @@ private fun CompactLabeledDropdownField(
 }
 
 @Composable
-private fun CompactOutlinedActionIconButton(
+private fun CompactActionIconButton(
     icon: ImageVector,
     contentDescription: String,
     enabled: Boolean,
@@ -1024,11 +1023,7 @@ private fun CompactOutlinedActionIconButton(
                 if (enabled) base.clickable(onClick = onClick) else base
             },
         shape = Radius.Control,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 1f else 0.35f)
-        )
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -1946,7 +1941,11 @@ private fun EffectNodeCard(
                     base
                 }
             },
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = lerp(
+            MaterialTheme.colorScheme.surfaceContainerLow,
+            MaterialTheme.colorScheme.secondaryContainer,
+            0.25f
+        ),
         shape = rowShape,
         tonalElevation = if (isDragging) 4.dp else 0.dp
     ) {
