@@ -928,6 +928,7 @@ void AudioEngine::renderWorkerLoop() {
 
         bool reachedEnd = false;
         uint64_t chunkDecoderSerial = 0;
+        uint64_t chunkEffectChainGeneration = 0;
         int channels = streamChannelCount > 0 ? streamChannelCount : 2;
         int decodeChannels = channels;
         int chunkFrames = baseChunkFrames;
@@ -952,6 +953,7 @@ void AudioEngine::renderWorkerLoop() {
                 continue;
             }
             chunkDecoderSerial = decoderSerial.load(std::memory_order_relaxed);
+            chunkEffectChainGeneration = effectChainGeneration;
             // The decoder emits its own output channel count per frame, while the
             // render queue consumes streamChannelCount. During track switches the
             // two disagree (e.g. 12ch decoder installed before the stream is
@@ -1133,6 +1135,7 @@ void AudioEngine::renderWorkerLoop() {
             std::lock_guard<std::mutex> lock(decoderMutex);
             chunkSuperseded =
                     chunkDecoderSerial != decoderSerial.load(std::memory_order_relaxed) ||
+                    chunkEffectChainGeneration != effectChainGeneration ||
                     seekInProgress.load() ||
                     (!isPlaying.load() && !renderTerminalStopPending.load());
             if (!chunkSuperseded) {

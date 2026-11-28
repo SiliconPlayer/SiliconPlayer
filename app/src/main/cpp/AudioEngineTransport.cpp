@@ -625,6 +625,7 @@ void AudioEngine::setUrl(const char* url, const char* forcedDecoder) {
         decoderRenderSampleRate = newDecoder->getRenderSampleRate();
         newDecoder->setRepeatMode(repeatMode.load());
         decoder = std::move(newDecoder);
+        ++decoderInstallGeneration;
         if (offlineRenderMode.load(std::memory_order_relaxed)) {
             if (const auto state = decoder->getChannelScopeSharedState()) {
                 state->setCaptureGateBypass(true);

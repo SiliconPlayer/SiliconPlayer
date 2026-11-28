@@ -283,6 +283,15 @@ std::string AudioEngine::getEffectChainJson() {
 
 void AudioEngine::setEffectChainSpec(const siliconplayer::effects::EffectChainSpec& spec) {
     std::lock_guard<std::mutex> lock(decoderMutex);
+    if (decoderInstallGeneration != effectChainDecoderGeneration) {
+        effectChainDecoderGeneration = decoderInstallGeneration;
+        if (decoder) {
+            // A fresh decoder may already have queued frames rendered with the
+            // previous chain. Drop them so the new chain starts on frame zero.
+            clearRenderQueue();
+            ++effectChainGeneration;
+        }
+    }
     if (!effectChain.updateIfStructurallyEqual(spec)) {
         effectChain.setSpec(spec, streamSampleRate, streamChannelCount > 0 ? streamChannelCount : 2);
     }

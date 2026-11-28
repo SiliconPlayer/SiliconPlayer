@@ -557,6 +557,11 @@ private:
     std::atomic<int> lookaheadClipperMode { 1 };
     std::atomic<int> multiChannelOutputMode { 0 }; // 0 ffmpeg only, 1 all decoders, 2 disabled
     siliconplayer::effects::AudioEffectChain effectChain;
+    // Guarded by decoderMutex. The install marker tracks which decoder the
+    // chain was pushed for; the generation invalidates in-flight chunks.
+    uint64_t decoderInstallGeneration = 0;
+    uint64_t effectChainDecoderGeneration = 0;
+    uint64_t effectChainGeneration = 0;
     siliconplayer::spatial::SpatializerEngine spatializerEngine;
     float outputLimiterGain = 1.0f;
     std::vector<float> lookaheadClipperDelayLine;
