@@ -251,6 +251,31 @@ internal fun DialogSectionLabel(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** Section label with an optional trailing count or state, used by inspectors. */
+@Composable
+internal fun DialogSectionHeader(
+    text: String,
+    meta: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DialogSectionLabel(text = text)
+        if (!meta.isNullOrBlank()) {
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
 // Overridable so the Android theme can use the rounded font style
 internal val LocalDialogSectionLabelStyle = compositionLocalOf<androidx.compose.ui.text.TextStyle?> { null }
 

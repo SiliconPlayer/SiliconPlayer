@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import com.flopster101.siliconplayer.ui.theme.AccentHarmony
 import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.ArtworkSwipePreviewState
@@ -330,6 +331,7 @@ internal fun AlbumArtPlaceholder(
     }
 
     val themePrimary = MaterialTheme.colorScheme.primary
+    val customAccent = { argb: Int -> AccentHarmony.harmonize(Color(argb), themePrimary) }
     val themeTertiary = MaterialTheme.colorScheme.tertiary
     val themeSurface = MaterialTheme.colorScheme.surface
     val hasArtwork = artwork != null
@@ -361,23 +363,23 @@ internal fun AlbumArtPlaceholder(
     }
 
     val barColor = if (barUseThemeColor) themePrimary.copy(alpha = 0.85f) else themeTertiary.copy(alpha = 0.85f)
-    val oscColor = resolveOscColor(hasArtwork, oscLineColorModeNoArtwork, oscLineColorModeWithArtwork, themePrimary.copy(alpha = 0.92f), Color(oscCustomLineColorArgb))
-    val gridColor = resolveOscColor(hasArtwork, oscGridColorModeNoArtwork, oscGridColorModeWithArtwork, themePrimary.copy(alpha = 0.34f), Color(oscCustomGridColorArgb))
+    val oscColor = resolveOscColor(hasArtwork, oscLineColorModeNoArtwork, oscLineColorModeWithArtwork, themePrimary.copy(alpha = 0.92f), customAccent(oscCustomLineColorArgb))
+    val gridColor = resolveOscColor(hasArtwork, oscGridColorModeNoArtwork, oscGridColorModeWithArtwork, themePrimary.copy(alpha = 0.34f), customAccent(oscCustomGridColorArgb))
     val vuColor = if (vuUseThemeColor) themePrimary.copy(alpha = 0.9f) else themeTertiary.copy(alpha = 0.9f)
     val vuLabelColor = vuColor
     val vuBackgroundColor = themeSurface.copy(alpha = 0.6f)
 
-    val channelScopeLineColor = resolveOscColor(hasArtwork, channelScopePrefs.lineColorModeNoArtwork, channelScopePrefs.lineColorModeWithArtwork, themePrimary.copy(alpha = 0.92f), Color(channelScopePrefs.customLineColorArgb))
-    val channelScopeGridColor = resolveOscColor(hasArtwork, channelScopePrefs.gridColorModeNoArtwork, channelScopePrefs.gridColorModeWithArtwork, themePrimary.copy(alpha = 0.34f), Color(channelScopePrefs.customGridColorArgb))
+    val channelScopeLineColor = resolveOscColor(hasArtwork, channelScopePrefs.lineColorModeNoArtwork, channelScopePrefs.lineColorModeWithArtwork, themePrimary.copy(alpha = 0.92f), customAccent(channelScopePrefs.customLineColorArgb))
+    val channelScopeGridColor = resolveOscColor(hasArtwork, channelScopePrefs.gridColorModeNoArtwork, channelScopePrefs.gridColorModeWithArtwork, themePrimary.copy(alpha = 0.34f), customAccent(channelScopePrefs.customGridColorArgb))
     val channelScopeTextPalette = resolveChannelScopeTextPalette(
         mode = channelScopePrefs.textColorMode,
         monetColor = themePrimary.copy(alpha = 0.92f),
-        customColor = Color(channelScopePrefs.customTextColorArgb)
+        customColor = customAccent(channelScopePrefs.customTextColorArgb)
     )
     val channelScopeVuColor = resolveChannelScopeVuColor(
         mode = channelScopePrefs.textVuColorMode,
         monetColor = themePrimary.copy(alpha = 0.92f),
-        customColor = Color(channelScopePrefs.textVuCustomColorArgb)
+        customColor = customAccent(channelScopePrefs.textVuCustomColorArgb)
     )
 
     val nativeMode = when (visualizationMode) {

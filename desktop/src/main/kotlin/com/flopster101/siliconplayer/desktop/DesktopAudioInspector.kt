@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -28,7 +27,6 @@ internal object DesktopAudioInspectorSupport : AudioInspectorSupport {
             },
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.primary
         )
     }
     override val decoderNodeIcon: @Composable () -> Unit = @Composable {
@@ -36,7 +34,6 @@ internal object DesktopAudioInspectorSupport : AudioInspectorSupport {
             imageVector = PlaceholderTrackerChipIcon,
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.tertiary
         )
     }
     override val bitPerfectSection: @Composable (BitPerfectSectionParams) -> Unit = {}

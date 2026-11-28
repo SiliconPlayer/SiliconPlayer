@@ -30,6 +30,7 @@ import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import com.flopster101.siliconplayer.ui.theme.Radius
+import com.flopster101.siliconplayer.ui.theme.SurfaceLadder
 import com.flopster101.siliconplayer.DomainStoreDirs
 import com.flopster101.siliconplayer.export.AudioExportPlaybackRequests
 import com.flopster101.siliconplayer.HomeScreen
@@ -315,8 +316,8 @@ private fun ToastOverlay(
                     ) {
                         Surface(
                             shape = Radius.Small,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = SurfaceLadder.card(MaterialTheme.colorScheme),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             shadowElevation = 8.dp
                         ) {
                             Text(

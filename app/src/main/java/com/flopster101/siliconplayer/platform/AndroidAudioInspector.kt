@@ -1,10 +1,11 @@
 package com.flopster101.siliconplayer.platform
 
 import android.content.Context
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -36,14 +39,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.flopster101.siliconplayer.ui.theme.Radius
+import com.flopster101.siliconplayer.ui.theme.SurfaceLadder
 import com.flopster101.siliconplayer.ui.icons.FileGameIcon
 import com.flopster101.siliconplayer.ui.icons.FileTrackedIcon
 import com.flopster101.siliconplayer.ui.icons.PlaceholderTrackerChipIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.BitPerfectCoordinator
 import com.flopster101.siliconplayer.BitPerfectDriverMethod
@@ -51,16 +55,16 @@ import com.flopster101.siliconplayer.BitPerfectSupportStatus
 import com.flopster101.siliconplayer.ChoiceDialogOption
 import com.flopster101.siliconplayer.DecoderArtworkHint
 import com.flopster101.siliconplayer.NativeBridge
-import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.SettingsSingleChoiceDialog
 import com.flopster101.siliconplayer.supportsLiveSampleRateChange
-import com.flopster101.siliconplayer.ui.dialogs.DialogSectionLabel
+import com.flopster101.siliconplayer.ui.dialogs.DialogSectionHeader
 import com.flopster101.siliconplayer.ui.dialogs.formatSampleRateForInspector
 import com.flopster101.siliconplayer.usb.DirectUacVolumeMode
 import com.flopster101.siliconplayer.usb.UacDriverCoordinator
 import kotlinx.coroutines.launch
 
 /** USB/bit-perfect inspector detail; Android-only, slotted into the shared dialog. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AndroidBitPerfectSection(params: BitPerfectSectionParams) {
     val context = LocalContext.current
@@ -154,91 +158,165 @@ internal fun AndroidBitPerfectSection(params: BitPerfectSectionParams) {
     val uacLabel = if (isUac1) "UAC 1.0" else "UAC 2.0"
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DialogSectionLabel(
+        val isActive = params.bitPerfectEnabled && isBitPerfectSupported
+        val showVolumeControls = params.bitPerfectEnabled && isBitPerfectSupported &&
+            driverMethod == BitPerfectDriverMethod.DirectUac
+        DialogSectionHeader(
             text = "Bit-perfect routing",
-            modifier = Modifier.padding(start = 8.dp)
+            meta = if (isActive) "ACTIVE" else "OFF"
         )
 
-        val showVolumeControls = params.bitPerfectEnabled && isBitPerfectSupported && driverMethod == BitPerfectDriverMethod.DirectUac
+        val bpCardColor = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            SurfaceLadder.card(MaterialTheme.colorScheme)
+        }
+        val bpTextColor = if (isActive) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+        val bpSecondaryTextColor = if (isActive) {
+            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            BitPerfectCardSegment(isFirst = true, isLast = false) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Bit-perfect USB audio",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val (statusText, statusColor) = when (bitPerfectSupportStatus) {
-                            BitPerfectSupportStatus.Supported -> Pair("Bypasses Android audio mixer for bit-perfect output.", MaterialTheme.colorScheme.onSurfaceVariant)
-                            BitPerfectSupportStatus.UnsupportedAudioHal -> Pair("Platform bit-perfect API is not supported by this device's audio HAL.", MaterialTheme.colorScheme.error)
-                            BitPerfectSupportStatus.UnsupportedApiLevel -> Pair("Platform bit-perfect USB routing requires Android 14 or higher.", MaterialTheme.colorScheme.error)
-                            BitPerfectSupportStatus.NoUsbDeviceConnected -> Pair("No compatible USB audio device connected.", MaterialTheme.colorScheme.error)
-                        }
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = statusColor
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        val driverBadge = "Driver: ${driverMethod.displayName}"
-                        Text(
-                            text = driverBadge,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isBitPerfectSupported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (driverMethod == BitPerfectDriverMethod.DirectUac && uacLastError != null) {
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = "Error: $uacLastError",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = params.bitPerfectEnabled && isBitPerfectSupported,
-                        onCheckedChange = onToggleBitPerfect,
-                        enabled = isBitPerfectSupported
-                    )
-                }
-            }
-
-            BitPerfectCardSegment(isFirst = false, isLast = !showVolumeControls) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = Radius.Panel,
+            color = bpCardColor,
+            border = if (isActive) BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)) else null
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Supported Rates ($uacLabel)",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Bit-perfect USB audio",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = bpTextColor
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val (statusText, statusColor) = when (bitPerfectSupportStatus) {
+                        BitPerfectSupportStatus.Supported -> Pair(
+                            "Bypasses Android audio mixer for bit-perfect output.",
+                            bpSecondaryTextColor
+                        )
+                        BitPerfectSupportStatus.UnsupportedAudioHal -> Pair(
+                            "Platform bit-perfect API is not supported by this device's audio HAL.",
+                            MaterialTheme.colorScheme.error
+                        )
+                        BitPerfectSupportStatus.UnsupportedApiLevel -> Pair(
+                            "Platform bit-perfect USB routing requires Android 14 or higher.",
+                            MaterialTheme.colorScheme.error
+                        )
+                        BitPerfectSupportStatus.NoUsbDeviceConnected -> Pair(
+                            "No compatible USB audio device connected.",
+                            MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 12.sp,
+                        color = statusColor
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Usb,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = if (isActive) bpTextColor else MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Driver: ${driverMethod.displayName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isActive) bpTextColor else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (driverMethod == BitPerfectDriverMethod.DirectUac && uacLastError != null) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "Error: $uacLastError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = isActive,
+                    onCheckedChange = onToggleBitPerfect,
+                    enabled = isBitPerfectSupported
+                )
+            }
+        }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        supportedRates.forEach { rate ->
-                            val isActive = rate == params.effectiveOutputRateHz
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "•",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.outlineVariant
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = Radius.ControlRoomy,
+            color = SurfaceLadder.card(MaterialTheme.colorScheme)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 15.dp, vertical = 13.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text(
+                    text = "Supported Rates ($uacLabel)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    supportedRates.forEach { rate ->
+                        val isCurrent = rate == params.effectiveOutputRateHz
+                        Surface(
+                            shape = Radius.Pill,
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                SurfaceLadder.badge(MaterialTheme.colorScheme)
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (isCurrent) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                                 Text(
                                     text = formatSampleRateForInspector(rate),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isActive) {
-                                        MaterialTheme.colorScheme.primary
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isCurrent) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     }
@@ -248,73 +326,82 @@ internal fun AndroidBitPerfectSection(params: BitPerfectSectionParams) {
                     }
                 }
             }
+        }
 
-            if (showVolumeControls) {
-                BitPerfectCardSegment(isFirst = false, isLast = true) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showVolumeControls) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = Radius.ControlRoomy,
+                color = SurfaceLadder.card(MaterialTheme.colorScheme)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DAC Volume Scaling",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = when (uacVolumeMode) {
+                                    DirectUacVolumeMode.None -> "None (0 dBFS unity gain)"
+                                    DirectUacVolumeMode.System -> "Match Android system volume"
+                                    DirectUacVolumeMode.Manual -> "Manual slider"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { showVolumeModeDialog = true },
+                            shape = Radius.ControlCompact,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = uacVolumeMode.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    if (uacVolumeMode == DirectUacVolumeMode.Manual) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "DAC Volume Scaling",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = when (uacVolumeMode) {
-                                        DirectUacVolumeMode.None -> "None (0 dBFS unity gain)"
-                                        DirectUacVolumeMode.System -> "Match Android system volume"
-                                        DirectUacVolumeMode.Manual -> "Manual slider"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { showVolumeModeDialog = true },
-                                shape = Radius.ControlCompact,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = uacVolumeMode.displayName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        if (uacVolumeMode == DirectUacVolumeMode.Manual) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Slider(
-                                    value = uacManualVolume,
-                                    onValueChange = { newVol ->
-                                        UacDriverCoordinator.setManualVolume(context, newVol)
-                                    },
-                                    valueRange = 0f..1f,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "${(uacManualVolume * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.width(36.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Slider(
+                                value = uacManualVolume,
+                                onValueChange = { newVol ->
+                                    UacDriverCoordinator.setManualVolume(context, newVol)
+                                },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${(uacManualVolume * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.width(36.dp)
+                            )
                         }
                     }
                 }
@@ -459,62 +546,24 @@ internal fun AndroidBitPerfectSection(params: BitPerfectSectionParams) {
     }
 }
 
-@Composable
-private fun BitPerfectCardSegment(
-    isFirst: Boolean,
-    isLast: Boolean,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = Radius.cardSegment(isFirst = isFirst, isLast = isLast),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            content = content
-        )
-    }
-}
-
 internal object AndroidAudioInspectorSupport : AudioInspectorSupport {
     override val inactiveBackendLabel: String = "AAudio"
     override val fileArtworkIcon: @Composable (DecoderArtworkHint?) -> Unit = @Composable { hint ->
-        when (hint) {
-            DecoderArtworkHint.TrackedFile -> {
-                Icon(
-                    imageVector = FileTrackedIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-            DecoderArtworkHint.GameFile -> {
-                Icon(
-                    imageVector = FileGameIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-            else -> {
-                Icon(
-                    imageVector = Icons.Default.AudioFile,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
+        Icon(
+            imageVector = when (hint) {
+                DecoderArtworkHint.TrackedFile -> FileTrackedIcon
+                DecoderArtworkHint.GameFile -> FileGameIcon
+                else -> Icons.Default.AudioFile
+            },
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
     }
     override val decoderNodeIcon: @Composable () -> Unit = @Composable {
         Icon(
             imageVector = PlaceholderTrackerChipIcon,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.tertiary
+            modifier = Modifier.size(18.dp)
         )
     }
     override val bitPerfectSection: @Composable (BitPerfectSectionParams) -> Unit = @Composable { sectionParams -> AndroidBitPerfectSection(sectionParams) }

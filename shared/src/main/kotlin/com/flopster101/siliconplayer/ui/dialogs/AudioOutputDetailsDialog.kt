@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -14,41 +15,53 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.flopster101.siliconplayer.ui.theme.Radius
+import androidx.compose.ui.zIndex
 import com.flopster101.siliconplayer.AppPreferenceKeys
-import com.flopster101.siliconplayer.AudioBackendPreference
-import com.flopster101.siliconplayer.AudioBufferPreset
 import com.flopster101.siliconplayer.AudioResamplerPreference
 import com.flopster101.siliconplayer.DecoderArtworkHint
 import com.flopster101.siliconplayer.NativeBridge
@@ -57,6 +70,9 @@ import com.flopster101.siliconplayer.VerticalScrollbarTrack
 import com.flopster101.siliconplayer.WatchDialogContainer
 import com.flopster101.siliconplayer.adaptiveDialogModifier
 import com.flopster101.siliconplayer.adaptiveDialogProperties
+import com.flopster101.siliconplayer.audio.SpatializerBackend
+import com.flopster101.siliconplayer.audio.readSpatializerConfig
+import com.flopster101.siliconplayer.audio.shouldShowSpatializerNode
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
 import com.flopster101.siliconplayer.decodePercentEncodedForDisplay
 import com.flopster101.siliconplayer.decoderArtworkHintForName
@@ -74,16 +90,45 @@ import com.flopster101.siliconplayer.rememberScrollStateScrollbarDragHandler
 import com.flopster101.siliconplayer.resolveDecoderArtworkHintForFileName
 import com.flopster101.siliconplayer.sourceIdForCachedFileName
 import com.flopster101.siliconplayer.stripRemoteCacheHashPrefix
-import com.flopster101.siliconplayer.ui.icons.ConversionPathIcon
 import com.flopster101.siliconplayer.ui.icons.CableIcon
 import com.flopster101.siliconplayer.ui.icons.HdmiIcon
+import com.flopster101.siliconplayer.ui.theme.Radius
+import com.flopster101.siliconplayer.ui.theme.SemanticColors
+import com.flopster101.siliconplayer.ui.theme.SurfaceLadder
 import java.io.File
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Eight soft lobes; the expressive counterpart of the rounded icon container. */
+private object SoftBurstShape : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val path = Path()
+        val center = size.minDimension / 2f
+        val outer = center
+        val inner = outer * 0.87f
+        val steps = 96
+        for (i in 0..steps) {
+            val angle = (i.toFloat() / steps) * 2f * PI.toFloat()
+            val radius = inner + (outer - inner) * (1f + cos(8f * angle)) / 2f
+            val x = center + radius * cos(angle)
+            val y = center + radius * sin(angle)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+}
 
 /**
- * Material Design 3 Audio Output & Signal Chain Inspector Dialog.
+ * Material Design 3 Expressive Audio Output & Signal Chain Inspector Dialog.
  * Displays real-time audio pipeline topology:
- * (Source File) -> (Decoder) -> (Optional Resampler) -> (Audio HAL / Output Sink)
+ * (Source File) -> (Decoder) -> (Optional Resampler) -> (Optional Spatializer) -> (Output Sink)
  */
 @Composable
 internal fun AudioOutputDetailsDialog(
@@ -108,22 +153,10 @@ internal fun AudioOutputDetailsDialog(
     val prefs = LocalAppPreferences.current
     val inspector = LocalAudioInspectorSupport.current
 
-    val selectedBackend = remember(prefs) {
-        AudioBackendPreference.fromStorage(prefs.getString(AppPreferenceKeys.AUDIO_BACKEND_PREFERENCE, null))
-    }
-    val bufferPresetKey = remember(selectedBackend) {
-        AppPreferenceKeys.audioBufferPresetForBackend(selectedBackend)
-    }
-    val activeBufferPreset = remember(prefs, bufferPresetKey) {
-        if (prefs.contains(bufferPresetKey)) {
-            AudioBufferPreset.fromStorage(prefs.getString(bufferPresetKey, null))
-        } else {
-            AudioBufferPreset.fromStorage(prefs.getString(AppPreferenceKeys.AUDIO_BUFFER_PRESET, null))
-        }
-    }
     val activeResamplerPref = remember(prefs) {
         AudioResamplerPreference.fromStorage(prefs.getString(AppPreferenceKeys.AUDIO_RESAMPLER_PREFERENCE, null))
     }
+    val spatializerConfig = remember(prefs) { readSpatializerConfig(prefs) }
 
     val cacheDir = LocalAppCacheDir.current
     val cacheRoot = remember(cacheDir) { File(cacheDir, REMOTE_SOURCE_CACHE_DIR) }
@@ -171,6 +204,9 @@ internal fun AudioOutputDetailsDialog(
     val effectiveChannels = if (channelCount > 0) channelCount else 2
 
     val burstFrames = remember { NativeBridge.getStreamBurstFrames() }
+    val hasNativeRate = remember { NativeBridge.hasNativeSampleRate() }
+    val trackBitrate = remember { NativeBridge.getTrackBitrate() }
+    val isTrackVbr = remember { NativeBridge.isTrackVBR() }
     val bufferPeriodMs = if (burstFrames > 0 && outputStreamRateHz > 0) {
         burstFrames * 1000.0 / outputStreamRateHz
     } else {
@@ -181,8 +217,15 @@ internal fun AudioOutputDetailsDialog(
         bitPerfectEnabled,
         routeInfo.type == AudioOutputRouteType.Usb
     )
-
     val isResamplingActive = effectiveDecoderRate > 0 && effectiveOutputRate > 0 && effectiveDecoderRate != effectiveOutputRate
+    val isSpatializerActive = shouldShowSpatializerNode(
+        effectiveDecoderName,
+        effectiveChannels,
+        spatializerConfig
+    )
+    val stageCount = 3 +
+        (if (isResamplingActive) 1 else 0) +
+        (if (isSpatializerActive) 1 else 0)
 
     val storageSourceLabel = when {
         resolvedSourceId?.startsWith("smb://", ignoreCase = true) == true ||
@@ -210,13 +253,11 @@ internal fun AudioOutputDetailsDialog(
         val ext = effectiveFileName.substringAfterLast('.', "").uppercase(Locale.ROOT)
         if (ext.isNotBlank() && ext.length <= 5) ext else "AUDIO"
     }
-
     val fileArtworkHint = remember(effectiveFileName, effectiveDecoderName, decoderExtensionArtworkHints) {
         decoderArtworkHintForName(effectiveDecoderName)
             ?: resolveDecoderArtworkHintForFileName(effectiveFileName, decoderExtensionArtworkHints)
             ?: resolveDecoderArtworkHintForFileName(effectiveFileName, buildDecoderExtensionArtworkHintMap())
     }
-
     val backendLabel = remember {
         val nativeBackend = NativeBridge.getAudioBackendLabel()
         if (nativeBackend.isNotBlank() && nativeBackend != "(inactive)" && nativeBackend != "Unknown") {
@@ -225,9 +266,50 @@ internal fun AudioOutputDetailsDialog(
             inspector.inactiveBackendLabel
         }
     }
-
+    val showBackend = backendLabel.isNotBlank() &&
+        backendLabel != inspector.inactiveBackendLabel &&
+        backendLabel != "Unknown"
     val speakerBadgeText = remember(backendLabel) {
         if (backendLabel == inspector.inactiveBackendLabel) "Internal" else backendLabel
+    }
+
+    val routeIcon = when (routeInfo.type) {
+        AudioOutputRouteType.Bluetooth -> Icons.Default.Bluetooth
+        AudioOutputRouteType.Headphones -> Icons.Default.Headphones
+        AudioOutputRouteType.Usb -> Icons.Default.Usb
+        AudioOutputRouteType.Hdmi -> HdmiIcon
+        AudioOutputRouteType.Spdif -> CableIcon
+        AudioOutputRouteType.Speaker -> Icons.AutoMirrored.Filled.VolumeUp
+    }
+    val sinkBadgeText = when (routeInfo.type) {
+        AudioOutputRouteType.Speaker -> speakerBadgeText
+        AudioOutputRouteType.Headphones -> "Wired"
+        AudioOutputRouteType.Hdmi -> "HDMI"
+        AudioOutputRouteType.Spdif -> "S/PDIF"
+        AudioOutputRouteType.Usb -> if (isBitPerfectActive) "Bit-Perfect" else "USB"
+        AudioOutputRouteType.Bluetooth -> "A2DP"
+    }
+    val sinkFormatText = inspector.rememberUsbSinkFormatText()
+    val rateLabel = formatSampleRateForInspector(effectiveOutputRate)
+
+    val verdictText = if (rateLabel == "Unknown") sinkBadgeText else "$sinkBadgeText • $rateLabel"
+
+    val fileSubtitleItems = remember(hasNativeRate, trackSampleRateHz, channelCount, bitDepthLabel, trackBitrate, isTrackVbr, storageSourceLabel) {
+        val parts = mutableListOf<String>()
+        if (hasNativeRate && trackSampleRateHz > 0) {
+            parts.add(formatSampleRateForInspector(trackSampleRateHz))
+        }
+        if (channelCount > 0) parts.add("$channelCount ch")
+        val cleanBitDepth = bitDepthLabel.trim().takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+        if (cleanBitDepth != null) {
+            parts.add(if (cleanBitDepth.contains("bit", ignoreCase = true)) cleanBitDepth else "$cleanBitDepth-bit")
+        }
+        if (hasNativeRate && trackBitrate > 0L) {
+            val formattedBitrate = formatBitrateForInspector(trackBitrate, isTrackVbr)
+            if (formattedBitrate.isNotBlank()) parts.add(formattedBitrate)
+        }
+        if (storageSourceLabel != "Local storage") parts.add(storageSourceLabel)
+        parts
     }
 
     if (isWatchDevice()) {
@@ -254,21 +336,23 @@ internal fun AudioOutputDetailsDialog(
                 )
                 if (effectiveOutputRate > 0) {
                     Text(
-                        text = "Rate: ${formatSampleRateForInspector(effectiveOutputRate)}",
+                        text = "Rate: $rateLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (effectiveDecoderRate > 0) {
                     Text(
-                        text = "Decoder: $effectiveDecoderName (${formatSampleRateForInspector(effectiveDecoderRate)})",
+                        text = "Decoder: $effectiveDecoderName (${
+                            formatSampleRateForInspector(effectiveDecoderRate)
+                        })",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (isResamplingActive) {
                     Text(
-                        text = "Resampling: ${formatSampleRateForInspector(effectiveDecoderRate)} -> ${formatSampleRateForInspector(effectiveOutputRate)}",
+                        text = "Resampling: ${formatSampleRateForInspector(effectiveDecoderRate)} -> $rateLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary
                     )
@@ -288,6 +372,29 @@ internal fun AudioOutputDetailsDialog(
 
     val bodyScrollState = rememberScrollState()
     var bodyViewportHeightPx by remember { mutableFloatStateOf(0f) }
+    val sourceRole = SemanticColors.source(MaterialTheme.colorScheme)
+    val decoderRole = SemanticColors.decoder(MaterialTheme.colorScheme)
+    val resamplerRole = SemanticColors.resampler(MaterialTheme.colorScheme)
+    val spatializerRole = SemanticColors.spatializer(MaterialTheme.colorScheme)
+    val outputRole = SemanticColors.output(MaterialTheme.colorScheme, isBitPerfectActive)
+    val badgeRole = SemanticColors.neutral(MaterialTheme.colorScheme)
+    val seamsAreBitPerfect = isBitPerfectActive && !isResamplingActive && !isSpatializerActive
+    val seamRailColor = if (seamsAreBitPerfect) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
+    }
+    val seamPillContainer = if (seamsAreBitPerfect) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        SurfaceLadder.dialog(MaterialTheme.colorScheme)
+    }
+    val seamPillContent = if (seamsAreBitPerfect) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    }
+    val seamPillBorderColor = SurfaceLadder.dialog(MaterialTheme.colorScheme)
     val bodyThumbFraction = remember(bodyScrollState.maxValue, bodyViewportHeightPx) {
         if (bodyViewportHeightPx <= 0f) 1f else {
             val contentHeight = bodyViewportHeightPx + bodyScrollState.maxValue.toFloat()
@@ -311,37 +418,47 @@ internal fun AudioOutputDetailsDialog(
         Surface(
             modifier = adaptiveDialogModifier(),
             shape = Radius.Sheet,
-            color = MaterialTheme.colorScheme.surfaceContainer
+            color = SurfaceLadder.dialog(MaterialTheme.colorScheme)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
 
-                // 1. Dialog Header Bar
+                // Sticky header: expressive route badge, title and route verdict.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 14.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(Radius.ControlCompact)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    val burstColor = if (isBitPerfectActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    }
+                    val burstIconColor = if (isBitPerfectActive) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                    Box(modifier = Modifier.size(48.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(SoftBurstShape)
+                                .background(burstColor)
+                                .graphicsLayer(
+                                    rotationZ = if (isBitPerfectActive) 22.5f else 0f,
+                                    scaleX = if (isBitPerfectActive) 1.04f else 1f,
+                                    scaleY = if (isBitPerfectActive) 1.04f else 1f
+                                )
+                        )
                         Icon(
-                            imageVector = when (routeInfo.type) {
-                                AudioOutputRouteType.Bluetooth -> Icons.Default.Bluetooth
-                                AudioOutputRouteType.Headphones -> Icons.Default.Headphones
-                                AudioOutputRouteType.Usb -> Icons.Default.Usb
-                                AudioOutputRouteType.Hdmi -> HdmiIcon
-                                AudioOutputRouteType.Spdif -> CableIcon
-                                AudioOutputRouteType.Speaker -> Icons.AutoMirrored.Filled.VolumeUp
-                            },
+                            imageVector = routeIcon,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
+                            tint = burstIconColor,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .align(Alignment.Center)
                         )
                     }
 
@@ -349,20 +466,24 @@ internal fun AudioOutputDetailsDialog(
                         Text(
                             text = "Audio output details",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = routeInfo.name,
                             style = MaterialTheme.typography.bodySmall,
+                            fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutputVerdictPill(text = verdictText)
                     }
                 }
 
-                // 2. Scrollable Body
+                // Scrollable body.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -374,250 +495,255 @@ internal fun AudioOutputDetailsDialog(
                             .fillMaxWidth()
                             .padding(end = 10.dp)
                             .verticalScroll(bodyScrollState)
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                            .padding(horizontal = 20.dp, vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        DialogSectionHeader(text = "Signal chain", meta = "$stageCount stages")
 
-                    // Section: Signal Chain Graph
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DialogSectionLabel(
-                            text = "Signal chain",
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SignalChainNodeCard(
+                                    icon = { inspector.fileArtworkIcon(fileArtworkHint) },
+                                    iconContainerColor = sourceRole.container,
+                                    iconContentColor = sourceRole.content,
+                                    title = effectiveFileName,
+                                    badgeText = fileFormatBadge,
+                                    badgeContainerColor = badgeRole.container,
+                                    badgeContentColor = badgeRole.content,
+                                    subtitleItems = fileSubtitleItems,
+                                    isFirst = true,
+                                    isLast = false,
+                                )
 
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(0.dp)
-                        ) {
-                            // Node 1: Source File
-                            val hasNativeRate = remember { NativeBridge.hasNativeSampleRate() }
-                            val trackBitrate = remember { NativeBridge.getTrackBitrate() }
-                            val isTrackVbr = remember { NativeBridge.isTrackVBR() }
-                            val fileSubtitleItems = remember(hasNativeRate, trackSampleRateHz, effectiveChannels, bitDepthLabel) {
-                                val parts = mutableListOf<String>()
-                                if (hasNativeRate && trackSampleRateHz > 0) {
-                                    parts.add(formatSampleRateForInspector(trackSampleRateHz))
-                                }
-                                if (channelCount > 0) {
-                                    parts.add("$channelCount ch")
-                                }
-                                val cleanBitDepth = bitDepthLabel.trim().takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
-                                if (cleanBitDepth != null) {
-                                    parts.add(if (cleanBitDepth.contains("bit", ignoreCase = true)) cleanBitDepth else "$cleanBitDepth-bit")
-                                }
-                                if (hasNativeRate && trackBitrate > 0L) {
-                                    val formattedBitrate = formatBitrateForInspector(trackBitrate, isTrackVbr)
-                                    if (formattedBitrate.isNotBlank()) {
-                                        parts.add(formattedBitrate)
+                                SignalChainNodeCard(
+                                    icon = { inspector.decoderNodeIcon() },
+                                    iconContainerColor = decoderRole.container,
+                                    iconContentColor = decoderRole.content,
+                                    title = effectiveDecoderName,
+                                    badgeText = "Decoder",
+                                    badgeContainerColor = badgeRole.container,
+                                    badgeContentColor = badgeRole.content,
+                                    subtitleItems = listOfNotNull(
+                                        formatSampleRateForInspector(effectiveDecoderRate).takeIf { it != "Unknown" },
+                                        "32-bit Float"
+                                    ),
+                                    isFirst = false,
+                                    isLast = false,
+                                )
+
+                                if (isResamplingActive) {
+                                    val resamplerTitle = when (activeResamplerPref) {
+                                        AudioResamplerPreference.Sox -> "SoX resampler"
+                                        AudioResamplerPreference.BuiltIn -> "Built-in resampler"
                                     }
-                                }
-                                if (storageSourceLabel != "Local storage") {
-                                    parts.add(storageSourceLabel)
-                                }
-                                parts
-                            }
-
-                            SignalChainNodeCard(
-                                icon = { inspector.fileArtworkIcon(fileArtworkHint) },
-                                iconBackgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                title = effectiveFileName,
-                                badgeText = fileFormatBadge,
-                                badgeColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                badgeBackgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                subtitleItems = fileSubtitleItems
-                            )
-
-                            // Connector: File -> Decoder
-                            SignalChainConnector()
-
-                            // Node 2: Decoder
-                            SignalChainNodeCard(
-                                icon = { inspector.decoderNodeIcon() },
-                                iconBackgroundColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f),
-                                title = effectiveDecoderName,
-                                badgeText = "Decoder",
-                                badgeColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                badgeBackgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                subtitleItems = listOfNotNull(
-                                    formatSampleRateForInspector(effectiveDecoderRate).takeIf { it != "Unknown" },
-                                    "32-bit Float"
-                                )
-                            )
-
-                            // Optional Node 3: Resampler
-                            if (isResamplingActive) {
-                                val resamplerTitle = when (activeResamplerPref) {
-                                    AudioResamplerPreference.Sox -> "SoX resampler"
-                                    AudioResamplerPreference.BuiltIn -> "Built-in resampler"
-                                }
-                                val resamplerEngine = when (activeResamplerPref) {
-                                    AudioResamplerPreference.Sox -> "SoX (libsoxr)"
-                                    AudioResamplerPreference.BuiltIn -> "miniaudio linear"
+                                    val resamplerEngine = when (activeResamplerPref) {
+                                        AudioResamplerPreference.Sox -> "SoX (libsoxr)"
+                                        AudioResamplerPreference.BuiltIn -> "miniaudio linear"
+                                    }
+                                    SignalChainNodeCard(
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Default.GraphicEq,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        },
+                                        iconContainerColor = resamplerRole.container,
+                                        iconContentColor = resamplerRole.content,
+                                        title = resamplerTitle,
+                                        badgeText = "Resampler",
+                                        badgeContainerColor = badgeRole.container,
+                                        badgeContentColor = badgeRole.content,
+                                        subtitleItems = listOf(
+                                            "${formatSampleRateForInspector(effectiveDecoderRate)} → $rateLabel",
+                                            resamplerEngine
+                                        ),
+                                        isFirst = false,
+                                        isLast = false,
+                                    )
                                 }
 
-                                SignalChainConnector(
-                                    label = "Resampling",
-                                    highlightColor = MaterialTheme.colorScheme.tertiary
-                                )
+                                if (isSpatializerActive) {
+                                    SignalChainNodeCard(
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Default.SurroundSound,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        },
+                                        iconContainerColor = spatializerRole.container,
+                                        iconContentColor = spatializerRole.content,
+                                        title = "Spatializer",
+                                        badgeText = "Spatializer",
+                                        badgeContainerColor = badgeRole.container,
+                                        badgeContentColor = badgeRole.content,
+                                        subtitleItems = listOfNotNull(
+                                            "$rateLabel • Binaural",
+                                            when (spatializerConfig.backend) {
+                                                SpatializerBackend.LibSpatialAudio -> "libspatialaudio"
+                                                SpatializerBackend.SteamAudio -> "Steam Audio"
+                                                SpatializerBackend.Off -> null
+                                            }
+                                        ),
+                                        isFirst = false,
+                                        isLast = false,
+                                    )
+                                }
 
                                 SignalChainNodeCard(
                                     icon = {
                                         Icon(
-                                            imageVector = ConversionPathIcon,
+                                            imageVector = routeIcon,
                                             contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.tertiary
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     },
-                                    iconBackgroundColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f),
-                                    title = resamplerTitle,
-                                    badgeText = "Resampler",
-                                    badgeColor = MaterialTheme.colorScheme.tertiary,
-                                    badgeBackgroundColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f),
-                                    subtitleItems = listOf(
-                                        "${formatSampleRateForInspector(effectiveDecoderRate)} → ${formatSampleRateForInspector(effectiveOutputRate)}",
-                                        resamplerEngine
-                                    )
+                                    iconContainerColor = outputRole.container,
+                                    iconContentColor = outputRole.content,
+                                    title = routeInfo.name,
+                                    badgeText = sinkBadgeText,
+                                    badgeContainerColor = if (isBitPerfectActive) {
+                                        outputRole.container
+                                    } else {
+                                        badgeRole.container
+                                    },
+                                    badgeContentColor = if (isBitPerfectActive) {
+                                        outputRole.content
+                                    } else {
+                                        badgeRole.content
+                                    },
+                                    subtitleItems = listOfNotNull(
+                                        rateLabel.takeIf { it != "Unknown" },
+                                        sinkFormatText
+                                    ),
+                                    isFirst = false,
+                                    isLast = true,
+                                    isOutput = true
                                 )
                             }
 
-                            // Connector to Output Sink
-                            val bitPerfectHighlightColor = MaterialTheme.colorScheme.primary
-                            SignalChainConnector(
-                                label = if (isBitPerfectActive) "Direct USB" else null,
-                                highlightColor = if (isBitPerfectActive) bitPerfectHighlightColor else null
-                            )
-
-                            // Node 4 (or 3): Output Endpoint
-                            val sinkBadgeText = when (routeInfo.type) {
-                                AudioOutputRouteType.Speaker -> speakerBadgeText
-                                AudioOutputRouteType.Headphones -> "Wired"
-                                AudioOutputRouteType.Hdmi -> "HDMI"
-                                AudioOutputRouteType.Spdif -> "S/PDIF"
-                                AudioOutputRouteType.Usb -> if (isBitPerfectActive) "Bit-Perfect" else "USB"
-                                AudioOutputRouteType.Bluetooth -> "A2DP"
-                            }
-                            val sinkIconTint = if (isBitPerfectActive) bitPerfectHighlightColor else MaterialTheme.colorScheme.secondary
-                            val sinkIconBg = if (isBitPerfectActive) bitPerfectHighlightColor.copy(alpha = 0.15f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)
-                            val sinkBadgeColor = if (isBitPerfectActive) bitPerfectHighlightColor else MaterialTheme.colorScheme.onSurfaceVariant
-                            val sinkBadgeBg = if (isBitPerfectActive) bitPerfectHighlightColor.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceContainerHighest
-
-                            val sinkFormatText = inspector.rememberUsbSinkFormatText()
-
-                            SignalChainNodeCard(
-                                icon = {
-                                    Icon(
-                                        imageVector = when (routeInfo.type) {
-                                            AudioOutputRouteType.Bluetooth -> Icons.Default.Bluetooth
-                                            AudioOutputRouteType.Headphones -> Icons.Default.Headphones
-                                            AudioOutputRouteType.Usb -> Icons.Default.Usb
-                                            AudioOutputRouteType.Hdmi -> HdmiIcon
-                                            AudioOutputRouteType.Spdif -> CableIcon
-                                            AudioOutputRouteType.Speaker -> Icons.AutoMirrored.Filled.VolumeUp
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = sinkIconTint
-                                    )
-                                },
-                                iconBackgroundColor = sinkIconBg,
-                                title = routeInfo.name,
-                                badgeText = sinkBadgeText,
-                                badgeColor = sinkBadgeColor,
-                                badgeBackgroundColor = sinkBadgeBg,
-                                subtitleItems = listOfNotNull(
-                                    formatSampleRateForInspector(effectiveOutputRate).takeIf { it != "Unknown" },
-                                    sinkFormatText
-                                )
-                            )
-                        }
-                    }
-
-                    // Section: Output Metrics
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DialogSectionLabel(
-                            text = "Output metrics",
-                            modifier = Modifier.padding(start = 8.dp)
+                        // Single overlay above every card: no card can clip it.
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .zIndex(10f)
+                                .drawBehind {
+                                    val railX = 36.dp.toPx()
+                                    val borderRadius = if (seamsAreBitPerfect) 9.dp.toPx() else 8.dp.toPx()
+                                    val fillRadius = if (seamsAreBitPerfect) 7.dp.toPx() else 6.dp.toPx()
+                                    val chevronHalfWidth = if (seamsAreBitPerfect) 3.dp.toPx() else 2.5.dp.toPx()
+                                    val chevronStroke = if (seamsAreBitPerfect) 1.5.dp.toPx() else 1.25.dp.toPx()
+                                    for (seam in 0 until stageCount - 1) {
+                                        // Card bottom plus half the 4dp seam.
+                                        val y = (seam + 1) * 68.dp.toPx() + seam * 4.dp.toPx() + 2.dp.toPx()
+                                        drawLine(
+                                            color = seamRailColor,
+                                            start = Offset(railX, y - 14.dp.toPx()),
+                                            end = Offset(railX, y + 14.dp.toPx()),
+                                            strokeWidth = 2.dp.toPx()
+                                        )
+                                        drawCircle(seamPillBorderColor, borderRadius, Offset(railX, y))
+                                        if (seamsAreBitPerfect) {
+                                            drawCircle(seamPillContainer, fillRadius, Offset(railX, y))
+                                        }
+                                        val chevron = Path().apply {
+                                            moveTo(railX - chevronHalfWidth, y - 2.dp.toPx())
+                                            lineTo(railX, y + 2.dp.toPx())
+                                            lineTo(railX + chevronHalfWidth, y - 2.dp.toPx())
+                                        }
+                                        drawPath(chevron, seamPillContent, style = Stroke(width = chevronStroke))
+                                    }
+                                }
                         )
+                        }
 
-                        val showBackend = backendLabel.isNotBlank() &&
-                                backendLabel != inspector.inactiveBackendLabel &&
-                                backendLabel != "Unknown"
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            if (showBackend) {
-                                MetricCardSegment(
-                                    label = "Output API",
-                                    value = backendLabel,
-                                    sub = null,
-                                    shape = Radius.cardSegment(isFirst = true, isLast = false)
-                                )
-                            }
-                            MetricCardSegment(
+                        DialogSectionHeader(text = "Output metrics")
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MetricBentoTile(
+                                icon = Icons.Default.Memory,
                                 label = "Audio engine",
                                 value = "miniaudio",
-                                sub = null,
-                                shape = Radius.cardSegment(isFirst = !showBackend, isLast = bufferPeriodMs == null)
+                                sub = backendLabel.takeIf { showBackend },
+                                modifier = Modifier.weight(1f)
                             )
-                            if (bufferPeriodMs != null) {
-                                MetricCardSegment(
-                                    label = "Buffer period",
-                                    value = String.format(Locale.US, "%.1f ms", bufferPeriodMs),
-                                    sub = "$burstFrames frames at ${formatSampleRateForInspector(outputStreamRateHz)}",
-                                    shape = Radius.cardSegment(isFirst = false, isLast = true)
-                                )
-                            }
+                            MetricBentoTile(
+                                icon = Icons.Default.Schedule,
+                                label = "Buffer period",
+                                value = if (bufferPeriodMs != null) {
+                                    String.format(Locale.US, "%.1f ms", bufferPeriodMs)
+                                } else {
+                                    "Unknown"
+                                },
+                                sub = if (bufferPeriodMs != null) {
+                                    "$burstFrames frames at ${formatSampleRateForInspector(outputStreamRateHz)}"
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
+
+                        if (routeInfo.type == AudioOutputRouteType.Usb) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            inspector.bitPerfectSection(
+                                BitPerfectSectionParams(
+                                    effectiveDecoderName = effectiveDecoderName,
+                                    effectiveDecoderRateHz = effectiveDecoderRate,
+                                    effectiveOutputRateHz = effectiveOutputRate,
+                                    effectiveChannels = effectiveChannels,
+                                    bitPerfectEnabled = bitPerfectEnabled,
+                                    isPlaying = isPlaying,
+                                    playbackCapabilitiesFlags = playbackCapabilitiesFlags,
+                                    onBitPerfectToggled = onBitPerfectToggled,
+                                    onRestartTrack = onRestartTrack
+                                )
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
 
-                    if (routeInfo.type == AudioOutputRouteType.Usb) {
-                        inspector.bitPerfectSection(
-                            BitPerfectSectionParams(
-                                effectiveDecoderName = effectiveDecoderName,
-                                effectiveDecoderRateHz = effectiveDecoderRate,
-                                effectiveOutputRateHz = effectiveOutputRate,
-                                effectiveChannels = effectiveChannels,
-                                bitPerfectEnabled = bitPerfectEnabled,
-                                isPlaying = isPlaying,
-                                playbackCapabilitiesFlags = playbackCapabilitiesFlags,
-                                onBitPerfectToggled = onBitPerfectToggled,
-                                onRestartTrack = onRestartTrack
-                            )
+                    if (bodyScrollState.maxValue > 0 && bodyViewportHeightPx > 0f) {
+                        VerticalScrollbarTrack(
+                            thumbFraction = bodyThumbFraction,
+                            offsetFraction = bodyOffsetFraction,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(4.dp)
+                                .fillMaxHeight()
+                                .graphicsLayer(alpha = bodyScrollbarAlpha),
+                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                            thumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                            onDragFractionChanged = bodyDragToFraction
                         )
                     }
                 }
 
-                if (bodyScrollState.maxValue > 0 && bodyViewportHeightPx > 0f) {
-                    VerticalScrollbarTrack(
-                        thumbFraction = bodyThumbFraction,
-                        offsetFraction = bodyOffsetFraction,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .width(4.dp)
-                            .fillMaxHeight()
-                            .graphicsLayer(alpha = bodyScrollbarAlpha),
-                        trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                        thumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
-                        onDragFractionChanged = bodyDragToFraction
-                    )
-                }
-                }
-
-                // 3. Dialog Action Buttons Footer
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 18.dp),
+                        .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilledTonalButton(
                         onClick = onDismiss,
-                        shape = Radius.ControlCompact
+                        shape = Radius.Pill,
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
                     ) {
                         Text(
                             text = "Close",
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
@@ -627,36 +753,68 @@ internal fun AudioOutputDetailsDialog(
 }
 
 @Composable
+private fun OutputVerdictPill(text: String) {
+    Surface(
+        shape = Radius.Pill,
+        color = MaterialTheme.colorScheme.secondaryContainer
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+    }
+}
+
+@Composable
 private fun SignalChainNodeCard(
     icon: @Composable () -> Unit,
-    iconBackgroundColor: Color,
+    iconContainerColor: Color,
+    iconContentColor: Color,
     title: String,
     badgeText: String,
-    badgeColor: Color,
-    badgeBackgroundColor: Color,
+    badgeContainerColor: Color,
+    badgeContentColor: Color,
     subtitleItems: List<String>,
+    isFirst: Boolean,
+    isLast: Boolean,
+    isOutput: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = Radius.ControlCompact,
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+    val cardShape = RoundedCornerShape(
+        topStart = if (isFirst) 22.dp else 6.dp,
+        topEnd = if (isFirst) 22.dp else 6.dp,
+        bottomStart = if (isLast) 22.dp else 6.dp,
+        bottomEnd = if (isLast) 22.dp else 6.dp
+    )
+    // Plain shaped background (not Surface): the connector overhangs the card
+    // edge, so it must not be clipped by a Surface graphics layer.
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .background(SurfaceLadder.card(MaterialTheme.colorScheme), cardShape)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(Radius.Small)
-                    .background(iconBackgroundColor),
+                    .size(40.dp)
+                    .clip(if (isOutput) CircleShape else Radius.ControlCompact)
+                    .background(iconContainerColor),
                 contentAlignment = Alignment.Center
             ) {
-                icon()
+                CompositionLocalProvider(LocalContentColor provides iconContentColor) {
+                    icon()
+                }
             }
 
             Column(modifier = Modifier.weight(1f)) {
@@ -668,265 +826,98 @@ private fun SignalChainNodeCard(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(Radius.Inner)
-                            .background(badgeBackgroundColor)
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                    ) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(shape = Radius.Pill, color = badgeContainerColor) {
                         Text(
                             text = badgeText,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = badgeColor,
-                            fontSize = 10.sp
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeContentColor
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(3.dp))
-
-                BulletWrappingRow(
-                    items = subtitleItems,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BulletWrappingRow(
-    items: List<String>,
-    modifier: Modifier = Modifier
-) {
-    if (items.isEmpty()) return
-
-    val itemColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val separatorColor = MaterialTheme.colorScheme.outlineVariant
-
-    Layout(
-        content = {
-            // 0 until N: item texts
-            items.forEach { text ->
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = itemColor,
-                    fontSize = 12.sp
-                )
-            }
-            // N until 2N - 1: distinct bullet separators
-            repeat((items.size - 1).coerceAtLeast(0)) {
-                Text(
-                    text = "•",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = separatorColor,
-                    fontSize = 9.sp,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-            }
-        },
-        modifier = modifier
-    ) { measurables, constraints ->
-        val itemCount = items.size
-        val itemPlaceables = (0 until itemCount).map {
-            measurables[it].measure(constraints.copy(minWidth = 0, minHeight = 0))
-        }
-        val bulletPlaceables = (itemCount until measurables.size).map {
-            measurables[it].measure(constraints.copy(minWidth = 0, minHeight = 0))
-        }
-        val singleBulletWidth = bulletPlaceables.firstOrNull()?.width ?: 0
-        val singleBulletHeight = bulletPlaceables.firstOrNull()?.height ?: 0
-
-        val maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
-        val lines = mutableListOf<MutableList<Placeable>>()
-        val lineItemPositions = mutableListOf<MutableList<Int>>()
-        val lineBulletPositions = mutableListOf<MutableList<Int>>()
-
-        var currentLine = mutableListOf<Placeable>()
-        var currentItemXs = mutableListOf<Int>()
-        var currentBulletXs = mutableListOf<Int>()
-        var currentLineWidth = 0
-
-        itemPlaceables.forEach { item ->
-            val neededWidth = if (currentLine.isEmpty()) item.width else singleBulletWidth + item.width
-            if (currentLine.isNotEmpty() && currentLineWidth + neededWidth > maxWidth) {
-                // Line wrap: save line without trailing bullet
-                lines.add(currentLine)
-                lineItemPositions.add(currentItemXs)
-                lineBulletPositions.add(currentBulletXs)
-
-                currentLine = mutableListOf()
-                currentItemXs = mutableListOf()
-                currentBulletXs = mutableListOf()
-                currentLineWidth = 0
-            }
-
-            if (currentLine.isNotEmpty()) {
-                currentBulletXs.add(currentLineWidth)
-                currentLineWidth += singleBulletWidth
-            }
-            currentItemXs.add(currentLineWidth)
-            currentLine.add(item)
-            currentLineWidth += item.width
-        }
-
-        if (currentLine.isNotEmpty()) {
-            lines.add(currentLine)
-            lineItemPositions.add(currentItemXs)
-            lineBulletPositions.add(currentBulletXs)
-        }
-
-        val lineSpacing = 2.dp.roundToPx()
-        val lineHeight = (itemPlaceables.maxOfOrNull { it.height } ?: 0).coerceAtLeast(singleBulletHeight)
-        val totalHeight = if (lines.isEmpty()) 0 else lines.size * lineHeight + (lines.size - 1).coerceAtLeast(0) * lineSpacing
-        val resolvedWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else (lines.maxOfOrNull { line -> line.sumOf { it.width } } ?: 0)
-
-        layout(resolvedWidth, totalHeight) {
-            var y = 0
-            var bulletIndex = 0
-            lines.forEachIndexed { lineIdx, line ->
-                val itemXs = lineItemPositions[lineIdx]
-                val bXs = lineBulletPositions[lineIdx]
-
-                bXs.forEach { bx ->
-                    if (bulletIndex < bulletPlaceables.size) {
-                        val bulletPlaceable = bulletPlaceables[bulletIndex++]
-                        val bulletY = y + (lineHeight - bulletPlaceable.height) / 2
-                        bulletPlaceable.placeRelative(bx, bulletY)
-                    }
+                if (subtitleItems.isNotEmpty()) {
+                    Text(
+                        text = subtitleItems.joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
                 }
-
-                line.forEachIndexed { itemIdx, placeable ->
-                    val itemX = itemXs[itemIdx]
-                    val itemY = y + (lineHeight - placeable.height) / 2
-                    placeable.placeRelative(itemX, itemY)
-                }
-
-                y += lineHeight + lineSpacing
             }
         }
+
     }
 }
 
 @Composable
-private fun SignalChainConnector(
-    label: String? = null,
-    highlightColor: Color? = null
-) {
-    val lineColor = highlightColor?.copy(alpha = 0.5f) ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        // Vertical Connector Line on the left (aligned with icon centers)
-        Box(
-            modifier = Modifier
-                .padding(start = 27.dp)
-                .width(2.dp)
-                .height(if (label != null) 24.dp else 16.dp)
-                .background(lineColor)
-        )
-
-        // Optional Centered Pill
-        if (!label.isNullOrBlank()) {
-            val pillBg = highlightColor?.copy(alpha = 0.12f) ?: MaterialTheme.colorScheme.surfaceContainerHighest
-            val contentColor = highlightColor ?: MaterialTheme.colorScheme.onSurfaceVariant
-
-            Surface(
-                modifier = Modifier.padding(start = 40.dp),
-                shape = Radius.Tiny,
-                color = pillBg
-            ) {
-                Text(
-                    text = label,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = contentColor,
-                    fontSize = 10.sp
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MetricCardSegment(
+private fun MetricBentoTile(
+    icon: ImageVector,
     label: String,
     value: String,
     sub: String?,
-    shape: Shape
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+        modifier = modifier.heightIn(min = 88.dp),
+        shape = Radius.ControlRoomy,
+        color = SurfaceLadder.card(MaterialTheme.colorScheme)
     ) {
-        MetricListRow(
-            label = label,
-            value = value,
-            sub = sub,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
-        )
-    }
-}
-
-@Composable
-private fun MetricListRow(
-    label: String,
-    value: String,
-    sub: String?,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.sp
-        )
         Column(
-            horizontalAlignment = Alignment.End,
-            modifier = Modifier.padding(start = 12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFeatureSettings = "tnum"
-                ),
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!sub.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
                 Text(
-                    text = sub,
+                    text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
                     fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Column {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!sub.isNullOrBlank()) {
+                    Text(
+                        text = sub,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

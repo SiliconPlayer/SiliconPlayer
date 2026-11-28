@@ -37,7 +37,7 @@ internal fun TopBarNavigationIcon(
             Icon(
                 imageVector = imageVector,
                 contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(24.dp)
             )
         }

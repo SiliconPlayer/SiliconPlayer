@@ -51,6 +51,7 @@ import com.flopster101.siliconplayer.VisualizationNoteNameFormat
 import com.flopster101.siliconplayer.VisualizationOscColorMode
 import com.flopster101.siliconplayer.VisualizationRenderBackend
 import com.flopster101.siliconplayer.VisualizationVuAnchor
+import com.flopster101.siliconplayer.ui.theme.AccentHarmony
 import com.flopster101.siliconplayer.ui.visualization.gl.BarsGlTextureVisualization
 import com.flopster101.siliconplayer.ui.visualization.gl.OscilloscopeGlTextureVisualization
 import com.flopster101.siliconplayer.ui.visualization.gl.VuMetersGlTextureVisualization
@@ -210,21 +211,23 @@ fun BasicVisualizationOverlay(
 ) {
     if (mode == VisualizationMode.Off) return
 
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val customAccent = { argb: Int -> AccentHarmony.harmonize(Color(argb), primaryAccent) }
     val monetBarColor = if (barUseThemeColor) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+        primaryAccent.copy(alpha = 0.85f)
     } else {
         MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)
     }
-    val monetOscLineColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
-    val monetOscGridColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+    val monetOscLineColor = primaryAccent.copy(alpha = 0.92f)
+    val monetOscGridColor = primaryAccent.copy(alpha = 0.34f)
     val artworkBaseColor = remember(artwork) {
         extractArtworkColorProfile(artwork)?.let(::deriveReadableArtworkVisualizationColor)
     } ?: monetOscLineColor
     val artworkGridColor = artworkBaseColor.copy(alpha = 0.34f)
     val hasArtwork = artwork != null
-    val barCustomColor = Color(barCustomColorArgb)
-    val customLineColor = Color(oscCustomLineColorArgb)
-    val customGridColor = Color(oscCustomGridColorArgb)
+    val barCustomColor = customAccent(barCustomColorArgb)
+    val customLineColor = customAccent(oscCustomLineColorArgb)
+    val customGridColor = customAccent(oscCustomGridColorArgb)
     val barColor = resolveOscColor(
         hasArtwork = hasArtwork,
         noArtworkMode = barColorModeNoArtwork,
@@ -250,11 +253,11 @@ fun BasicVisualizationOverlay(
         customColor = customGridColor
     )
     val monetVuColor = if (vuUseThemeColor) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+        primaryAccent.copy(alpha = 0.9f)
     } else {
         MaterialTheme.colorScheme.tertiary.copy(alpha = 0.9f)
     }
-    val vuCustomColor = Color(vuCustomColorArgb)
+    val vuCustomColor = customAccent(vuCustomColorArgb)
     val vuAccentColor = resolveOscColor(
         hasArtwork = hasArtwork,
         noArtworkMode = vuColorModeNoArtwork,
@@ -266,10 +269,10 @@ fun BasicVisualizationOverlay(
     val vuColor = vuAccentColor
     val vuLabelColor = deriveVuLabelColor(vuAccentColor)
     val vuBackgroundColor = deriveVuTrackColor(vuAccentColor)
-    val channelScopeCustomLineColor = Color(channelScopeCustomLineColorArgb)
-    val channelScopeCustomGridColor = Color(channelScopeCustomGridColorArgb)
-    val channelScopeCustomTextColor = Color(channelScopeCustomTextColorArgb)
-    val channelScopeVuCustomColor = Color(channelScopeTextVuCustomColorArgb)
+    val channelScopeCustomLineColor = customAccent(channelScopeCustomLineColorArgb)
+    val channelScopeCustomGridColor = customAccent(channelScopeCustomGridColorArgb)
+    val channelScopeCustomTextColor = customAccent(channelScopeCustomTextColorArgb)
+    val channelScopeVuCustomColor = customAccent(channelScopeTextVuCustomColorArgb)
     val channelScopeCornerRadiusShape = RoundedCornerShape(channelScopeCornerRadiusDp.coerceIn(0, 48).dp)
     val channelScopeCornerRadiusPx = with(LocalDensity.current) {
         channelScopeCornerRadiusDp.coerceIn(0, 48).dp.toPx()
@@ -306,7 +309,6 @@ fun BasicVisualizationOverlay(
         AppDefaults.Visualization.tracePixelsPerDpMin,
         AppDefaults.Visualization.tracePixelsPerDpMax
     )
-    val primaryColor = MaterialTheme.colorScheme.primary
     val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
     val visUsesArtworkColor = when (mode) {
         VisualizationMode.Bars -> barColorModeWithArtwork == VisualizationOscColorMode.Artwork
@@ -334,7 +336,7 @@ fun BasicVisualizationOverlay(
         isPlaying,
         trackKey,
         visualAlpha,
-        primaryColor,
+        primaryAccent,
         surfaceVariantColor,
         contrastScrimColor,
         placeholderIconType,
@@ -346,7 +348,7 @@ fun BasicVisualizationOverlay(
             mode = 0,
             isPlaying = isPlaying,
             trackKey = trackKey,
-            primaryColorArgb = primaryColor.toArgb(),
+            primaryColorArgb = primaryAccent.toArgb(),
             surfaceColorArgb = surfaceVariantColor.toArgb(),
             contrastScrimColorArgb = contrastScrimColor.toArgb(),
             placeholderIconType = placeholderIconType,

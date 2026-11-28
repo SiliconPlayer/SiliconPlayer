@@ -1,6 +1,7 @@
 package com.flopster101.siliconplayer.ui.screens
 
 import com.flopster101.siliconplayer.ui.theme.Radius
+import com.flopster101.siliconplayer.ui.theme.SurfaceLadder
 import com.flopster101.siliconplayer.data.sha1Hex
 import com.flopster101.siliconplayer.migrateVisualizationBackendsToVulkan
 import com.flopster101.siliconplayer.onGloballyPositionedDeferred
@@ -3145,8 +3146,8 @@ private fun AudioOutputRoutePill(
             )
             .focusable(),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        color = SurfaceLadder.card(MaterialTheme.colorScheme),
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp),
@@ -4130,8 +4131,8 @@ private fun TransportControls(
                             .focusable(enabled = previousTransportEnabled),
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            containerColor = SurfaceLadder.card(MaterialTheme.colorScheme),
+                            contentColor = MaterialTheme.colorScheme.onSurface
                         )
                     ) {
                         Icon(
@@ -4253,8 +4254,8 @@ private fun TransportControls(
                             .focusable(enabled = nextTransportEnabled),
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            containerColor = SurfaceLadder.card(MaterialTheme.colorScheme),
+                            contentColor = MaterialTheme.colorScheme.onSurface
                         )
                     ) {
                         Icon(
@@ -5496,8 +5497,8 @@ private fun WearPlayerContent(
                                     enabled = canPreviousTrack,
                                     modifier = Modifier.size(prevNextSize),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        containerColor = SurfaceLadder.card(MaterialTheme.colorScheme),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
                                     )
                                 ) {
                                     Icon(
@@ -5545,8 +5546,8 @@ private fun WearPlayerContent(
                                     enabled = canNextTrack,
                                     modifier = Modifier.size(prevNextSize),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        containerColor = SurfaceLadder.card(MaterialTheme.colorScheme),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
                                     )
                                 ) {
                                     Icon(

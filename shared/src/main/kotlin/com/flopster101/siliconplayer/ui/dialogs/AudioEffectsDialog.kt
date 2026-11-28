@@ -964,7 +964,7 @@ private fun CompactLabeledDropdownField(
     Column(modifier = modifier.fillMaxWidth()) {
         DialogSectionLabel(
             text = label,
-            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+            modifier = Modifier.padding(bottom = 4.dp)
         )
         Surface(
             modifier = Modifier

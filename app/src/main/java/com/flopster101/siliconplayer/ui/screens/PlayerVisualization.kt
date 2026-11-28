@@ -2071,6 +2071,8 @@ internal fun AlbumArtPlaceholder(
     }
     val themePrimaryColor = MaterialTheme.colorScheme.primary
     val themeSurfaceIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val scopeCeilingColor = MaterialTheme.colorScheme.surfaceBright
+    val scopeFloorColor = MaterialTheme.colorScheme.surfaceDim
     val useScopeArtworkBackground =
         visualizationMode != VisualizationMode.ChannelScope ||
             (
@@ -2081,6 +2083,8 @@ internal fun AlbumArtPlaceholder(
         artwork,
         themePrimaryColor,
         themeSurfaceIsLight,
+        scopeCeilingColor,
+        scopeFloorColor,
         channelScopePrefs.backgroundMode,
         channelScopePrefs.customBackgroundColorArgb
     ) {
@@ -2092,13 +2096,11 @@ internal fun AlbumArtPlaceholder(
                     ?: themePrimaryColor.copy(alpha = 1f)
                 if (themeSurfaceIsLight) {
                     val lightTint = lerp(accent, Color.White, 0.62f)
-                    val ceiling = Color(0xFFF4F6F8)
-                    lerp(ceiling, lightTint, 0.70f).copy(alpha = 1f)
+                    lerp(scopeCeilingColor, lightTint, 0.70f).copy(alpha = 1f)
                 } else {
                     // Keep it dark for scope contrast, but avoid collapsing to plain black.
                     val darkTint = lerp(accent, Color.Black, 0.62f)
-                    val floor = Color(0xFF101418)
-                    lerp(floor, darkTint, 0.70f).copy(alpha = 1f)
+                    lerp(scopeFloorColor, darkTint, 0.70f).copy(alpha = 1f)
                 }
             }
         }

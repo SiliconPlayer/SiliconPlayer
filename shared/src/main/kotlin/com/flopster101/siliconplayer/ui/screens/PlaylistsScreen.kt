@@ -1,6 +1,7 @@
 package com.flopster101.siliconplayer.ui.screens
 
 import com.flopster101.siliconplayer.ui.theme.Radius
+import com.flopster101.siliconplayer.ui.theme.AccentHarmony
 import com.flopster101.siliconplayer.PlaylistEntrySortMode
 import com.flopster101.siliconplayer.PlaylistSortMode
 import com.flopster101.siliconplayer.formatSourceIdForDisplay
@@ -6878,7 +6879,9 @@ internal fun PlaylistCoverArt(
 
     val commonIcon = resolveCommonPlaylistFormatIcon(entries)
     val fallbackIcon = commonIcon ?: (heroIcon ?: Icons.Default.LibraryMusic)
-    val customTint = iconTintArgb?.let { Color(it) }
+    val customTint = iconTintArgb?.let {
+        AccentHarmony.harmonize(Color(it), MaterialTheme.colorScheme.primary)
+    }
     val hasGeneratedCover = autoMosaicEnabled && when (coverGenerationMode) {
         PlaylistCoverGenerationMode.Never -> false
         PlaylistCoverGenerationMode.AtLeastFour -> mosaicArtworks.size >= 4
@@ -8168,7 +8171,7 @@ private fun PlaylistCollectionRow(
         },
         icon = Icons.Default.LibraryMusic,
         iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+        iconTint = MaterialTheme.colorScheme.onSurface,
         leadingContent = {
             PlaylistCoverArt(
                 entries = playlist.entries,
