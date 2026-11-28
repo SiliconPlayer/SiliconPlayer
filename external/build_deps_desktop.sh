@@ -420,7 +420,7 @@ build_ayfly() {
     (
         cd "$BUILD_DIR/.so_work"
         "$AR" x "$static_lib"
-        "$CXX" -shared -o "$BUILD_DIR/libayfly.so" -Wl,-soname,libayfly.so $DEP_OPT_FLAGS ./*.o
+        "$CXX" -shared -o "$BUILD_DIR/libayfly.so" -Wl,-soname,libayfly.so $ARCH_FLAGS $DEP_OPT_FLAGS ./*.o
     )
     cp "$BUILD_DIR/libayfly.so" "$INSTALL_DIR/lib/libayfly.so"
     cp "$PROJECT_PATH/src/libayfly/ayfly.h" \
