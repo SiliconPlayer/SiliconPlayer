@@ -102,6 +102,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.flopster101.siliconplayer.AboutCatalog
 import com.flopster101.siliconplayer.GroupedRowCard
 import com.flopster101.siliconplayer.TrackTextInputActive
 import com.flopster101.siliconplayer.VerticalScrollbarTrack
@@ -1925,6 +1926,7 @@ private fun EffectNodeCard(
         label = "nodeArrowRotation"
     )
     val contentAlpha = if (node.enabled) 1f else 0.45f
+    val versionLabel = remember(node.id) { effectVersionLabel(node.id) }
     val rowShape = RoundedCornerShape(Radius.InnerSize)
 
     Surface(
@@ -1996,7 +1998,7 @@ private fun EffectNodeCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = formatEffectNodeSubtitle(node, descriptor),
+                            text = formatEffectNodeSubtitle(node, descriptor, versionLabel),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp,
@@ -2487,13 +2489,36 @@ private fun formatDbLabel(valueDb: Float): String {
     return String.format(Locale.US, "%.1f dB", clean)
 }
 
+private fun effectVersionLabel(effectId: String): String? {
+    val entityId = when {
+        effectId == EffectNodeIds.CHIPGOODIZER -> "lib.chipgoodizer"
+        effectId.startsWith("openmpt.") -> "core.libopenmpt"
+        else -> return null
+    }
+    return AboutCatalog.resolveVersion(entityId)?.takeIf { it.isNotBlank() }
+}
+
+private fun formatParamValue(param: EffectParamDescriptor, value: Float): String =
+    if (param.isInteger) {
+        "${param.label} ${value.roundToInt()}"
+    } else {
+        String.format(Locale.US, "%s %.1f", param.label, value)
+    }
+
 private fun formatEffectNodeSubtitle(
     node: EffectNode,
-    descriptor: EffectDescriptor?
+    descriptor: EffectDescriptor?,
+    versionLabel: String?
 ): String {
-    if (!node.enabled) return "Bypassed"
     val parts = ArrayList<String>()
+    parts.add(if (node.enabled) "Enabled" else "Disabled")
+    versionLabel?.let(parts::add)
     when (node.id) {
+        EffectNodeIds.CHIPGOODIZER -> {
+            val preset = (node.params["preset"] ?: 3f).roundToInt()
+                .coerceIn(0, chipgoodizerPresetNames.lastIndex)
+            parts.add(chipgoodizerPresetNames[preset])
+        }
         EffectNodeIds.OPENMPT_BASS -> {
             val depth = (node.params["depth"] ?: 2f).roundToInt()
             val range = (node.params["range"] ?: 2f).roundToInt()
@@ -2507,10 +2532,10 @@ private fun formatEffectNodeSubtitle(
             parts.add("$delay ms")
         }
         EffectNodeIds.OPENMPT_REVERB -> {
-            val depth = (node.params["depth"] ?: 6f).roundToInt()
+            val depth = (node.params["depth"] ?: 8f).roundToInt()
             val preset = (node.params["preset"] ?: 0f).roundToInt().coerceIn(0, reverbPresetNames.lastIndex)
-            parts.add("Depth $depth")
             parts.add(reverbPresetNames[preset])
+            parts.add("Depth $depth")
         }
         EffectNodeIds.OPENMPT_BITCRUSH -> {
             val bits = (node.params["bits"] ?: 16f).roundToInt()
@@ -2522,20 +2547,12 @@ private fun formatEffectNodeSubtitle(
             parts.add(String.format(Locale.US, "%s%.1f dB", sign, db))
         }
         else -> {
-            descriptor?.params.orEmpty().forEach { p ->
-                val v = node.params[p.id] ?: p.defaultValue
-                if (p.isInteger) {
-                    parts.add("${p.label} ${v.roundToInt()}")
-                } else {
-                    parts.add(String.format(Locale.US, "%s %.1f", p.label, v))
-                }
+            descriptor?.params?.firstOrNull()?.let { param ->
+                parts.add(formatParamValue(param, node.params[param.id] ?: param.defaultValue))
             }
         }
     }
-    if (node.options.mono) {
-        parts.add("Mono")
-    }
-    return parts.joinToString(" • ").ifEmpty { "Active" }
+    return parts.joinToString(" • ")
 }
 
 @Composable
