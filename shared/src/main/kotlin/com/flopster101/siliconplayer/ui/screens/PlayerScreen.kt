@@ -104,6 +104,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -214,9 +215,11 @@ import com.flopster101.siliconplayer.LocalTextInputTracker
 import com.flopster101.siliconplayer.tvKeyLongPress
 import com.flopster101.siliconplayer.ui.dialogs.dialogScrollableContentNavigation
 import com.flopster101.siliconplayer.ui.dialogs.AudioOutputDetailsDialog
-import com.flopster101.siliconplayer.ui.dialogs.DialogResetButton
+import com.flopster101.siliconplayer.ui.dialogs.DialogFlatActionButton
+import com.flopster101.siliconplayer.ui.dialogs.DialogFlatIconButton
 import com.flopster101.siliconplayer.ui.dialogs.DialogSectionLabel
 import com.flopster101.siliconplayer.ui.dialogs.FloatingActionDialog
+import com.flopster101.siliconplayer.ui.dialogs.HelpDialog
 import com.flopster101.siliconplayer.ui.dialogs.VisualizationModePickerDialog
 import com.flopster101.siliconplayer.ui.dialogs.VisualizationOptionsSheet
 import java.io.File
@@ -4489,6 +4492,36 @@ private fun sortChannelControlsForDisplay(
 }
 
 @Composable
+private fun ChannelControlActions(
+    onUnmuteAll: () -> Unit,
+    onHelp: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        DialogFlatActionButton(
+            text = "Unmute all",
+            icon = Icons.Default.Refresh,
+            onClick = onUnmuteAll
+        )
+        DialogFlatIconButton(
+            icon = Icons.Default.Info,
+            contentDescription = "Help",
+            onClick = onHelp
+        )
+    }
+}
+
+private val channelControlHelpPoints = listOf(
+    "Tap a channel to mute or unmute it. Long press to solo it, muting every other channel.",
+    "Unavailable channels stay dimmed and update while this dialog is open.",
+    "A core may have its own configurable channels, or only master channels."
+)
+
+@Composable
 private fun ChannelControlDialog(
     onDismiss: () -> Unit
 ) {
@@ -4501,6 +4534,7 @@ private fun ChannelControlDialog(
         )
     }
     var decoderChannels by remember { mutableStateOf(emptyList<ChannelControlItem>()) }
+    var showChannelHelpDialog by remember { mutableStateOf(false) }
 
     fun loadMasterState() {
         masterChannels = masterChannels.map { channel ->
@@ -4659,28 +4693,10 @@ private fun ChannelControlDialog(
                 )
             }
             HorizontalDivider()
-            Text(
-                text = "Tap: mute/unmute. Long press: solo this channel (mutes others).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            ChannelControlActions(
+                onUnmuteAll = unmuteAllChannels,
+                onHelp = { showChannelHelpDialog = true }
             )
-            Text(
-                text = "Unavailable channels are greyed out and update while this dialog is open.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "Core-specific channel groups will be added per decoder.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            TextButton(
-                onClick = unmuteAllChannels,
-                modifier = Modifier.align(Alignment.Start),
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                Text("Unmute all")
-            }
         }
     }
 
@@ -4728,25 +4744,19 @@ private fun ChannelControlDialog(
                     )
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                DialogResetButton(text = "Unmute all", onClick = unmuteAllChannels)
-                Text(
-                    text = "Tap: mute/unmute. Long press: solo this channel (mutes others).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Unavailable channels are greyed out and update while this dialog is open.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Core-specific channel groups will be added per decoder.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            ChannelControlActions(
+                onUnmuteAll = unmuteAllChannels,
+                onHelp = { showChannelHelpDialog = true }
+            )
         }
+    }
+
+    if (showChannelHelpDialog) {
+        HelpDialog(
+            title = "Channel controls help",
+            points = channelControlHelpPoints,
+            onDismiss = { showChannelHelpDialog = false }
+        )
     }
 }
 
@@ -4796,43 +4806,30 @@ private fun ChannelControlGrid(
                     rowItems.forEach { item ->
                         val isActive = item.available && !item.muted
                         val backgroundColor = when {
-                            !pickerStyle && !item.available -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            !pickerStyle && item.muted -> MaterialTheme.colorScheme.surfaceVariant
+                            !item.available -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
+                            !pickerStyle && item.muted -> MaterialTheme.colorScheme.surfaceContainerLow
                             !pickerStyle -> MaterialTheme.colorScheme.primary
                             isActive -> MaterialTheme.colorScheme.primaryContainer
-                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            else -> MaterialTheme.colorScheme.surfaceContainerLow
                         }
                         val contentColor = when {
-                            !pickerStyle && !item.available -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            !item.available -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             !pickerStyle && item.muted -> MaterialTheme.colorScheme.onSurfaceVariant
                             !pickerStyle -> MaterialTheme.colorScheme.onPrimary
                             isActive -> MaterialTheme.colorScheme.onPrimaryContainer
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
-                        val tileShape = if (pickerStyle) Radius.Card else MaterialTheme.shapes.large
-                        val tileModifier = if (pickerStyle) {
-                            Modifier
-                                .alpha(if (item.available) 1f else 0.45f)
-                                .border(
-                                    width = if (isActive) 1.5.dp else 0.dp,
-                                    color = if (isActive) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = tileShape
-                                )
-                        } else {
-                            Modifier
-                        }
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(tileShape)
-                                .then(tileModifier)
+                                .clip(Radius.Card)
                                 .tvKeyLongPress(if (item.available) { { onSoloHold(item) } } else null)
                                 .combinedClickable(
                                     enabled = item.available,
                                     onClick = { onToggleMute(item) },
                                     onLongClick = { onSoloHold(item) }
                                 ),
-                            shape = tileShape,
+                            shape = Radius.Card,
                             color = backgroundColor
                         ) {
                             Box(
@@ -4844,11 +4841,7 @@ private fun ChannelControlGrid(
                                 CompositionLocalProvider(
                                     LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(
                                         color = contentColor,
-                                        fontWeight = when {
-                                            pickerStyle && isActive -> FontWeight.Bold
-                                            pickerStyle -> FontWeight.Medium
-                                            else -> null
-                                        }
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
                                     )
                                 ) {
                                     AutoSizeChipLabel(item.name)
