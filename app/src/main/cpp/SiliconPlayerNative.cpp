@@ -3875,6 +3875,10 @@ Java_com_flopster101_siliconplayer_NativeBridge_getChannelScopeTextCapabilities(
         JNIEnv* env, jobject thiz, jstring decoderName) {
     const char* name = env->GetStringUTFChars(decoderName, 0);
     int caps = DecoderRegistry::getInstance().getChannelScopeTextCapabilities(name);
+    if (caps != 0 && audioEngine) {
+        const int current = audioEngine->getCurrentChannelScopeTextCapabilities(name);
+        if (current >= 0) caps &= current;
+    }
     env->ReleaseStringUTFChars(decoderName, name);
     return caps;
 }

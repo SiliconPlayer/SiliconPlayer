@@ -172,6 +172,8 @@ public:
             int outputSampleRate,
             int samplesPerChannel) const;
     std::vector<int32_t> getChannelScopeTextState(int maxChannels);
+    // -1 when the named decoder is not loaded or reports no format-specific caps.
+    int getCurrentChannelScopeTextCapabilities(const char* name);
     // Decoder generation; flips before every decoder swap (any thread).
     uint64_t getDecoderSerial() const { return decoderSerial.load(std::memory_order_relaxed); }
     std::vector<std::string> getDecoderToggleChannelNames();
@@ -478,6 +480,9 @@ private:
         double durationSeconds = 0.0;
     };
     mutable std::mutex metadataCacheMutex;
+    std::mutex textCapsCacheMutex;
+    std::string cachedTextCapsDecoderName;
+    int cachedTextCaps = -1;
     std::string cachedMetadataTitle;
     std::string cachedMetadataArtist;
     std::string cachedMetadataAlbum;

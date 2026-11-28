@@ -557,7 +557,17 @@ void AyflyDecoder::applyToggleChannelMutesLocked() {
 }
 
 int AyflyDecoder::getChannelScopeTextCapabilities() const {
-    return AudioDecoder::kScopeTextNote | AudioDecoder::kScopeTextVolume;
+    return AudioDecoder::kScopeTextNote |
+           AudioDecoder::kScopeTextVolume |
+           AudioDecoder::kScopeTextEffects |
+           AudioDecoder::kScopeTextInstrument |
+           AudioDecoder::kScopeTextSample;
+}
+
+int AyflyDecoder::getCurrentChannelScopeTextCapabilities() const {
+    std::lock_guard<std::mutex> lock(decodeMutex);
+    if (!song) return getChannelScopeTextCapabilities();
+    return ay_getchanneltextcapabilities(song);
 }
 
 std::vector<int32_t> AyflyDecoder::getChannelScopeTextState(int maxChannels) {
@@ -584,18 +594,26 @@ std::vector<int32_t> AyflyDecoder::getChannelScopeTextState(int maxChannels) {
         if (written > AY_CHANNEL_TEXT_VOLUME && fields[AY_CHANNEL_TEXT_VOLUME] >= 0) {
             volume = std::clamp(fields[AY_CHANNEL_TEXT_VOLUME] * 255 / 15, 0, 255);
         }
+        const int effect = written > AY_CHANNEL_TEXT_EFFECT
+                ? fields[AY_CHANNEL_TEXT_EFFECT] : 0;
+        const int effectParam = written > AY_CHANNEL_TEXT_EFFECT_PARAM
+                ? fields[AY_CHANNEL_TEXT_EFFECT_PARAM] : -1;
+        const int instrument = written > AY_CHANNEL_TEXT_INSTRUMENT
+                ? fields[AY_CHANNEL_TEXT_INSTRUMENT] : -1;
+        const int sample = written > AY_CHANNEL_TEXT_SAMPLE
+                ? fields[AY_CHANNEL_TEXT_SAMPLE] : -1;
         int flags = 0;
         if (recentPeak > 0.0015f || note > 0 || volume > 0) flags |= kFlagActive;
         if (note > 0) hasText = true;
         flat[base + 0] = ch;
         flat[base + 1] = note;
         flat[base + 2] = volume;
-        flat[base + 3] = 0;
-        flat[base + 4] = -1;
+        flat[base + 3] = effect;
+        flat[base + 4] = effectParam;
         flat[base + 5] = 0;
         flat[base + 6] = -1;
-        flat[base + 7] = -1;
-        flat[base + 8] = -1;
+        flat[base + 7] = instrument;
+        flat[base + 8] = sample;
         flat[base + 9] = flags;
     }
     if (!hasText) return {};

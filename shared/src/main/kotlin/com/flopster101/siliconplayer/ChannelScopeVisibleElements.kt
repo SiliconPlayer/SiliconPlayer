@@ -126,6 +126,21 @@ private fun channelScopeVisibleElementOptionCatalog(): List<ChannelScopeVisibleE
             elementId = ChannelScopeVisibleElementId.Volume
         ),
         ChannelScopeVisibleElementOption(
+            coreId = "ayfly",
+            coreLabel = "AyFly",
+            elementId = ChannelScopeVisibleElementId.EffectPrimary
+        ),
+        ChannelScopeVisibleElementOption(
+            coreId = "ayfly",
+            coreLabel = "AyFly",
+            elementId = ChannelScopeVisibleElementId.Instrument
+        ),
+        ChannelScopeVisibleElementOption(
+            coreId = "ayfly",
+            coreLabel = "AyFly",
+            elementId = ChannelScopeVisibleElementId.Sample
+        ),
+        ChannelScopeVisibleElementOption(
             coreId = "gme",
             coreLabel = "Game Music Emu",
             elementId = ChannelScopeVisibleElementId.Volume

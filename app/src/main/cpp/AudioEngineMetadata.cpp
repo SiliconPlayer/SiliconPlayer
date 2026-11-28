@@ -1143,6 +1143,19 @@ void AudioEngine::getChannelScopeCadence(int ratesOut[6]) {
     visScopeCadenceWindowStartNs = nowNs;
 }
 
+int AudioEngine::getCurrentChannelScopeTextCapabilities(const char* name) {
+    if (name == nullptr) return -1;
+    std::lock_guard<std::mutex> cacheLock(textCapsCacheMutex);
+    std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
+    if (!lock.owns_lock() || !decoder) {
+        return cachedTextCapsDecoderName == name ? cachedTextCaps : -1;
+    }
+    if (std::string(decoder->getName()) != name) return -1;
+    cachedTextCapsDecoderName = name;
+    cachedTextCaps = decoder->getCurrentChannelScopeTextCapabilities();
+    return cachedTextCaps;
+}
+
 std::vector<int32_t> AudioEngine::getChannelScopeTextState(int maxChannels) {
     // Non-blocking: text is cosmetic and polled at low rate; returning empty
     // on contention lets callers keep their previous states instead of

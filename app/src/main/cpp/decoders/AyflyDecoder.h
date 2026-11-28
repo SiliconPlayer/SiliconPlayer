@@ -59,6 +59,7 @@ public:
         return channelScopeState;
     }
     int getChannelScopeTextCapabilities() const override;
+    int getCurrentChannelScopeTextCapabilities() const override;
     std::vector<int32_t> getChannelScopeTextState(int maxChannels) override;
 
     const char* getName() const override { return "ayfly"; }

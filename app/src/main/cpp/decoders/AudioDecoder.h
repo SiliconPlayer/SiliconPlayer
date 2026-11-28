@@ -104,6 +104,9 @@ public:
     static constexpr int kScopeTextInstrument = 1 << 3;
     static constexpr int kScopeTextSample = 1 << 4;
     virtual int getChannelScopeTextCapabilities() const { return 0; }
+    // -1 when the decoder has no format-specific gating; otherwise the bits
+    // supported by the currently loaded song.
+    virtual int getCurrentChannelScopeTextCapabilities() const { return -1; }
     virtual std::shared_ptr<ChannelScopeSharedState> getChannelScopeSharedState() const { return {}; }
     // Flat per-channel state payload for channel-scope text overlays.
     // Stride/field semantics are defined on the app side.
