@@ -133,6 +133,7 @@ bool XmpDecoder::open(const char* path) {
     struct xmp_module_info mi;
     xmp_get_module_info(context, &mi);
     moduleChannels = mi.mod->chn;
+    moduleVolBase = std::max(1, mi.vol_base);
     moduleInstruments = mi.mod->ins;
     moduleSamples = mi.mod->smp;
     title = mi.mod->name;
@@ -617,7 +618,13 @@ std::vector<int32_t> XmpDecoder::getChannelScopeTextState(int maxChannels) {
         // libxmp keys are OpenMPT note numbers minus one, and OpenMPT numbering
         // is what the overlay formatter expects.
         const int note = (ci.note >= 1 && ci.note <= 119) ? ci.note + 1 : -1;
-        const int volume = std::clamp(static_cast<int>(ci.volume), 0, 64) * 4;
+        // ci.volume is the live post-envelope level; the row's volume column is
+        // the value the composer wrote and is what the text slot must show.
+        // A zero column value means no volume command on this row.
+        const int authoredVol = static_cast<int>(ci.event.vol) - 1;
+        const int volume = ci.event.vol > 0
+                ? std::clamp((authoredVol * 255) / moduleVolBase, 0, 255)
+                : -1;
         int effectLetter = 0;
         int effectParam = -1;
         if (ci.event.fxt != 0 || ci.event.fxp != 0) {
@@ -632,7 +639,7 @@ std::vector<int32_t> XmpDecoder::getChannelScopeTextState(int maxChannels) {
                 ? static_cast<int>(ci.sample) + 1 : -1;
 
         int flags = 0;
-        if (note > 0 || volume > 0 || instrument > 0 || sample > 0) {
+        if (note > 0 || volume >= 0 || instrument > 0 || sample > 0) {
             flags |= kFlagActive;
         }
         if (isAmigaModule) {

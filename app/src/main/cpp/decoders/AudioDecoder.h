@@ -96,8 +96,9 @@ public:
     static constexpr const char* kFeatureChannelScope = "channel_scope";
     // Channel-scope text capability bits for getChannelScopeTextCapabilities().
     // Text slots: 0 channel, 1 note, 2 volume, 3/4 effect primary, 5/6 effect
-    // secondary, 7 instrument, 8 sample, 9 flags. VOLUME means real tracker or
-    // player volume; meter-derived levels are not volume.
+    // secondary, 7 instrument, 8 sample, 9 flags. VOLUME is the explicit volume
+    // command or column value written in the pattern row; live amplitude,
+    // envelope output and meter levels are not volume.
     static constexpr int kScopeTextNote = 1 << 0;
     static constexpr int kScopeTextVolume = 1 << 1;
     static constexpr int kScopeTextEffects = 1 << 2;

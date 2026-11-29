@@ -24,7 +24,7 @@ int KSND_GetChannelPatternState(KPlayer* player, int* state, int stride, int n_c
 
 namespace {
 constexpr int kChannelScopeTextStride = 10;
-constexpr int kKlystrackPatternStateStride = 7;
+constexpr int kKlystrackPatternStateStride = 8;
 constexpr int kChannelScopeTextFlagActive = 1 << 0;
 constexpr int kKlystrackEffectCodeSentinel = 0x100;
 constexpr int kKlystrackNoteNone = 0xFF;
@@ -331,14 +331,18 @@ std::vector<int32_t> KlystrackDecoder::getChannelScopeTextState(int maxChannels)
         const size_t base = static_cast<size_t>(channel * kChannelScopeTextStride);
         const int rawNote = nativeState[nativeBase + 2];
         const int noteOffset = nativeState[nativeBase + 3];
-        const int volume = std::clamp(nativeState[nativeBase + 4], 0, 255);
+        const int liveVolume = nativeState[nativeBase + 4];
+        const int authoredVolume = nativeState[nativeBase + 7];
+        const int volume = authoredVolume >= 0
+                ? std::clamp((authoredVolume * 255) / 128, 0, 255)
+                : -1;
         const int rawEffect = nativeState[nativeBase + 5];
         const int rawInstrument = nativeState[nativeBase + 6];
         const int note = normalizeKlystrackDisplayNote(rawNote, noteOffset);
         const int instrument = normalizeKlystrackInstrumentIndex(rawInstrument);
 
         int flags = 0;
-        if (note > 0 || volume > 0 || rawEffect >= 0 || instrument > 0 || isKlystrackSpecialNote(rawNote)) {
+        if (note > 0 || liveVolume > 0 || rawEffect >= 0 || instrument > 0 || isKlystrackSpecialNote(rawNote)) {
             flags |= kChannelScopeTextFlagActive;
         }
 

@@ -1548,7 +1548,8 @@ double Sc68Decoder::getPlaybackPositionSeconds() {
 }
 
 int Sc68Decoder::getChannelScopeTextCapabilities() const {
-    return AudioDecoder::kScopeTextVolume;
+    // SNDH exposes YM/Paula volume registers, not authored pattern commands.
+    return 0;
 }
 
 std::vector<int32_t> Sc68Decoder::getChannelScopeTextState(int maxChannels) {
@@ -1597,7 +1598,7 @@ std::vector<int32_t> Sc68Decoder::getChannelScopeTextState(int maxChannels) {
 
         flat[base + 0] = channel;
         flat[base + 1] = -1;
-        flat[base + 2] = exportedVolume;
+        flat[base + 2] = -1;
         flat[base + 3] = 0;
         flat[base + 4] = -1;
         flat[base + 5] = 0;

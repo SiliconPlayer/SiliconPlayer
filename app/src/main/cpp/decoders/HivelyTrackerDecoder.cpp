@@ -768,8 +768,9 @@ std::string HivelyTrackerDecoder::getInstrumentNamesInfo() {
 }
 
 int HivelyTrackerDecoder::getChannelScopeTextCapabilities() const {
+    // HVL has no authored volume column; the replayer only exposes its live
+    // amplitude, which must not be reported as a volume command.
     return AudioDecoder::kScopeTextNote |
-           AudioDecoder::kScopeTextVolume |
            AudioDecoder::kScopeTextEffects |
            AudioDecoder::kScopeTextInstrument;
 }
@@ -806,7 +807,7 @@ std::vector<int32_t> HivelyTrackerDecoder::getChannelScopeTextState(int maxChann
         const size_t nativeBase = static_cast<size_t>(channel * kHivelyPatternStateStride);
         const size_t base = static_cast<size_t>(channel * kChannelScopeTextStride);
         const int note = nativeState[nativeBase + 0];
-        const int volume = std::clamp(nativeState[nativeBase + 1], 0, 255);
+        const int volume = -1;
         const int effectPrimary = nativeState[nativeBase + 2];
         const int effectPrimaryParam = nativeState[nativeBase + 3];
         const int effectSecondary = nativeState[nativeBase + 4];
@@ -815,7 +816,6 @@ std::vector<int32_t> HivelyTrackerDecoder::getChannelScopeTextState(int maxChann
         int flags = 0;
         if (nativeState[nativeBase + 7] != 0 ||
             note > 0 ||
-            volume > 0 ||
             instrument > 0 ||
             effectPrimary >= 0 ||
             effectSecondary >= 0) {

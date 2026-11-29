@@ -44,6 +44,7 @@ std::string formatNoteName(int32_t note, int32_t format) {
 }
 
 std::string formatVolume(int32_t volume) {
+    if (volume < 0) return "---";
     char buffer[8];
     std::snprintf(buffer, sizeof(buffer), "V%03d", std::clamp(volume, 0, 999));
     return buffer;
@@ -675,7 +676,7 @@ ChannelScopeRenderer::TextFields ChannelScopeRenderer::buildTextFields(
         if (fields.note.empty()) fields.note = "--";
     }
     if (showVolume_) {
-        fields.volume = formatVolume(state ? state->volume : 0);
+        fields.volume = formatVolume(state ? state->volume : -1);
     }
     if (showEffectPrimary_) {
         fields.effectPrimary = formatEffect(

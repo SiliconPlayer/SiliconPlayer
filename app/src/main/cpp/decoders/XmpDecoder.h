@@ -70,6 +70,7 @@ private:
     double duration = 0.0;
     int renderSampleRate = 48000;
     int moduleChannels = 0;
+    int moduleVolBase = 64;
     int moduleInstruments = 0;
     int moduleSamples = 0;
     int moduleOrders = 0;

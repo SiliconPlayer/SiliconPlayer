@@ -1497,6 +1497,7 @@ std::vector<int32_t> FurnaceDecoder::getChannelScopeTextState(int maxChannels) {
 
         int patternNote = -1;
         int patternInstrument = -1;
+        int patternVolume = -1;
         int patternEffectPrimary = -1;
         int patternEffectPrimaryParam = -1;
         int patternEffectSecondary = -1;
@@ -1508,6 +1509,7 @@ std::vector<int32_t> FurnaceDecoder::getChannelScopeTextState(int maxChannels) {
             if (pattern != nullptr) {
                 patternNote = pattern->newData[currentRow][DIV_PAT_NOTE];
                 patternInstrument = pattern->newData[currentRow][DIV_PAT_INS];
+                patternVolume = pattern->newData[currentRow][DIV_PAT_VOL];
                 const int effectCols = std::clamp(
                         static_cast<int>(engine->curSubSong->pat[channel].effectCols),
                         0,
@@ -1539,19 +1541,19 @@ std::vector<int32_t> FurnaceDecoder::getChannelScopeTextState(int maxChannels) {
         const DivSamplePos samplePos = engine->getSamplePos(channel);
         const int sample = normalizeFurnaceAssetIndex(samplePos.sample);
 
-        int volume = 0;
-        if (channelState != nullptr) {
-            const int rawVolume = std::max(0, channelState->volume >> 8);
-            const int maxVolume = std::max(1, engine->getMaxVolumeChan(channel));
-            volume = std::clamp((rawVolume * 255) / maxVolume, 0, 255);
-        }
+        // DivChannelState::volume is the live 8.8 level after slides and
+        // envelopes; the row's volume column is the authored command value.
+        const int maxVolume = std::max(1, engine->getMaxVolumeChan(channel));
+        const int volume = patternVolume >= 0
+                ? std::clamp((patternVolume * 255) / maxVolume, 0, 255)
+                : -1;
 
         int flags = 0;
         if ((channelState != nullptr && (channelState->keyOn || channelState->releasing || channelState->doNote)) ||
             note > 0 ||
             instrument > 0 ||
             sample > 0 ||
-            volume > 0 ||
+            volume >= 0 ||
             patternEffectPrimary >= 0 ||
             patternEffectSecondary >= 0 ||
             isFurnaceSpecialNote(patternNote)) {

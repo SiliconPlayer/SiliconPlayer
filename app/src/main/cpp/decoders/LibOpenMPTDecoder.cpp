@@ -638,16 +638,17 @@ std::vector<int32_t> LibOpenMPTDecoder::getChannelScopeTextState(int maxChannels
     std::vector<int32_t> flat(static_cast<size_t>(channels * kStride), -1);
     for (int channel = 0; channel < channels; ++channel) {
         const size_t base = static_cast<size_t>(channel * kStride);
-        int32_t nativeFields[6] = { -1, 0, 0, -1, -1, -1 };
-        const int written = static_cast<int>(module->get_current_channel_text_state(channel, nativeFields, 6));
+        int32_t nativeFields[7] = { -1, 0, 0, -1, -1, -1, -1 };
+        const int written = static_cast<int>(module->get_current_channel_text_state(channel, nativeFields, 7));
         const int note = (written >= 1) ? nativeFields[0] : -1;
-        const int volume = (written >= 2) ? std::clamp(nativeFields[1], 0, 256) : 0;
+        const int liveVolume = (written >= 2) ? std::clamp(nativeFields[1], 0, 256) : 0;
+        const int volume = (written >= 7) ? std::clamp(nativeFields[6], -1, 255) : -1;
         const int effectLetter = (written >= 3) ? nativeFields[2] : 0;
         const int effectParam = (written >= 4) ? nativeFields[3] : -1;
         const int instrument = (written >= 5) ? nativeFields[4] : -1;
         const int sample = (written >= 6) ? nativeFields[5] : -1;
         int flags = 0;
-        if (volume > 0 || note > 0 || instrument > 0 || sample > 0) {
+        if (liveVolume > 0 || note > 0 || instrument > 0 || sample > 0) {
             flags |= kFlagActive;
         }
         if (isAmigaModule) {

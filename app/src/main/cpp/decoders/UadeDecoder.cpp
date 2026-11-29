@@ -678,7 +678,8 @@ void UadeDecoder::publishScopeSnapshotLocked() {
 }
 
 int UadeDecoder::getChannelScopeTextCapabilities() const {
-    return AudioDecoder::kScopeTextVolume;
+    // PET_VOL is an AUDxVOL register write, not an authored volume command.
+    return 0;
 }
 
 std::vector<int32_t> UadeDecoder::getChannelScopeTextState(int maxChannels) {
@@ -721,7 +722,7 @@ std::vector<int32_t> UadeDecoder::getChannelScopeTextState(int maxChannels) {
 
         flat[base + 0] = channel;
         flat[base + 1] = -1;
-        flat[base + 2] = std::clamp(scopeVolumeByUiChannel[channel], 0, 64);
+        flat[base + 2] = -1;
         flat[base + 3] = 0;
         flat[base + 4] = -1;
         flat[base + 5] = 0;
