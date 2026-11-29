@@ -239,7 +239,7 @@ tasks.register<JavaExec>("exportVideo") {
     mainClass.set("com.flopster101.siliconplayer.desktop.VideoExportKt")
     val exportArguments = listOf(
         "song", "output", "fps", "width", "height", "bitrate", "duration",
-        "visualizer", "antialias", "trigger"
+        "visualizer", "antialias", "trigger", "backend"
     )
         .flatMap { name ->
             (project.findProperty(name) as? String)?.let { listOf("--$name", it) } ?: emptyList()

@@ -8,7 +8,6 @@ import com.flopster101.siliconplayer.platform.AppPreferences
 import com.flopster101.siliconplayer.ui.visualization.OffscreenVisualizationRenderer
 import com.flopster101.siliconplayer.ui.visualization.OffscreenVisualizationRendererFactory
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeNameSource
-import com.flopster101.siliconplayer.ui.visualization.gl.DesktopGlSurface
 
 internal object DesktopOffscreenVisualizationRendererFactory : OffscreenVisualizationRendererFactory {
     override fun create(
@@ -19,7 +18,8 @@ internal object DesktopOffscreenVisualizationRendererFactory : OffscreenVisualiz
         height: Int,
         channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod?,
         channelScopeTriggerMode: VisualizationOscTriggerMode?,
-        artwork: ImageBitmap?
+        artwork: ImageBitmap?,
+        preferVulkan: Boolean
     ): OffscreenVisualizationRenderer {
         return OffscreenVisualizationRenderer(
             mode = mode,
@@ -27,7 +27,9 @@ internal object DesktopOffscreenVisualizationRendererFactory : OffscreenVisualiz
             decoderName = decoderName,
             width = width,
             height = height,
-            surface = DesktopGlSurface,
+            surface = DesktopOffscreenSurface(
+                width, height, preferVulkan && mode != VisualizationMode.ProjectM
+            ),
             bridge = DesktopOffscreenVisualizationBridge,
             nameSource = if (mode == VisualizationMode.ChannelScope) {
                 DesktopChannelScopeNameSource

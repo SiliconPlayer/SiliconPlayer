@@ -34,7 +34,8 @@ private data class ExportOptions(
     val durationSeconds: Double?,
     val visualizationMode: VisualizationMode,
     val channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod,
-    val channelScopeTriggerMode: VisualizationOscTriggerMode
+    val channelScopeTriggerMode: VisualizationOscTriggerMode,
+    val preferVulkan: Boolean
 )
 
 fun main(args: Array<String>) {
@@ -105,7 +106,8 @@ fun main(args: Array<String>) {
             options.visualizationMode, prefs, decoder, options.width, options.height,
             options.channelScopeAntialiasMethod,
             options.channelScopeTriggerMode,
-            DesktopArtworkSupport.loadArtworkForFile(options.song)
+            DesktopArtworkSupport.loadArtworkForFile(options.song),
+            options.preferVulkan
         )
         val ffmpeg = startFfmpeg(options, audioFile)
         try {
@@ -308,7 +310,7 @@ private fun parseExportOptions(args: Array<String>): ExportOptions {
     require(values.keys.all {
         it in setOf(
             "song", "output", "fps", "width", "height", "bitrate", "duration",
-            "visualizer", "antialias", "trigger"
+            "visualizer", "antialias", "trigger", "backend"
         )
     }) {
         "Unknown export option."
@@ -327,6 +329,8 @@ private fun parseExportOptions(args: Array<String>): ExportOptions {
         ?: VisualizationChannelScopeAntialiasMethod.Fast
     val trigger = values["trigger"]?.let(VisualizationOscTriggerMode::fromStorage)
         ?: VisualizationOscTriggerMode.Rising
+    val backend = values["backend"] ?: "vulkan"
+    require(backend in setOf("vulkan", "gl")) { "--backend must be vulkan or gl." }
     require(duration == null || (duration.isFinite() && duration > 0.0)) {
         "--duration must be a positive number of seconds."
     }
@@ -334,7 +338,9 @@ private fun parseExportOptions(args: Array<String>): ExportOptions {
     require(fps in 1..120) { "--fps must be between 1 and 120." }
     require(width in 16..7680 && height in 16..4320) { "Invalid output dimensions." }
     require(bitrate.matches(Regex("[1-9][0-9]*[kKmM]?"))) { "Invalid --bitrate value." }
-    return ExportOptions(song, output, fps, width, height, bitrate, duration, visualizer, antialias, trigger)
+    return ExportOptions(
+        song, output, fps, width, height, bitrate, duration, visualizer, antialias, trigger, backend == "vulkan"
+    )
 }
 
 private fun expandUserPath(path: String): File {

@@ -145,7 +145,8 @@ fun interface OffscreenVisualizationRendererFactory {
         height: Int,
         channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod?,
         channelScopeTriggerMode: VisualizationOscTriggerMode?,
-        artwork: ImageBitmap?
+        artwork: ImageBitmap?,
+        preferVulkan: Boolean
     ): OffscreenVisualizationRenderer
 }
 
