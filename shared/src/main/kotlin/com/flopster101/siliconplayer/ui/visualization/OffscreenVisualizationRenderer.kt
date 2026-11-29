@@ -26,6 +26,9 @@ import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextSe
 import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMaps
 import java.nio.ByteBuffer
 
+private const val EXPORT_DESIGN_HEIGHT_PX = 480f
+private const val EXPORT_HAIRLINE_HEIGHT_PX = 1000f
+
 class OffscreenVisualizationRenderer(
     private val mode: VisualizationMode,
     private val prefs: AppPreferences,
@@ -40,7 +43,8 @@ class OffscreenVisualizationRenderer(
     channelScopeTriggerMode: VisualizationOscTriggerMode? = null,
     private val asyncReadback: Boolean = false
 ) : AutoCloseable {
-    private val density = height / 720f
+    private val density = (height / EXPORT_DESIGN_HEIGHT_PX).coerceAtLeast(1f)
+    private val lineDensity = (height / EXPORT_HAIRLINE_HEIGHT_PX).coerceIn(0.5f, 1f)
     private val channelScopePrefs = ChannelScopePrefsSupport.from(prefs).let {
         val withAntialias = channelScopeAntialiasMethod?.let { method -> it.copy(antialiasMethod = method) } ?: it
         channelScopeTriggerMode?.let { mode -> withAntialias.copy(triggerModeNative = mode.nativeValue) }
@@ -59,7 +63,7 @@ class OffscreenVisualizationRenderer(
             visualizerHandle = bridge.createVisualizer()
             check(visualizerHandle != 0L) { "Could not create the visualizer." }
             bridge.attachAudioEngine(visualizerHandle)
-            bridge.configureVisualization(visualizerHandle, mode, prefs, channelScopePrefs, density)
+            bridge.configureVisualization(visualizerHandle, mode, prefs, channelScopePrefs, density, lineDensity)
             surfaceHandle = surface.initialize(visualizerHandle)
             check(surfaceHandle != 0L) { "Could not initialize an offscreen visualization surface." }
             bridge.uploadArtwork(visualizerHandle, artwork)
@@ -183,7 +187,8 @@ interface OffscreenVisualizationBridge {
         mode: VisualizationMode,
         prefs: AppPreferences,
         channelScopePrefs: ChannelScopePrefs,
-        density: Float
+        density: Float,
+        lineDensity: Float
     ) {
         val dark = when (ThemeMode.fromStorage(prefs.getString(AppPreferenceKeys.THEME_MODE, null))) {
             ThemeMode.Light -> false
@@ -195,6 +200,7 @@ interface OffscreenVisualizationBridge {
             mode = mode,
             prefs = prefs,
             density = density,
+            lineDensity = lineDensity,
             theme = VisualizationExportTheme(
                 primaryArgb = scheme.primary.toArgb(),
                 tertiaryArgb = scheme.tertiary.toArgb(),

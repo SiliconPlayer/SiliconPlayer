@@ -121,6 +121,7 @@ data class VisualizationConfigSnapshot(
             mode: VisualizationMode,
             prefs: AppPreferences,
             density: Float,
+            lineDensity: Float,
             theme: VisualizationExportTheme
         ): VisualizationConfigSnapshot {
             val nativeMode = nativeMode(mode)
@@ -129,10 +130,12 @@ data class VisualizationConfigSnapshot(
             val scope = ChannelScopePrefsSupport.from(prefs)
             val common = commonValues(mode, prefs, scope, density, theme)
             return when (mode) {
-                VisualizationMode.Bars -> fromBarsPrefs(nativeMode, prefs, theme, common)
-                VisualizationMode.Oscilloscope -> fromOscilloscopePrefs(nativeMode, prefs, primary, common)
+                VisualizationMode.Bars -> fromBarsPrefs(nativeMode, prefs, theme, density, common)
+                VisualizationMode.Oscilloscope -> fromOscilloscopePrefs(nativeMode, prefs, primary, lineDensity, common)
                 VisualizationMode.VuMeters -> fromVuPrefs(nativeMode, prefs, primary, tertiary, common)
-                VisualizationMode.ChannelScope -> fromChannelScopePrefs(nativeMode, scope, density, primary, common)
+                VisualizationMode.ChannelScope -> fromChannelScopePrefs(
+                    nativeMode, scope, density, lineDensity, primary, common
+                )
                 VisualizationMode.Starfield -> fromStarfieldPrefs(nativeMode, prefs, common)
                 VisualizationMode.ProjectM -> copyCommon(nativeMode, common)
                 VisualizationMode.Off -> error("Cannot render visualization mode Off.")
@@ -218,6 +221,7 @@ data class VisualizationConfigSnapshot(
             nativeMode: Int,
             prefs: AppPreferences,
             theme: VisualizationExportTheme,
+            density: Float,
             common: VisualizationConfigSnapshot
         ): VisualizationConfigSnapshot {
             val d = AppDefaults.Visualization.Bars
@@ -248,7 +252,7 @@ data class VisualizationConfigSnapshot(
                 barEndColorArgb = color,
                 barCornerRadiusPx = prefs.getInt(
                     AppPreferenceKeys.VISUALIZATION_BAR_ROUNDNESS_DP, d.roundnessDp
-                ).toFloat(),
+                ).toFloat() * density,
                 barShowFrequencyGuide = prefs.getBoolean(
                     AppPreferenceKeys.VISUALIZATION_BAR_FREQUENCY_GRID_ENABLED, d.frequencyGridEnabled
                 ),
@@ -260,6 +264,7 @@ data class VisualizationConfigSnapshot(
             nativeMode: Int,
             prefs: AppPreferences,
             primary: Color,
+            density: Float,
             common: VisualizationConfigSnapshot
         ): VisualizationConfigSnapshot {
             val d = AppDefaults.Visualization.Oscilloscope
@@ -294,13 +299,13 @@ data class VisualizationConfigSnapshot(
                 )?.let { VisualizationOscTriggerMode.fromStorage(it).nativeValue }
                     ?: d.triggerMode.nativeValue,
                 oscWaveColorArgb = line,
-                oscLineWidthPx = prefs.getInt(
+                oscLineWidthPx = (prefs.getInt(
                     AppPreferenceKeys.VISUALIZATION_OSC_LINE_WIDTH_DP, d.lineWidthDp
-                ).toFloat().coerceAtLeast(1f),
+                ).toFloat() * density).coerceAtLeast(1f),
                 oscGridColorArgb = grid,
-                oscGridWidthPx = prefs.getInt(
+                oscGridWidthPx = (prefs.getInt(
                     AppPreferenceKeys.VISUALIZATION_OSC_GRID_WIDTH_DP, d.gridWidthDp
-                ).toFloat().coerceAtLeast(1f),
+                ).toFloat() * density).coerceAtLeast(1f),
                 oscShowCenterLine = prefs.getBoolean(
                     AppPreferenceKeys.VISUALIZATION_OSC_CENTER_LINE_ENABLED, d.centerLineEnabled
                 ),
@@ -357,6 +362,7 @@ data class VisualizationConfigSnapshot(
             nativeMode: Int,
             scope: ChannelScopePrefs,
             density: Float,
+            lineDensity: Float,
             primary: Color,
             common: VisualizationConfigSnapshot
         ): VisualizationConfigSnapshot {
@@ -393,9 +399,9 @@ data class VisualizationConfigSnapshot(
                 textSizeSp = scope.textSizeSp,
                 paddingPx = scope.textPaddingDp * density,
                 gridColorArgb = grid,
-                gridWidthPx = (scope.gridWidthDp * density).coerceAtLeast(1f),
+                gridWidthPx = (scope.gridWidthDp * lineDensity).coerceAtLeast(1f),
                 lineColorArgb = line,
-                lineWidthPx = (scope.lineWidthDp * density).coerceAtLeast(1f),
+                lineWidthPx = (scope.lineWidthDp * lineDensity).coerceAtLeast(1f),
                 vuColorArgb = vu,
                 textPalette = text,
                 shadowEnabled = scope.textShadowEnabled,
