@@ -7,6 +7,7 @@ import com.flopster101.siliconplayer.VisualizationOscTriggerMode
 import com.flopster101.siliconplayer.platform.AppPreferences
 import com.flopster101.siliconplayer.ui.visualization.OffscreenVisualizationRenderer
 import com.flopster101.siliconplayer.ui.visualization.OffscreenVisualizationRendererFactory
+import com.flopster101.siliconplayer.ui.visualization.StaticVisualizationExportThemeProvider
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeNameSource
 
 internal object DesktopOffscreenVisualizationRendererFactory : OffscreenVisualizationRendererFactory {
@@ -31,6 +32,7 @@ internal object DesktopOffscreenVisualizationRendererFactory : OffscreenVisualiz
                 width, height, preferVulkan && mode != VisualizationMode.ProjectM
             ),
             bridge = DesktopOffscreenVisualizationBridge,
+            themeProvider = StaticVisualizationExportThemeProvider(prefs),
             nameSource = if (mode == VisualizationMode.ChannelScope) {
                 DesktopChannelScopeNameSource
             } else null,

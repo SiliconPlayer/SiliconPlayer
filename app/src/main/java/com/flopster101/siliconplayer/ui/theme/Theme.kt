@@ -10,6 +10,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,9 @@ fun SiliconPlayerTheme(
     }
     val view = LocalView.current
     if (!view.isInEditMode) {
+        LaunchedEffect(colorScheme) {
+            MonetThemeColors.update(colorScheme)
+        }
         SideEffect {
             val window = (view.context as Activity).window
             val supportsDarkStatusIcons = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M

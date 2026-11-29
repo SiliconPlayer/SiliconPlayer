@@ -1,12 +1,8 @@
 package com.flopster101.siliconplayer.ui.visualization
 
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
-import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.ChannelScopeTextCapability
 import com.flopster101.siliconplayer.ChannelScopeVisibleElementId
-import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextFont
 import com.flopster101.siliconplayer.VisualizationMode
@@ -17,8 +13,6 @@ import com.flopster101.siliconplayer.pluginNameForCoreName
 import com.flopster101.siliconplayer.platform.AppPreferences
 import com.flopster101.siliconplayer.ui.screens.ChannelScopePrefs
 import com.flopster101.siliconplayer.ui.screens.ChannelScopePrefsSupport
-import com.flopster101.siliconplayer.ui.theme.IconDarkColorScheme
-import com.flopster101.siliconplayer.ui.theme.IconLightColorScheme
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeNameSource
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextFields
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextPusher
@@ -37,6 +31,7 @@ class OffscreenVisualizationRenderer(
     private val height: Int,
     private val surface: OffscreenVisualizationSurface,
     private val bridge: OffscreenVisualizationBridge,
+    private val themeProvider: VisualizationExportThemeProvider,
     private val nameSource: ChannelScopeNameSource? = null,
     private val artwork: ImageBitmap? = null,
     channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod? = null,
@@ -63,7 +58,9 @@ class OffscreenVisualizationRenderer(
             visualizerHandle = bridge.createVisualizer()
             check(visualizerHandle != 0L) { "Could not create the visualizer." }
             bridge.attachAudioEngine(visualizerHandle)
-            bridge.configureVisualization(visualizerHandle, mode, prefs, channelScopePrefs, density, lineDensity)
+            bridge.configureVisualization(
+                visualizerHandle, mode, prefs, channelScopePrefs, density, lineDensity, themeProvider
+            )
             surfaceHandle = surface.initialize(visualizerHandle)
             check(surfaceHandle != 0L) { "Could not initialize an offscreen visualization surface." }
             bridge.uploadArtwork(visualizerHandle, artwork)
@@ -189,25 +186,15 @@ interface OffscreenVisualizationBridge {
         prefs: AppPreferences,
         channelScopePrefs: ChannelScopePrefs,
         density: Float,
-        lineDensity: Float
+        lineDensity: Float,
+        themeProvider: VisualizationExportThemeProvider
     ) {
-        val dark = when (ThemeMode.fromStorage(prefs.getString(AppPreferenceKeys.THEME_MODE, null))) {
-            ThemeMode.Light -> false
-            ThemeMode.Dark, ThemeMode.Auto -> true
-        }
-        val scheme = if (dark) IconDarkColorScheme else IconLightColorScheme
-        val isLight = scheme.surface.luminance() > 0.5f
         val snapshot = VisualizationConfigSnapshot.fromPrefs(
             mode = mode,
             prefs = prefs,
             density = density,
             lineDensity = lineDensity,
-            theme = VisualizationExportTheme(
-                primaryArgb = scheme.primary.toArgb(),
-                tertiaryArgb = scheme.tertiary.toArgb(),
-                surfaceArgb = scheme.surface.toArgb(),
-                isLight = isLight
-            )
+            theme = themeProvider.currentTheme()
         ).copy(
             channelScopeAntialiasMethod = channelScopePrefs.antialiasMethod.nativeValue,
             channelScopeTriggerMode = channelScopePrefs.triggerModeNative,
