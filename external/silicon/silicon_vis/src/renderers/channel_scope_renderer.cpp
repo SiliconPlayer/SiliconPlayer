@@ -14,6 +14,7 @@ namespace {
 constexpr float kWaveCrtSoftnessPx = 0.75f;
 constexpr float kWaveCrtColumnOverlapPx = 0.5f;
 constexpr float kWaveFastSoftnessPx = 1.0f;
+constexpr float kHeldTextOpacity = 0.42f;
 
 // Text slots are sized from the 8sp reference size, matching the layout
 // metrics the settings previews quote.
@@ -239,9 +240,11 @@ void ChannelScopeRenderer::setAllChannelHistories(
 void ChannelScopeRenderer::setTextStates(const SiliconVisChannelTextState* states, int32_t count) {
     if (!states || count <= 0) {
         textStates_.clear();
+        heldSlots_.clear();
         return;
     }
     textStates_.assign(states, states + count);
+    heldSlots_.resize(static_cast<size_t>(count));
 }
 
 void ChannelScopeRenderer::resolveGrid(int channelCount, int& outCols, int& outRows) const {
@@ -626,6 +629,7 @@ void ChannelScopeRenderer::setTextFields(
     showInstrument_ = showInstrument;
     showSample_ = showSample;
     noteFormat_ = noteFormat;
+    heldSlots_.clear();
 }
 
 int ChannelScopeRenderer::effectSlotCount() const {
@@ -644,14 +648,52 @@ std::string ChannelScopeRenderer::lookupChannelName(int32_t channel, const Silic
     return {};
 }
 
+std::string ChannelScopeRenderer::applyHold(
+    HeldSlot& slot,
+    const std::string& text,
+    bool isOff,
+    std::chrono::steady_clock::time_point now,
+    bool& held
+) {
+    held = false;
+    if (!isOff) {
+        slot.text = text;
+        slot.holding = false;
+        slot.holdUntil = {};
+        return text;
+    }
+    if (heldTextTimeoutMs_ <= 0) return text;
+    if (!slot.holding) {
+        if (slot.text.empty()) return text;
+        slot.holding = true;
+        slot.holdUntil = now + std::chrono::milliseconds(heldTextTimeoutMs_);
+        held = true;
+        return slot.text;
+    }
+    if (now < slot.holdUntil) {
+        held = true;
+        return slot.text;
+    }
+    slot.holding = false;
+    slot.text.clear();
+    slot.holdUntil = {};
+    return text;
+}
+
 ChannelScopeRenderer::TextFields ChannelScopeRenderer::buildTextFields(
     int32_t channel,
-    int32_t sideCounts[2]
-) const {
+    int32_t sideCounts[2],
+    std::chrono::steady_clock::time_point now
+) {
     TextFields fields;
     const SiliconVisChannelTextState* state =
         channel < static_cast<int32_t>(textStates_.size()) ? &textStates_[channel] : nullptr;
     const int32_t flags = state ? state->flags : 0;
+
+    if (channel >= static_cast<int32_t>(heldSlots_.size())) {
+        heldSlots_.resize(static_cast<size_t>(channel) + 1);
+    }
+    HeldSlots& held = heldSlots_[static_cast<size_t>(channel)];
 
     if (showChannel_) {
         fields.channel = lookupChannelName(channel, state);
@@ -672,22 +714,41 @@ ChannelScopeRenderer::TextFields ChannelScopeRenderer::buildTextFields(
         if (fields.chip == fields.channel) fields.chip.clear();
     }
     if (showNote_) {
-        fields.note = formatNoteName(state ? state->note : -1, noteFormat_);
-        if (fields.note.empty()) fields.note = "--";
+        const bool off = !state || state->note <= 0;
+        std::string text = formatNoteName(state ? state->note : -1, noteFormat_);
+        if (text.empty()) text = "--";
+        fields.note = applyHold(held.note, text, off, now, fields.noteHeld);
     }
     if (showVolume_) {
-        fields.volume = formatVolume(state ? state->volume : -1);
+        const bool off = !state || state->volume < 0;
+        fields.volume = applyHold(
+            held.volume,
+            formatVolume(state ? state->volume : -1),
+            off, now, fields.volumeHeld
+        );
     }
     if (showEffectPrimary_) {
-        fields.effectPrimary = formatEffect(
-            state ? state->effectPrimaryLetterAscii : 0,
-            state ? state->effectPrimaryParam : -1
+        const bool off = !state || state->effectPrimaryLetterAscii <= 0 ||
+            state->effectPrimaryParam < 0;
+        fields.effectPrimary = applyHold(
+            held.effectPrimary,
+            formatEffect(
+                state ? state->effectPrimaryLetterAscii : 0,
+                state ? state->effectPrimaryParam : -1
+            ),
+            off, now, fields.effectPrimaryHeld
         );
     }
     if (showEffectSecondary_) {
-        fields.effectSecondary = formatEffect(
-            state ? state->effectSecondaryLetterAscii : 0,
-            state ? state->effectSecondaryParam : -1
+        const bool off = !state || state->effectSecondaryLetterAscii <= 0 ||
+            state->effectSecondaryParam < 0;
+        fields.effectSecondary = applyHold(
+            held.effectSecondary,
+            formatEffect(
+                state ? state->effectSecondaryLetterAscii : 0,
+                state ? state->effectSecondaryParam : -1
+            ),
+            off, now, fields.effectSecondaryHeld
         );
     }
     if ((showInstrument_ || showSample_) && state) {
@@ -749,14 +810,18 @@ void ChannelScopeRenderer::buildTextGeometry() {
     float volSlotW = kVolumeSlotDp * slotScale * density_;
     float effSlotW = kEffectSlotDp * slotScale * density_;
     float itemSpacing = 2.0f * density_;
+    const auto now = std::chrono::steady_clock::now();
 
     const float shadowOffset = std::clamp(scale * 2.8f, 0.75f, 3.0f);
     const float shadowA = 0.50f * alpha_;
     int32_t sideCounts[2] = {0, 0};
 
-    auto textColor = [this](uint32_t argb) {
+    auto shadowFor = [shadowA](bool held) {
+        return shadowA * (held ? kHeldTextOpacity : 1.0f);
+    };
+    auto textColor = [this](uint32_t argb, bool held) {
         gl::Color4f c = gl::argbToColor4f(argb);
-        c.a *= alpha_;
+        c.a *= alpha_ * (held ? kHeldTextOpacity : 1.0f);
         return c;
     };
 
@@ -790,18 +855,18 @@ void ChannelScopeRenderer::buildTextGeometry() {
                 float lower = cursorX - itemSpacing;
                 float upper = std::max(lower, cursorX + itemSpacing + nextLead);
                 bulletX = std::clamp(bulletX, lower, upper);
-                gl::Color4f c = textColor(palette_.separatorArgb);
+                gl::Color4f c = textColor(palette_.separatorArgb, false);
                 textBatcher_.addText(fontAtlas_, "\xE2\x80\xA2", bulletX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - bulletX);
                 cursorX += bulletW + itemSpacing;
             };
 
-            const TextFields fields = buildTextFields(ch, sideCounts);
+            const TextFields fields = buildTextFields(ch, sideCounts, now);
 
             // 1. Channel label
             if (!fields.channel.empty() && cursorX < maxRight) {
                 const std::string text = truncateToWidth(fontAtlas_, fields.channel, maxRight - cursorX, scale);
                 if (!text.empty()) {
-                    gl::Color4f c = textColor(palette_.channelArgb);
+                    gl::Color4f c = textColor(palette_.channelArgb, false);
                     float dw = textBatcher_.addText(fontAtlas_, text, cursorX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
                     cursorX += dw + itemSpacing;
                     hasPrev = true;
@@ -814,8 +879,8 @@ void ChannelScopeRenderer::buildTextGeometry() {
                 float lead = (noteSlotW - fontAtlas_.measureTextWidth(fields.note, scale)) * 0.5f;
                 drawSeparator(lead);
                 if (cursorX + noteSlotW <= maxRight) {
-                    gl::Color4f c = textColor(palette_.noteArgb);
-                    textBatcher_.addText(fontAtlas_, fields.note, cursorX + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
+                    gl::Color4f c = textColor(palette_.noteArgb, fields.noteHeld);
+                    textBatcher_.addText(fontAtlas_, fields.note, cursorX + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(fields.noteHeld), shadowOffset, maxRight - cursorX);
                     cursorX += noteSlotW + itemSpacing;
                     hasPrev = true;
                     prevTrail = lead;
@@ -827,8 +892,8 @@ void ChannelScopeRenderer::buildTextGeometry() {
                 float lead = (volSlotW - fontAtlas_.measureTextWidth(fields.volume, scale)) * 0.5f;
                 drawSeparator(lead);
                 if (cursorX + volSlotW <= maxRight) {
-                    gl::Color4f c = textColor(palette_.volumeArgb);
-                    textBatcher_.addText(fontAtlas_, fields.volume, cursorX + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
+                    gl::Color4f c = textColor(palette_.volumeArgb, fields.volumeHeld);
+                    textBatcher_.addText(fontAtlas_, fields.volume, cursorX + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(fields.volumeHeld), shadowOffset, maxRight - cursorX);
                     cursorX += volSlotW + itemSpacing;
                     hasPrev = true;
                     prevTrail = lead;
@@ -837,15 +902,23 @@ void ChannelScopeRenderer::buildTextGeometry() {
 
             // 4. Effects
             const std::string* effects[2] = {nullptr, nullptr};
+            const bool* effectHeld[2] = {nullptr, nullptr};
             int effectCount = 0;
-            if (showEffectPrimary_) effects[effectCount++] = &fields.effectPrimary;
-            if (showEffectSecondary_) effects[effectCount++] = &fields.effectSecondary;
+            if (showEffectPrimary_) {
+                effects[effectCount] = &fields.effectPrimary;
+                effectHeld[effectCount++] = &fields.effectPrimaryHeld;
+            }
+            if (showEffectSecondary_) {
+                effects[effectCount] = &fields.effectSecondary;
+                effectHeld[effectCount++] = &fields.effectSecondaryHeld;
+            }
             for (int i = 0; i < effectCount; ++i) {
                 float lead = (effSlotW - fontAtlas_.measureTextWidth(*effects[i], scale)) * 0.5f;
+                const bool held = *effectHeld[i];
                 drawSeparator(lead);
                 if (cursorX + effSlotW <= maxRight) {
-                    gl::Color4f c = textColor(palette_.effectArgb);
-                    textBatcher_.addText(fontAtlas_, *effects[i], cursorX + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
+                    gl::Color4f c = textColor(palette_.effectArgb, held);
+                    textBatcher_.addText(fontAtlas_, *effects[i], cursorX + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(held), shadowOffset, maxRight - cursorX);
                     cursorX += effSlotW + itemSpacing;
                     hasPrev = true;
                     prevTrail = lead;
@@ -858,7 +931,7 @@ void ChannelScopeRenderer::buildTextGeometry() {
                 if (maxRight - cursorX > effectiveTextPx / 4.0f) {
                     const std::string text = truncateToWidth(fontAtlas_, fields.chip, maxRight - cursorX, scale);
                     if (!text.empty()) {
-                        gl::Color4f c = textColor(palette_.channelArgb);
+                        gl::Color4f c = textColor(palette_.channelArgb, false);
                         float dw = textBatcher_.addText(fontAtlas_, text, cursorX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
                         cursorX += dw + itemSpacing;
                         hasPrev = true;
@@ -873,7 +946,7 @@ void ChannelScopeRenderer::buildTextGeometry() {
                 if (maxRight - cursorX > effectiveTextPx / 4.0f) {
                     const std::string text = truncateToWidth(fontAtlas_, fields.identifier, maxRight - cursorX, scale);
                     if (!text.empty()) {
-                        gl::Color4f c = textColor(palette_.instrumentOrSampleArgb);
+                        gl::Color4f c = textColor(palette_.instrumentOrSampleArgb, false);
                         textBatcher_.addText(fontAtlas_, text, cursorX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
                     }
                 }

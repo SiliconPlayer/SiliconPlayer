@@ -4,6 +4,7 @@
 #include "gl/gl_primitives.h"
 #include "gl/gl_font_atlas.h"
 #include "ChannelScopeTrigger.h"
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <vector>
@@ -97,6 +98,7 @@ public:
         int32_t noteFormat
     );
     void setTextEnabled(bool enabled) { textEnabled_ = enabled; }
+    void setHeldTextTimeoutMs(int32_t ms) { heldTextTimeoutMs_ = std::clamp(ms, 0, 60000); }
 
     gl::GlFontAtlas& getFontAtlas() { return fontAtlas_; }
 
@@ -115,11 +117,38 @@ private:
         std::string effectSecondary;
         std::string chip;
         std::string identifier;
+        bool noteHeld = false;
+        bool volumeHeld = false;
+        bool effectPrimaryHeld = false;
+        bool effectSecondaryHeld = false;
+    };
+
+    struct HeldSlot {
+        std::string text;
+        std::chrono::steady_clock::time_point holdUntil{};
+        bool holding = false;
+    };
+    struct HeldSlots {
+        HeldSlot note;
+        HeldSlot volume;
+        HeldSlot effectPrimary;
+        HeldSlot effectSecondary;
     };
 
     static std::vector<std::string> splitNewlineSeparated(const char* text);
     std::string lookupChannelName(int32_t channel, const SiliconVisChannelTextState* state) const;
-    TextFields buildTextFields(int32_t channel, int32_t sideCounts[2]) const;
+    std::string applyHold(
+        HeldSlot& slot,
+        const std::string& text,
+        bool isOff,
+        std::chrono::steady_clock::time_point now,
+        bool& held
+    );
+    TextFields buildTextFields(
+        int32_t channel,
+        int32_t sideCounts[2],
+        std::chrono::steady_clock::time_point now
+    );
     int effectSlotCount() const;
 
     float updateVuLevel(int channel, const std::vector<float>& history, float deltaSeconds);
@@ -159,6 +188,8 @@ private:
 
     std::vector<std::vector<float>> channelHistories_;
     std::vector<SiliconVisChannelTextState> textStates_;
+    std::vector<HeldSlots> heldSlots_;
+    int32_t heldTextTimeoutMs_ = 2000;
     std::vector<std::string> channelNames_;
     std::vector<std::string> instrumentNames_;
     std::vector<std::string> sampleNames_;
