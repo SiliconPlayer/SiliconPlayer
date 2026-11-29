@@ -1,5 +1,6 @@
 package com.flopster101.siliconplayer.desktop
 
+import androidx.compose.ui.graphics.ImageBitmap
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscTriggerMode
@@ -17,7 +18,8 @@ internal object DesktopOffscreenVisualizationRendererFactory : OffscreenVisualiz
         width: Int,
         height: Int,
         channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod?,
-        channelScopeTriggerMode: VisualizationOscTriggerMode?
+        channelScopeTriggerMode: VisualizationOscTriggerMode?,
+        artwork: ImageBitmap?
     ): OffscreenVisualizationRenderer {
         return OffscreenVisualizationRenderer(
             mode = mode,
@@ -30,6 +32,7 @@ internal object DesktopOffscreenVisualizationRendererFactory : OffscreenVisualiz
             nameSource = if (mode == VisualizationMode.ChannelScope) {
                 DesktopChannelScopeNameSource
             } else null,
+            artwork = artwork,
             channelScopeAntialiasMethod = channelScopeAntialiasMethod,
             channelScopeTriggerMode = channelScopeTriggerMode,
             asyncReadback = true

@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.ui.visualization
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.ChannelScopeTextCapability
@@ -33,6 +35,7 @@ class OffscreenVisualizationRenderer(
     private val surface: OffscreenVisualizationSurface,
     private val bridge: OffscreenVisualizationBridge,
     private val nameSource: ChannelScopeNameSource? = null,
+    private val artwork: ImageBitmap? = null,
     channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod? = null,
     channelScopeTriggerMode: VisualizationOscTriggerMode? = null,
     private val asyncReadback: Boolean = false
@@ -59,6 +62,7 @@ class OffscreenVisualizationRenderer(
             bridge.configureVisualization(visualizerHandle, mode, prefs, channelScopePrefs, density)
             surfaceHandle = surface.initialize(visualizerHandle)
             check(surfaceHandle != 0L) { "Could not initialize an offscreen visualization surface." }
+            bridge.uploadArtwork(visualizerHandle, artwork)
             bridge.prepareVisualizationMode(visualizerHandle, mode, prefs)
             if (mode == VisualizationMode.ChannelScope && channelScopePrefs.textEnabled) {
                 check(surface.prepareTextAtlas(surfaceHandle, visualizerHandle, channelScopePrefs.textFont)) {
@@ -136,7 +140,8 @@ fun interface OffscreenVisualizationRendererFactory {
         width: Int,
         height: Int,
         channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod?,
-        channelScopeTriggerMode: VisualizationOscTriggerMode?
+        channelScopeTriggerMode: VisualizationOscTriggerMode?,
+        artwork: ImageBitmap?
     ): OffscreenVisualizationRenderer
 }
 
@@ -166,6 +171,7 @@ interface OffscreenVisualizationBridge {
     fun createVisualizer(): Long
     fun attachAudioEngine(visualizerHandle: Long)
     fun configSink(): VisualizationConfigSink
+    fun uploadArtwork(visualizerHandle: Long, artwork: ImageBitmap?) = Unit
     fun prepareVisualizationMode(
         visualizerHandle: Long,
         mode: VisualizationMode,
@@ -184,6 +190,7 @@ interface OffscreenVisualizationBridge {
             ThemeMode.Dark, ThemeMode.Auto -> true
         }
         val scheme = if (dark) IconDarkColorScheme else IconLightColorScheme
+        val isLight = scheme.surface.luminance() > 0.5f
         val snapshot = VisualizationConfigSnapshot.fromPrefs(
             mode = mode,
             prefs = prefs,
@@ -193,7 +200,7 @@ interface OffscreenVisualizationBridge {
                 tertiaryArgb = scheme.tertiary.toArgb(),
                 surfaceArgb = scheme.surface.toArgb(),
                 surfaceVariantArgb = scheme.surfaceVariant.toArgb(),
-                isLight = !dark
+                isLight = isLight
             )
         ).copy(
             channelScopeAntialiasMethod = channelScopePrefs.antialiasMethod.nativeValue,

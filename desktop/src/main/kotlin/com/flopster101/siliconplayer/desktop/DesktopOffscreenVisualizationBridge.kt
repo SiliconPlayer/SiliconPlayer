@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.desktop
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.NativeBridge
@@ -13,6 +15,8 @@ import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextSe
 import com.flopster101.siliconplayer.ui.visualization.gl.DesktopChannelScopeTextSetters
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisConfigSink
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 internal object DesktopOffscreenVisualizationBridge : OffscreenVisualizationBridge {
     override fun setVisualizationActive(
@@ -36,6 +40,30 @@ internal object DesktopOffscreenVisualizationBridge : OffscreenVisualizationBrid
     }
 
     override fun configSink(): VisualizationConfigSink = SiliconVisConfigSink
+
+    override fun uploadArtwork(visualizerHandle: Long, artwork: ImageBitmap?) {
+        if (artwork == null) {
+            SiliconVisNativeBridge.nativeClearArtwork(visualizerHandle)
+            return
+        }
+        try {
+            val pixels = artwork.toPixelMap()
+            val buffer = ByteBuffer.allocateDirect(pixels.width * pixels.height * 4)
+                .order(ByteOrder.nativeOrder())
+            for (argb in pixels.buffer) {
+                buffer.put((argb ushr 16 and 0xFF).toByte())
+                buffer.put((argb ushr 8 and 0xFF).toByte())
+                buffer.put((argb and 0xFF).toByte())
+                buffer.put((argb ushr 24 and 0xFF).toByte())
+            }
+            buffer.flip()
+            SiliconVisNativeBridge.nativeSetArtworkPixels(
+                visualizerHandle, buffer, pixels.width, pixels.height
+            )
+        } catch (_: Throwable) {
+            SiliconVisNativeBridge.nativeClearArtwork(visualizerHandle)
+        }
+    }
 
     override fun prepareVisualizationMode(
         visualizerHandle: Long,

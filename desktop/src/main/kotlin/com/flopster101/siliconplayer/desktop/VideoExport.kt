@@ -104,7 +104,8 @@ fun main(args: Array<String>) {
         frameRenderer = DesktopOffscreenVisualizationRendererFactory.create(
             options.visualizationMode, prefs, decoder, options.width, options.height,
             options.channelScopeAntialiasMethod,
-            options.channelScopeTriggerMode
+            options.channelScopeTriggerMode,
+            DesktopArtworkSupport.loadArtworkForFile(options.song)
         )
         val ffmpeg = startFfmpeg(options, audioFile)
         try {
