@@ -1,16 +1,27 @@
 package com.flopster101.siliconplayer.ui.theme
 
 import android.app.Activity
+import android.app.WallpaperManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 
 private const val LEGACY_SYSTEM_BAR_DARK = 0xFF202020.toInt()
 
@@ -21,13 +32,44 @@ fun SiliconPlayerTheme(
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val useDynamicColor = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var colorRevision by remember { mutableStateOf(0) }
+
+    DisposableEffect(context, lifecycleOwner, useDynamicColor) {
+        if (!useDynamicColor) {
+            onDispose { }
+        } else {
+            val wallpaperManager = WallpaperManager.getInstance(context)
+            val handler = Handler(Looper.getMainLooper())
+            var active = true
+            val colorsListener = WallpaperManager.OnColorsChangedListener { _, _ ->
+                if (active) colorRevision++
+            }
+            wallpaperManager.addOnColorsChangedListener(colorsListener, handler)
+            val lifecycleObserver = LifecycleEventObserver { _, event ->
+                if (active && event == Lifecycle.Event.ON_RESUME) colorRevision++
+            }
+            lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+            onDispose {
+                active = false
+                wallpaperManager.removeOnColorsChangedListener(colorsListener)
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            }
         }
-        darkTheme -> IconDarkColorScheme
-        else -> IconLightColorScheme
+    }
+
+    val colorScheme = remember(colorRevision, useDynamicColor, darkTheme, context) {
+        when {
+            useDynamicColor -> if (darkTheme) {
+                dynamicDarkColorScheme(context)
+            } else {
+                dynamicLightColorScheme(context)
+            }
+            darkTheme -> IconDarkColorScheme
+            else -> IconLightColorScheme
+        }
     }
     val view = LocalView.current
     if (!view.isInEditMode) {
