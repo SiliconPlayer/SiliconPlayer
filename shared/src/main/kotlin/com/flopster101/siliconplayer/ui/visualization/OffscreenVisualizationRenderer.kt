@@ -199,7 +199,6 @@ interface OffscreenVisualizationBridge {
                 primaryArgb = scheme.primary.toArgb(),
                 tertiaryArgb = scheme.tertiary.toArgb(),
                 surfaceArgb = scheme.surface.toArgb(),
-                surfaceVariantArgb = scheme.surfaceVariant.toArgb(),
                 isLight = isLight
             )
         ).copy(

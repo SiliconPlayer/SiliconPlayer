@@ -5,7 +5,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
-import com.flopster101.siliconplayer.VisualizationChannelScopeBackgroundMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextColorMode
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscColorMode
@@ -23,7 +22,6 @@ data class VisualizationExportTheme(
     val primaryArgb: Int,
     val tertiaryArgb: Int,
     val surfaceArgb: Int,
-    val surfaceVariantArgb: Int,
     val isLight: Boolean = false
 )
 
@@ -184,10 +182,8 @@ data class VisualizationConfigSnapshot(
             }
             val surface = if (mode == VisualizationMode.Bars && !showArtwork) {
                 Color(theme.surfaceArgb).copy(alpha = 0.82f).toArgb()
-            } else if (mode == VisualizationMode.ChannelScope) {
-                scopeBackgroundColor(scope)
             } else {
-                theme.surfaceVariantArgb
+                theme.surfaceArgb
             }
             val scrim = if (theme.isLight) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
             return VisualizationConfigSnapshot(
@@ -355,15 +351,6 @@ data class VisualizationConfigSnapshot(
                 vuTrackColorArgb = track.toArgb(),
                 vuLabelColorArgb = fill
             )
-        }
-
-        private fun scopeBackgroundColor(scope: ChannelScopePrefs): Int {
-            if (!scope.showArtworkBackground) return scope.customBackgroundColorArgb
-            return when (scope.backgroundMode) {
-                VisualizationChannelScopeBackgroundMode.Black -> 0xFF000000.toInt()
-                VisualizationChannelScopeBackgroundMode.Custom -> scope.customBackgroundColorArgb
-                else -> 0xFF121212.toInt()
-            }
         }
 
         private fun fromChannelScopePrefs(
