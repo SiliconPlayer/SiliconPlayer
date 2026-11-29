@@ -555,6 +555,7 @@ internal fun AlbumArtPlaceholder(
             channelScopeDcRemovalEnabled = channelScopePrefs.dcRemovalEnabled,
             channelScopeWaveformClippingEnabled = channelScopePrefs.waveformClippingEnabled,
             channelScopeTriggerMode = channelScopePrefs.triggerModeNative,
+            channelScopeTriggerAlgorithm = channelScopePrefs.triggerAlgorithmNative,
             channelScopeWaveRenderMode = channelScopePrefs.waveRenderMode.nativeValue,
             channelScopeAntialiasMethod = channelScopePrefs.antialiasMethod.nativeValue,
             channelScopeTrackTransition = channelScopePrefs.trackTransition.nativeValue,

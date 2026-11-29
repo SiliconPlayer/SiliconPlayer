@@ -45,6 +45,8 @@ import com.flopster101.siliconplayer.VisualizationNoteNameFormat
 import com.flopster101.siliconplayer.VisualizationVuAnchor
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextFields
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextPusher
+import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigValues
+import com.flopster101.siliconplayer.ui.visualization.applyVisualizationConfig
 import com.flopster101.siliconplayer.ui.visualization.channel.GlChannelScopeTextPalette
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -88,7 +90,7 @@ private object VisualizerWarmCache {
 }
 
 data class SiliconNativeGlFrame(
-    val mode: Int, // 1=Bars, 2=Osc, 3=VU, 4=ChannelScope, 5=Starfield, 100=projectM plugin
+    override val mode: Int, // 1=Bars, 2=Osc, 3=VU, 4=ChannelScope, 5=Starfield, 100=projectM plugin
     val isPlaying: Boolean = true,
     val trackKey: String? = null,
     val instrumentNamesByIndex: Map<Int, String> = emptyMap(),
@@ -96,18 +98,18 @@ data class SiliconNativeGlFrame(
     val chipNamesByChannelIndex: Map<Int, String> = emptyMap(),
     val artworkBitmap: Bitmap? = null,
     val placeholderIconResId: Int = 0,
-    val showArtworkBackground: Boolean = true,
-    val monochromeBackdrop: Boolean = false,
-    val visualAlpha: Float = 1f,
-    val primaryColorArgb: Int = 0xFFFFFFFF.toInt(),
-    val surfaceColorArgb: Int = 0xFF121212.toInt(),
-    val placeholderIconType: Int = 1,
-    val contrastMode: Int = 0,
-    val contrastScrimColorArgb: Int = 0xFF000000.toInt(),
+    override val showArtworkBackground: Boolean = true,
+    override val monochromeBackdrop: Boolean = false,
+    override val visualAlpha: Float = 1f,
+    override val primaryColorArgb: Int = 0xFFFFFFFF.toInt(),
+    override val surfaceColorArgb: Int = 0xFF121212.toInt(),
+    override val placeholderIconType: Int = 1,
+    override val contrastMode: Int = 0,
+    override val contrastScrimColorArgb: Int = 0xFF000000.toInt(),
     // Channel scope options
-    val channelLayout: Int = 0,
-    val textAnchor: Int = 0,
-    val vuAnchor: Int = 0,
+    override val channelLayout: Int = 0,
+    override val textAnchor: Int = 0,
+    override val vuAnchor: Int = 0,
     val channelLayoutStrategy: VisualizationChannelScopeLayout = VisualizationChannelScopeLayout.ColumnFirst,
     val channelTextAnchor: VisualizationChannelScopeTextAnchor = VisualizationChannelScopeTextAnchor.TopLeft,
     val channelVuAnchor: VisualizationVuAnchor = VisualizationVuAnchor.Bottom,
@@ -120,17 +122,17 @@ data class SiliconNativeGlFrame(
     val showChip: Boolean = true,
     val showInstrument: Boolean = true,
     val showSample: Boolean = true,
-    val vuEnabled: Boolean = true,
-    val textSizeSp: Int = 8,
+    override val vuEnabled: Boolean = true,
+    override val textSizeSp: Int = 8,
     val textFont: VisualizationChannelScopeTextFont = VisualizationChannelScopeTextFont.System,
     val noteFormat: VisualizationNoteNameFormat = VisualizationNoteNameFormat.American,
-    val paddingPx: Float = 6f,
-    val gridColorArgb: Int = 0x66FFFFFF,
-    val gridWidthPx: Float = 1f,
-    val lineColorArgb: Int = 0xFF80D8FF.toInt(),
-    val lineWidthPx: Float = 1.5f,
-    val vuColorArgb: Int = 0xFF76FF03.toInt(),
-    val textPalette: GlChannelScopeTextPalette = GlChannelScopeTextPalette(
+    override val paddingPx: Float = 6f,
+    override val gridColorArgb: Int = 0x66FFFFFF,
+    override val gridWidthPx: Float = 1f,
+    override val lineColorArgb: Int = 0xFF80D8FF.toInt(),
+    override val lineWidthPx: Float = 1.5f,
+    override val vuColorArgb: Int = 0xFF76FF03.toInt(),
+    override val textPalette: GlChannelScopeTextPalette = GlChannelScopeTextPalette(
         channelArgb = 0xFFCCCCCC.toInt(),
         noteArgb = 0xFF80D8FF.toInt(),
         volumeArgb = 0xFFB9F6CA.toInt(),
@@ -138,66 +140,66 @@ data class SiliconNativeGlFrame(
         instrumentOrSampleArgb = 0xFFEA80FC.toInt(),
         separatorArgb = 0x88FFFFFF.toInt()
     ),
-    val shadowEnabled: Boolean = true,
-    val hideWhenOverflow: Boolean = false,
-    val channelScopeWindowMs: Int = 30,
-    val channelScopeGainPercent: Int = 100,
-    val channelScopeDcRemovalEnabled: Boolean = true,
-    val channelScopeWaveformClippingEnabled: Boolean = true,
-    val channelScopeTriggerMode: Int = 0,
-    val channelScopeTriggerAlgorithm: Int = 0,
-    val channelScopeWaveRenderMode: Int = 1,
-    val channelScopeAntialiasMethod: Int = 0,
+    override val shadowEnabled: Boolean = true,
+    override val hideWhenOverflow: Boolean = false,
+    override val channelScopeWindowMs: Int = 30,
+    override val channelScopeGainPercent: Int = 100,
+    override val channelScopeDcRemovalEnabled: Boolean = true,
+    override val channelScopeWaveformClippingEnabled: Boolean = true,
+    override val channelScopeTriggerMode: Int = 0,
+    override val channelScopeTriggerAlgorithm: Int = 0,
+    override val channelScopeWaveRenderMode: Int = 1,
+    override val channelScopeAntialiasMethod: Int = 0,
     // Track transition: 0 instant, 1 slide-fade reveal, 2 crossfade
     val channelScopeTrackTransition: Int = 1,
     // Oscilloscope options
-    val oscStereo: Boolean = false,
-    val oscWindowMs: Int = 30,
-    val oscTriggerMode: Int = 0,
-    val oscWaveColorArgb: Int = 0xFF80D8FF.toInt(),
-    val oscLineWidthPx: Float = 2f,
-    val oscGridColorArgb: Int = 0x40FFFFFF,
-    val oscGridWidthPx: Float = 1f,
-    val oscShowCenterLine: Boolean = true,
-    val oscShowGrid: Boolean = true,
+    override val oscStereo: Boolean = false,
+    override val oscWindowMs: Int = 30,
+    override val oscTriggerMode: Int = 0,
+    override val oscWaveColorArgb: Int = 0xFF80D8FF.toInt(),
+    override val oscLineWidthPx: Float = 2f,
+    override val oscGridColorArgb: Int = 0x40FFFFFF,
+    override val oscGridWidthPx: Float = 1f,
+    override val oscShowCenterLine: Boolean = true,
+    override val oscShowGrid: Boolean = true,
     // Bars options
-    val barCount: Int = 32,
-    val barSmoothingPercent: Int = 50,
-    val barStartColorArgb: Int = 0xFF80D8FF.toInt(),
-    val barEndColorArgb: Int = 0xFF40C4FF.toInt(),
-    val barCornerRadiusPx: Float = 4f,
-    val barShowFrequencyGuide: Boolean = false,
-    val barGuideColorArgb: Int = 0x40FFFFFF,
+    override val barCount: Int = 32,
+    override val barSmoothingPercent: Int = 50,
+    override val barStartColorArgb: Int = 0xFF80D8FF.toInt(),
+    override val barEndColorArgb: Int = 0xFF40C4FF.toInt(),
+    override val barCornerRadiusPx: Float = 4f,
+    override val barShowFrequencyGuide: Boolean = false,
+    override val barGuideColorArgb: Int = 0x40FFFFFF,
     // VU meters options
-    val vuStereo: Boolean = true,
-    val vuMetersAnchor: Int = 2, // 0=top, 1=center, 2=bottom
-    val vuSmoothingPercent: Int = 50,
-    val vuFillColorArgb: Int = 0xFF76FF03.toInt(),
-    val vuTrackColorArgb: Int = 0x40FFFFFF,
-    val vuLabelColorArgb: Int = 0xFFCCCCCC.toInt(),
+    override val vuStereo: Boolean = true,
+    override val vuMetersAnchor: Int = 2, // 0=top, 1=center, 2=bottom
+    override val vuSmoothingPercent: Int = 50,
+    override val vuFillColorArgb: Int = 0xFF76FF03.toInt(),
+    override val vuTrackColorArgb: Int = 0x40FFFFFF,
+    override val vuLabelColorArgb: Int = 0xFFCCCCCC.toInt(),
     // Starfield options (Classic Amiga preset defaults)
-    val starfieldStarCount: Int = 350,
-    val starfieldSpeed: Float = 0.30f,
-    val starfieldFov: Float = 1.0f,
-    val starfieldNearPlane: Float = 0.06f,
-    val starfieldStarColorArgb: Int = 0xFFFFFFFF.toInt(),
-    val starfieldBaseSizePx: Float = 6.0f,
-    val starfieldSizeGrowth: Float = 1.2f,
-    val starfieldFarDim: Float = 0.6f,
-    val starfieldSoftness: Float = 0.25f,
-    val starfieldBeatGlow: Float = 0.0f,
-    val starfieldGlowSize: Float = 3.0f,
-    val starfieldTrailPersistence: Float = 0.55f,
-    val starfieldStreaks: Boolean = false,
-    val starfieldStreakLength: Float = 1.0f,
-    val starfieldCenterX: Float = 0f,
-    val starfieldCenterY: Float = 0f,
-    val starfieldAutoDrift: Boolean = false,
-    val starfieldBeatFollow: Boolean = false,
-    val starfieldReactSpeed: Float = 0.6f,
-    val starfieldFlash: Float = 0.1f,
-    val starfieldSquarePixels: Boolean = false
-)
+    override val starfieldStarCount: Int = 350,
+    override val starfieldSpeed: Float = 0.30f,
+    override val starfieldFov: Float = 1.0f,
+    override val starfieldNearPlane: Float = 0.06f,
+    override val starfieldStarColorArgb: Int = 0xFFFFFFFF.toInt(),
+    override val starfieldBaseSizePx: Float = 6.0f,
+    override val starfieldSizeGrowth: Float = 1.2f,
+    override val starfieldFarDim: Float = 0.6f,
+    override val starfieldSoftness: Float = 0.25f,
+    override val starfieldBeatGlow: Float = 0.0f,
+    override val starfieldGlowSize: Float = 3.0f,
+    override val starfieldTrailPersistence: Float = 0.55f,
+    override val starfieldStreaks: Boolean = false,
+    override val starfieldStreakLength: Float = 1.0f,
+    override val starfieldCenterX: Float = 0f,
+    override val starfieldCenterY: Float = 0f,
+    override val starfieldAutoDrift: Boolean = false,
+    override val starfieldBeatFollow: Boolean = false,
+    override val starfieldReactSpeed: Float = 0.6f,
+    override val starfieldFlash: Float = 0.1f,
+    override val starfieldSquarePixels: Boolean = false
+) : VisualizationConfigValues
 
 @Composable
 fun SiliconNativeGlTextureVisualization(
@@ -760,20 +762,8 @@ internal class SiliconNativeTextureRenderThread(
                         SiliconVisNativeBridge.nativeResize(visHandle, state.width, state.height, density)
                     }
 
-                    // 1. Set mode & artwork theme
-                    SiliconVisNativeBridge.nativeSetMode(visHandle, frame.mode)
-                    SiliconVisNativeBridge.nativeSetArtworkTheme(
-                        visHandle,
-                        frame.primaryColorArgb,
-                        frame.surfaceColorArgb,
-                        frame.placeholderIconType
-                    )
-                    SiliconVisNativeBridge.nativeSetContrastMode(visHandle, frame.contrastMode)
-                    SiliconVisNativeBridge.nativeSetContrastScrim(visHandle, frame.contrastScrimColorArgb)
-                    SiliconVisNativeBridge.nativeSetShowArtworkBackground(visHandle, frame.showArtworkBackground)
-                    SiliconVisNativeBridge.nativeSetBackdropMonochrome(visHandle, frame.monochromeBackdrop)
-                    SiliconVisNativeBridge.nativeSetVisualAlpha(visHandle, frame.visualAlpha)
-                    SiliconVisNativeBridge.nativeSetChannelScopeAntialiasMethod(visHandle, frame.channelScopeAntialiasMethod)
+                    // 1. Set mode, theme and per-mode options
+                    applyVisualizationConfig(SiliconVisConfigSink, visHandle, frame)
 
                     if (frame.mode == 100 && !projectMAttached) {
                         val appContext = context.applicationContext
@@ -913,123 +903,29 @@ internal class SiliconNativeTextureRenderThread(
                         }
                     }
 
-                    // 2. Set options
-                    when (frame.mode) {
-                        4 -> { // Channel Scope
-                            if (localTextSetters.handle != visHandle) {
-                                localTextSetters.handle = visHandle
-                                localTextPusher.reset()
-                            }
-                            localTextPusher.pushText(
-                                enabled = frame.channelScopeTextEnabled,
-                                fields = ChannelScopeTextFields(
-                                    showChannel = frame.showChannel,
-                                    showNote = frame.showNote,
-                                    showVolume = frame.showVolume,
-                                    showEffectPrimary = frame.showEffectPrimary,
-                                    showEffectSecondary = frame.showEffectSecondary,
-                                    showChip = frame.showChip,
-                                    showInstrument = frame.showInstrument,
-                                    showSample = frame.showSample,
-                                    noteFormat = frame.noteFormat
-                                ),
-                                channelNamesByIndex = frame.chipNamesByChannelIndex,
-                                instrumentNamesByIndex = frame.instrumentNamesByIndex,
-                                sampleNamesByIndex = frame.sampleNamesByIndex
-                            )
-                            SiliconVisNativeBridge.nativeSetChannelScopeOptions(
-                                handle = visHandle,
-                                layout = frame.channelLayout,
-                                anchor = frame.textAnchor,
-                                vuAnchor = frame.vuAnchor,
-                                vuEnabled = frame.vuEnabled,
-                                textSizeSp = frame.textSizeSp,
-                                paddingPx = frame.paddingPx,
-                                gridColorArgb = frame.gridColorArgb,
-                                gridWidthPx = frame.gridWidthPx,
-                                lineColorArgb = frame.lineColorArgb,
-                                lineWidthPx = frame.lineWidthPx,
-                                vuColorArgb = frame.vuColorArgb,
-                                chArgb = frame.textPalette.channelArgb,
-                                noteArgb = frame.textPalette.noteArgb,
-                                volArgb = frame.textPalette.volumeArgb,
-                                effArgb = frame.textPalette.effectArgb,
-                                instArgb = frame.textPalette.instrumentOrSampleArgb,
-                                sepArgb = frame.textPalette.separatorArgb,
-                                shadowEnabled = frame.shadowEnabled,
-                                hideWhenOverflow = frame.hideWhenOverflow,
-                                windowMs = frame.channelScopeWindowMs,
-                                gainPercent = frame.channelScopeGainPercent,
-                                dcRemovalEnabled = frame.channelScopeDcRemovalEnabled,
-                                triggerMode = frame.channelScopeTriggerMode,
-                                triggerAlgorithm = frame.channelScopeTriggerAlgorithm,
-                                waveRenderMode = frame.channelScopeWaveRenderMode,
-                                waveformClipping = frame.channelScopeWaveformClippingEnabled
-                            )
+                    // 2. Push channel-scope row text; options come from the shared applier.
+                    if (frame.mode == 4) {
+                        if (localTextSetters.handle != visHandle) {
+                            localTextSetters.handle = visHandle
+                            localTextPusher.reset()
                         }
-                        2 -> { // Oscilloscope
-                            SiliconVisNativeBridge.nativeSetOscilloscopeOptions(
-                                handle = visHandle,
-                                stereo = frame.oscStereo,
-                                windowMs = frame.oscWindowMs,
-                                triggerMode = frame.oscTriggerMode,
-                                waveColorArgb = frame.oscWaveColorArgb,
-                                lineWidthPx = frame.oscLineWidthPx,
-                                gridColorArgb = frame.oscGridColorArgb,
-                                gridWidthPx = frame.oscGridWidthPx,
-                                showCenterLine = frame.oscShowCenterLine,
-                                showGrid = frame.oscShowGrid
-                            )
-                        }
-                        1 -> { // Bars
-                            SiliconVisNativeBridge.nativeSetBarsOptions(
-                                handle = visHandle,
-                                barCount = frame.barCount,
-                                smoothing = frame.barSmoothingPercent / 100f,
-                                startColorArgb = frame.barStartColorArgb,
-                                endColorArgb = frame.barEndColorArgb,
-                                cornerRadiusPx = frame.barCornerRadiusPx,
-                                showFrequencyGuide = frame.barShowFrequencyGuide,
-                                guideColorArgb = frame.barGuideColorArgb
-                            )
-                        }
-                        3 -> { // VU Meters
-                            SiliconVisNativeBridge.nativeSetVuMetersOptions(
-                                handle = visHandle,
-                                stereo = frame.vuStereo,
-                                anchor = frame.vuMetersAnchor,
-                                smoothing = frame.vuSmoothingPercent / 100f,
-                                fillColorArgb = frame.vuFillColorArgb,
-                                trackColorArgb = frame.vuTrackColorArgb,
-                                labelColorArgb = frame.vuLabelColorArgb
-                            )
-                        }
-                        5 -> { // Starfield
-                            SiliconVisNativeBridge.nativeSetStarfieldOptions(
-                                handle = visHandle,
-                                starCount = frame.starfieldStarCount,
-                                speed = frame.starfieldSpeed,
-                                fov = frame.starfieldFov,
-                                nearPlane = frame.starfieldNearPlane,
-                                starColorArgb = frame.starfieldStarColorArgb,
-                                baseSizePx = frame.starfieldBaseSizePx,
-                                sizeGrowth = frame.starfieldSizeGrowth,
-                                farDim = frame.starfieldFarDim,
-                                softness = frame.starfieldSoftness,
-                                beatGlow = frame.starfieldBeatGlow,
-                                glowSize = frame.starfieldGlowSize,
-                                trailPersistence = frame.starfieldTrailPersistence,
-                                streaks = frame.starfieldStreaks,
-                                streakLength = frame.starfieldStreakLength,
-                                centerX = frame.starfieldCenterX,
-                                centerY = frame.starfieldCenterY,
-                                autoDrift = frame.starfieldAutoDrift,
-                                beatFollow = frame.starfieldBeatFollow,
-                                reactSpeed = frame.starfieldReactSpeed,
-                                flash = frame.starfieldFlash,
-                                squareStars = frame.starfieldSquarePixels
-                            )
-                        }
+                        localTextPusher.pushText(
+                            enabled = frame.channelScopeTextEnabled,
+                            fields = ChannelScopeTextFields(
+                                showChannel = frame.showChannel,
+                                showNote = frame.showNote,
+                                showVolume = frame.showVolume,
+                                showEffectPrimary = frame.showEffectPrimary,
+                                showEffectSecondary = frame.showEffectSecondary,
+                                showChip = frame.showChip,
+                                showInstrument = frame.showInstrument,
+                                showSample = frame.showSample,
+                                noteFormat = frame.noteFormat
+                            ),
+                            channelNamesByIndex = frame.chipNamesByChannelIndex,
+                            instrumentNamesByIndex = frame.instrumentNamesByIndex,
+                            sampleNamesByIndex = frame.sampleNamesByIndex
+                        )
                     }
 
                     // Channel-scope track transition: the renderer keeps the

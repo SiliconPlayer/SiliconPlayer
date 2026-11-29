@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.flopster101.siliconplayer.LocalPlayerOverlayVisibility
 import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.ui.visualization.applyVisualizationConfig
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextFields
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextPusher
 import com.flopster101.siliconplayer.AppPreferenceKeys
@@ -778,19 +779,7 @@ internal class SiliconNativeVkRenderThread(
                 SiliconVisNativeBridge.nativeResizeVulkan(visHandle, state.width, state.height, density)
             }
 
-            SiliconVisNativeBridge.nativeSetMode(visHandle, frame.mode)
-            SiliconVisNativeBridge.nativeSetArtworkTheme(
-                visHandle,
-                frame.primaryColorArgb,
-                frame.surfaceColorArgb,
-                frame.placeholderIconType
-            )
-            SiliconVisNativeBridge.nativeSetContrastMode(visHandle, frame.contrastMode)
-            SiliconVisNativeBridge.nativeSetContrastScrim(visHandle, frame.contrastScrimColorArgb)
-            SiliconVisNativeBridge.nativeSetShowArtworkBackground(visHandle, frame.showArtworkBackground)
-            SiliconVisNativeBridge.nativeSetBackdropMonochrome(visHandle, frame.monochromeBackdrop)
-            SiliconVisNativeBridge.nativeSetVisualAlpha(visHandle, frame.visualAlpha)
-            SiliconVisNativeBridge.nativeSetChannelScopeAntialiasMethod(visHandle, frame.channelScopeAntialiasMethod)
+            applyVisualizationConfig(SiliconVisConfigSink, visHandle, frame)
 
             val fontKey = if (frame.mode == 3) "vumeters_sans" else "scope_${frame.textFont.storageValue}"
             if (fontKey != lastTextFontKey) {
@@ -871,122 +860,28 @@ internal class SiliconNativeVkRenderThread(
                 }
             }
 
-            when (frame.mode) {
-                3 -> {
-                    SiliconVisNativeBridge.nativeSetVuMetersOptions(
-                        handle = visHandle,
-                        stereo = frame.vuStereo,
-                        anchor = frame.vuMetersAnchor,
-                        smoothing = frame.vuSmoothingPercent / 100f,
-                        fillColorArgb = frame.vuFillColorArgb,
-                        trackColorArgb = frame.vuTrackColorArgb,
-                        labelColorArgb = frame.vuLabelColorArgb
-                    )
+            if (frame.mode == 4) {
+                if (localTextSetters.handle != visHandle) {
+                    localTextSetters.handle = visHandle
+                    localTextPusher.reset()
                 }
-                2 -> {
-                    SiliconVisNativeBridge.nativeSetOscilloscopeOptions(
-                        handle = visHandle,
-                        stereo = frame.oscStereo,
-                        windowMs = frame.oscWindowMs,
-                        triggerMode = frame.oscTriggerMode,
-                        waveColorArgb = frame.oscWaveColorArgb,
-                        lineWidthPx = frame.oscLineWidthPx,
-                        gridColorArgb = frame.oscGridColorArgb,
-                        gridWidthPx = frame.oscGridWidthPx,
-                        showCenterLine = frame.oscShowCenterLine,
-                        showGrid = frame.oscShowGrid
-                    )
-                }
-                1 -> {
-                    SiliconVisNativeBridge.nativeSetBarsOptions(
-                        handle = visHandle,
-                        barCount = frame.barCount,
-                        smoothing = frame.barSmoothingPercent / 100f,
-                        startColorArgb = frame.barStartColorArgb,
-                        endColorArgb = frame.barEndColorArgb,
-                        cornerRadiusPx = frame.barCornerRadiusPx,
-                        showFrequencyGuide = frame.barShowFrequencyGuide,
-                        guideColorArgb = frame.barGuideColorArgb
-                    )
-                }
-                4 -> {
-                    if (localTextSetters.handle != visHandle) {
-                        localTextSetters.handle = visHandle
-                        localTextPusher.reset()
-                    }
-                    localTextPusher.pushText(
-                        enabled = frame.channelScopeTextEnabled,
-                        fields = ChannelScopeTextFields(
-                            showChannel = frame.showChannel,
-                            showNote = frame.showNote,
-                            showVolume = frame.showVolume,
-                            showEffectPrimary = frame.showEffectPrimary,
-                            showEffectSecondary = frame.showEffectSecondary,
-                            showChip = frame.showChip,
-                            showInstrument = frame.showInstrument,
-                            showSample = frame.showSample,
-                            noteFormat = frame.noteFormat
-                        ),
-                        channelNamesByIndex = frame.chipNamesByChannelIndex,
-                        instrumentNamesByIndex = frame.instrumentNamesByIndex,
-                        sampleNamesByIndex = frame.sampleNamesByIndex
-                    )
-                    SiliconVisNativeBridge.nativeSetChannelScopeOptions(
-                        handle = visHandle,
-                        layout = frame.channelLayout,
-                        anchor = frame.textAnchor,
-                        vuAnchor = frame.vuAnchor,
-                        vuEnabled = frame.vuEnabled,
-                        textSizeSp = frame.textSizeSp,
-                        paddingPx = frame.paddingPx,
-                        gridColorArgb = frame.gridColorArgb,
-                        gridWidthPx = frame.gridWidthPx,
-                        lineColorArgb = frame.lineColorArgb,
-                        lineWidthPx = frame.lineWidthPx,
-                        vuColorArgb = frame.vuColorArgb,
-                        chArgb = frame.textPalette.channelArgb,
-                        noteArgb = frame.textPalette.noteArgb,
-                        volArgb = frame.textPalette.volumeArgb,
-                        effArgb = frame.textPalette.effectArgb,
-                        instArgb = frame.textPalette.instrumentOrSampleArgb,
-                        sepArgb = frame.textPalette.separatorArgb,
-                        shadowEnabled = frame.shadowEnabled,
-                        hideWhenOverflow = frame.hideWhenOverflow,
-                        windowMs = frame.channelScopeWindowMs,
-                        gainPercent = frame.channelScopeGainPercent,
-                        dcRemovalEnabled = frame.channelScopeDcRemovalEnabled,
-                        triggerMode = frame.channelScopeTriggerMode,
-                        triggerAlgorithm = frame.channelScopeTriggerAlgorithm,
-                        waveRenderMode = frame.channelScopeWaveRenderMode,
-                        waveformClipping = frame.channelScopeWaveformClippingEnabled
-                    )
-                }
-                5 -> {
-                    SiliconVisNativeBridge.nativeSetStarfieldOptions(
-                        handle = visHandle,
-                        starCount = frame.starfieldStarCount,
-                        speed = frame.starfieldSpeed,
-                        fov = frame.starfieldFov,
-                        nearPlane = frame.starfieldNearPlane,
-                        starColorArgb = frame.starfieldStarColorArgb,
-                        baseSizePx = frame.starfieldBaseSizePx,
-                        sizeGrowth = frame.starfieldSizeGrowth,
-                        farDim = frame.starfieldFarDim,
-                        softness = frame.starfieldSoftness,
-                        beatGlow = frame.starfieldBeatGlow,
-                        glowSize = frame.starfieldGlowSize,
-                        trailPersistence = frame.starfieldTrailPersistence,
-                        streaks = frame.starfieldStreaks,
-                        streakLength = frame.starfieldStreakLength,
-                        centerX = frame.starfieldCenterX,
-                        centerY = frame.starfieldCenterY,
-                        autoDrift = frame.starfieldAutoDrift,
-                        beatFollow = frame.starfieldBeatFollow,
-                        reactSpeed = frame.starfieldReactSpeed,
-                        flash = frame.starfieldFlash,
-                        squareStars = frame.starfieldSquarePixels
-                    )
-                }
+                localTextPusher.pushText(
+                    enabled = frame.channelScopeTextEnabled,
+                    fields = ChannelScopeTextFields(
+                        showChannel = frame.showChannel,
+                        showNote = frame.showNote,
+                        showVolume = frame.showVolume,
+                        showEffectPrimary = frame.showEffectPrimary,
+                        showEffectSecondary = frame.showEffectSecondary,
+                        showChip = frame.showChip,
+                        showInstrument = frame.showInstrument,
+                        showSample = frame.showSample,
+                        noteFormat = frame.noteFormat
+                    ),
+                    channelNamesByIndex = frame.chipNamesByChannelIndex,
+                    instrumentNamesByIndex = frame.instrumentNamesByIndex,
+                    sampleNamesByIndex = frame.sampleNamesByIndex
+                )
             }
 
             var transitionOffsetX = 0f

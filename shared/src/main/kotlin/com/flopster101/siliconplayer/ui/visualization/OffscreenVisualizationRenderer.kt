@@ -1,7 +1,10 @@
 package com.flopster101.siliconplayer.ui.visualization
 
+import androidx.compose.ui.graphics.toArgb
+import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.ChannelScopeTextCapability
 import com.flopster101.siliconplayer.ChannelScopeVisibleElementId
+import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextFont
 import com.flopster101.siliconplayer.VisualizationMode
@@ -12,6 +15,8 @@ import com.flopster101.siliconplayer.pluginNameForCoreName
 import com.flopster101.siliconplayer.platform.AppPreferences
 import com.flopster101.siliconplayer.ui.screens.ChannelScopePrefs
 import com.flopster101.siliconplayer.ui.screens.ChannelScopePrefsSupport
+import com.flopster101.siliconplayer.ui.theme.IconDarkColorScheme
+import com.flopster101.siliconplayer.ui.theme.IconLightColorScheme
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeNameSource
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextFields
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextPusher
@@ -159,13 +164,40 @@ interface OffscreenVisualizationBridge {
     fun setVisualizationActive(mode: VisualizationMode, decoderName: String, active: Boolean)
     fun createVisualizer(): Long
     fun attachAudioEngine(visualizerHandle: Long)
+    fun configSink(): VisualizationConfigSink
+
     fun configureVisualization(
         visualizerHandle: Long,
         mode: VisualizationMode,
         prefs: AppPreferences,
         channelScopePrefs: ChannelScopePrefs,
         density: Float
-    )
+    ) {
+        val dark = when (ThemeMode.fromStorage(prefs.getString(AppPreferenceKeys.THEME_MODE, null))) {
+            ThemeMode.Light -> false
+            ThemeMode.Dark, ThemeMode.Auto -> true
+        }
+        val scheme = if (dark) IconDarkColorScheme else IconLightColorScheme
+        val snapshot = VisualizationConfigSnapshot.fromPrefs(
+            mode = mode,
+            prefs = prefs,
+            density = density,
+            theme = VisualizationExportTheme(
+                primaryArgb = scheme.primary.toArgb(),
+                tertiaryArgb = scheme.tertiary.toArgb(),
+                surfaceArgb = scheme.surface.toArgb(),
+                surfaceVariantArgb = scheme.surfaceVariant.toArgb(),
+                isLight = !dark
+            )
+        ).copy(
+            channelScopeAntialiasMethod = channelScopePrefs.antialiasMethod.nativeValue,
+            channelScopeTriggerMode = channelScopePrefs.triggerModeNative,
+            channelScopeTriggerAlgorithm = channelScopePrefs.triggerAlgorithmNative,
+            channelScopeWaveRenderMode = channelScopePrefs.waveRenderMode.nativeValue,
+            channelScopeWaveformClippingEnabled = channelScopePrefs.waveformClippingEnabled
+        )
+        applyVisualizationConfig(configSink(), visualizerHandle, snapshot)
+    }
 
     fun getChannelScopeTextState(maxChannels: Int): IntArray
     fun channelScopeTextSetters(visualizerHandle: Long): ChannelScopeTextSetters
