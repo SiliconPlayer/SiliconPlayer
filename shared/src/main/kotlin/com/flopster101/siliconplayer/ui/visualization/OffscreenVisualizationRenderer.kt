@@ -59,6 +59,7 @@ class OffscreenVisualizationRenderer(
             bridge.configureVisualization(visualizerHandle, mode, prefs, channelScopePrefs, density)
             surfaceHandle = surface.initialize(visualizerHandle)
             check(surfaceHandle != 0L) { "Could not initialize an offscreen visualization surface." }
+            bridge.prepareVisualizationMode(visualizerHandle, mode, prefs)
             if (mode == VisualizationMode.ChannelScope && channelScopePrefs.textEnabled) {
                 check(surface.prepareTextAtlas(surfaceHandle, visualizerHandle, channelScopePrefs.textFont)) {
                     "Could not prepare the visualization text atlas."
@@ -165,6 +166,11 @@ interface OffscreenVisualizationBridge {
     fun createVisualizer(): Long
     fun attachAudioEngine(visualizerHandle: Long)
     fun configSink(): VisualizationConfigSink
+    fun prepareVisualizationMode(
+        visualizerHandle: Long,
+        mode: VisualizationMode,
+        prefs: AppPreferences
+    ) = Unit
 
     fun configureVisualization(
         visualizerHandle: Long,
