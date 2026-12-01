@@ -234,13 +234,14 @@ tasks.withType<JavaExec>().configureEach {
 
 tasks.register<JavaExec>("exportVideo") {
     group = "application"
-    description = "Export a local song as an H.264 video using desktop visualization rendering."
+    description = "Export a local song as a video using desktop visualization rendering."
     classpath = sourceSets.getByName("main").runtimeClasspath
     mainClass.set("com.flopster101.siliconplayer.desktop.VideoExportKt")
     val exportArguments = listOf(
         "song", "output", "fps", "width", "height", "bitrate", "duration",
         "visualizer", "antialias", "trigger", "backend",
-        "vcodec", "audioCodec", "audioBitrate", "metadata", "useGain", "useEffects", "ffmpeg"
+        "container", "vcodec", "audioCodec", "audioBitrate", "metadata", "useGain", "useEffects",
+        "ffmpeg"
     )
         .flatMap { name ->
             (project.findProperty(name) as? String)?.let { listOf("--$name", it) } ?: emptyList()

@@ -567,6 +567,8 @@ internal fun buildDesktopVideoExportArguments(request: VideoExportUiRequest): Li
     require(request.destinationLocation.isNotBlank()) { "Choose a destination first." }
     add("--output")
     add(request.destinationLocation)
+    add("--container")
+    add(request.container.label)
     add("--vcodec")
     add(request.videoCodec.name)
     add("--fps")
@@ -856,7 +858,7 @@ private fun VideoExportUiRequest.toCompletion(startedNs: Long): AudioExportCompl
     return AudioExportCompletion(
         outputName = output.name,
         outputLocation = output.absolutePath,
-        formatLabel = "${videoCodec.label} · MP4",
+        formatLabel = "${videoCodec.label} · ${container.label}",
         durationSeconds = durationSeconds,
         sizeBytes = output.length(),
         elapsedSeconds = (System.nanoTime() - startedNs) / 1_000_000_000.0,

@@ -10,10 +10,12 @@ import com.flopster101.siliconplayer.VisualizationOscTriggerMode
 import com.flopster101.siliconplayer.export.AudioExportMetadata
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
+import com.flopster101.siliconplayer.export.VideoExportContainer
 import com.flopster101.siliconplayer.export.buildFfmpegVideoArguments
 import com.flopster101.siliconplayer.export.probeFfmpegEncoders
 import com.flopster101.siliconplayer.export.resolveVideoAudioEncoder
 import com.flopster101.siliconplayer.export.resolveVideoEncoder
+import com.flopster101.siliconplayer.export.videoExportContainerOf
 import com.flopster101.siliconplayer.isVisualizationModeSupported
 import com.flopster101.siliconplayer.ui.visualization.OffscreenVisualizationRenderer
 import java.io.BufferedOutputStream
@@ -48,6 +50,7 @@ internal data class VideoExportOptions(
         VisualizationChannelScopeAntialiasMethod.Fast,
     val channelScopeTriggerMode: VisualizationOscTriggerMode = VisualizationOscTriggerMode.Rising,
     val preferVulkan: Boolean = true,
+    val container: VideoExportContainer = VideoExportContainer.Mp4,
     val videoCodec: VideoExportCodec = VideoExportCodec.H264,
     val audioCodec: VideoExportAudioCodec = VideoExportAudioCodec.Aac,
     val audioBitrateBps: Int? = 192_000,
@@ -155,7 +158,9 @@ internal fun runVideoExport(
             "Could not reopen song for visualization rendering."
         }
         NativeBridge.setRepeatMode(0)
-        val temp = File.createTempFile(".siliconplayer-video-", ".part.mp4", outputDir)
+        val temp = File.createTempFile(
+            ".siliconplayer-video-", ".part.${options.container.extension}", outputDir
+        )
         temporaryOutput.set(temp)
         val pixelBytes = options.width * options.height * 4
         val pixels = ByteBuffer.allocateDirect(pixelBytes)
@@ -404,7 +409,8 @@ private fun startFfmpeg(
             audioEncoder = audioEncoder,
             audioCodec = options.audioCodec,
             audioBitrateBps = options.audioBitrateBps,
-            metadata = metadata
+            metadata = metadata,
+            container = options.container
         )
     )
         .redirectError(ProcessBuilder.Redirect.INHERIT)
@@ -427,7 +433,8 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
         require(name in setOf(
             "song", "output", "fps", "width", "height", "bitrate", "duration",
             "visualizer", "antialias", "trigger", "backend",
-            "vcodec", "audioCodec", "audioBitrate", "metadata", "useGain", "useEffects", "ffmpeg"
+            "container", "vcodec", "audioCodec", "audioBitrate", "metadata", "useGain",
+            "useEffects", "ffmpeg"
         )) { "Unknown option: --$name" }
         require(index + 1 < args.size) { "Missing value for --$name" }
         require(values.put(name, args[index + 1]) == null) { "Duplicate option: --$name" }
@@ -444,8 +451,26 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
         raw.toBoolean()
     }
     val song = requiredPath("song")
+    val requestedContainer = values["container"]?.let { raw ->
+        requireNotNull(
+            VideoExportContainer.entries.firstOrNull { it.label.equals(raw, ignoreCase = true) }
+        ) {
+            "--container must be one of " +
+                VideoExportContainer.entries.joinToString(", ") { it.label } + "."
+        }
+    }
     val output = values["output"]?.let(::expandUserPath)
-        ?: File(song.absoluteFile.parentFile, "${song.nameWithoutExtension}.mp4")
+        ?: File(
+            song.absoluteFile.parentFile,
+            "${song.nameWithoutExtension}." +
+                (requestedContainer ?: VideoExportContainer.Mp4).extension
+        )
+    val container = requestedContainer
+        ?: videoExportContainerOf(output.name)
+        ?: VideoExportContainer.Mp4
+    require(container.extension == output.extension.lowercase(Locale.ROOT)) {
+        "--output must end with .${container.extension} for ${container.label}."
+    }
     val fps = intValue("fps") ?: DEFAULT_FPS
     val width = intValue("width") ?: DEFAULT_WIDTH
     val height = intValue("height") ?: DEFAULT_HEIGHT
@@ -477,6 +502,12 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
     require(duration == null || (duration.isFinite() && duration > 0.0)) {
         "--duration must be a positive number of seconds."
     }
+    require(container.supports(videoCodec)) {
+        "${container.label} cannot carry ${videoCodec.label}."
+    }
+    require(audioCodec in container.audioCodecs) {
+        "${container.label} cannot carry ${audioCodec.label} audio."
+    }
     require(visualizer != VisualizationMode.Off) { "--visualizer must name a visualization mode." }
     require(fps in 1..120) { "--fps must be between 1 and 120." }
     require(width in 16..7680 && height in 16..4320) { "Invalid output dimensions." }
@@ -494,6 +525,7 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
         channelScopeAntialiasMethod = antialias,
         channelScopeTriggerMode = trigger,
         preferVulkan = backend == "vulkan",
+        container = container,
         videoCodec = videoCodec,
         audioCodec = audioCodec,
         audioBitrateBps = audioBitrate,

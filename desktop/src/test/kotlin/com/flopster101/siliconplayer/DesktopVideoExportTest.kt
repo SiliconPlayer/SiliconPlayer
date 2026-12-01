@@ -106,6 +106,7 @@ class DesktopVideoExportTest {
         val explicit = parseVideoExportOptions(
             arrayOf(
                 "--song", input.absolutePath,
+                "--container", "mkv",
                 "--vcodec", "av1",
                 "--audioCodec", "flac",
                 "--backend", "gl",
@@ -113,6 +114,7 @@ class DesktopVideoExportTest {
                 "--force"
             )
         )
+        assertEquals(VideoExportContainer.Mkv, explicit.container)
         assertEquals(VideoExportCodec.Av1, explicit.videoCodec)
         assertEquals(VideoExportAudioCodec.Flac, explicit.audioCodec)
         assertFalse(explicit.preferVulkan)
