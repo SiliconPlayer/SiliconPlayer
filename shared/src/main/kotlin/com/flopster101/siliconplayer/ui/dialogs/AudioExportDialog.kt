@@ -77,6 +77,7 @@ import com.flopster101.siliconplayer.VerticalScrollbarTrack
 import com.flopster101.siliconplayer.adaptiveDialogModifier
 import com.flopster101.siliconplayer.adaptiveDialogProperties
 import com.flopster101.siliconplayer.export.AudioExportCodec
+import com.flopster101.siliconplayer.export.AudioExportCompletionAction
 import com.flopster101.siliconplayer.export.AudioExportContainer
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportEncoder
@@ -84,6 +85,7 @@ import com.flopster101.siliconplayer.export.AudioExportExecutionState
 import com.flopster101.siliconplayer.export.AudioExportFadePlacement
 import com.flopster101.siliconplayer.export.AudioExportFfmpegMode
 import com.flopster101.siliconplayer.export.AudioExportLoopType
+import com.flopster101.siliconplayer.export.AudioExportOutputMode
 import com.flopster101.siliconplayer.export.AudioExportPlatformAdapter
 import com.flopster101.siliconplayer.export.AudioExportRenderOptions
 import com.flopster101.siliconplayer.export.AudioExportRepeatMode
@@ -100,6 +102,7 @@ import com.flopster101.siliconplayer.export.formatAudioExportByteRate
 import com.flopster101.siliconplayer.export.formatAudioExportSizeEstimate
 import com.flopster101.siliconplayer.export.parseAudioExportTime
 import com.flopster101.siliconplayer.export.suggestedAudioExportFileName
+import com.flopster101.siliconplayer.export.suggestedVideoExportFileName
 import com.flopster101.siliconplayer.export.supportedAudioExportContainers
 import com.flopster101.siliconplayer.formatTime
 import com.flopster101.siliconplayer.onSizeChangedDeferred
@@ -133,7 +136,11 @@ internal fun AudioExportDialog(
     if (completion != null) {
         AudioExportCompletionDialog(
             completion = completion,
-            supportedActions = platform.completionActions,
+            supportedActions = if (completion.isVideo) {
+                platform.completionActions - AudioExportCompletionAction.PlayNow
+            } else {
+                platform.completionActions
+            },
             onShare = { platform.shareCompletion(completion) },
             onOpenFolder = { platform.openCompletionFolder(completion) },
             onPlayNow = { platform.playCompletion(completion) },
@@ -143,6 +150,12 @@ internal fun AudioExportDialog(
             }
         )
         return
+    }
+    var outputMode by rememberSaveable { mutableStateOf(AudioExportOutputMode.Audio) }
+    val videoTab = if (platform.videoExportSupported) {
+        rememberVideoExportTabState(source, platform)
+    } else {
+        null
     }
     var encoder by rememberSaveable { mutableStateOf(platform.encoders.first()) }
     var container by rememberSaveable { mutableStateOf(AudioExportContainer.M4a) }
@@ -197,13 +210,21 @@ internal fun AudioExportDialog(
         container in containersFor(codec)
     val isLossless = codec == AudioExportCodec.Flac || codec == AudioExportCodec.Pcm24
     val suggestedFileName = suggestedAudioExportFileName(source.title, container)
-    LaunchedEffect(source.sourceId) {
-        platform.resetDestination(suggestedFileName)
+    LaunchedEffect(source.sourceId, outputMode) {
+        platform.resetDestination(
+            if (outputMode == AudioExportOutputMode.Video) {
+                suggestedVideoExportFileName(source.title)
+            } else {
+                suggestedAudioExportFileName(source.title, container)
+            }
+        )
     }
-    LaunchedEffect(container) {
-        platform.destinationLocation
-            ?.let { audioExportDestinationWithExtension(it, container) }
-            ?.let { platform.setDestination(it) }
+    LaunchedEffect(container, outputMode) {
+        if (outputMode == AudioExportOutputMode.Audio) {
+            platform.destinationLocation
+                ?.let { audioExportDestinationWithExtension(it, container) }
+                ?.let { platform.setDestination(it) }
+        }
     }
     val plannedAudioSeconds = if (loopType == AudioExportLoopType.Duration) {
         loopDurationSeconds ?: source.durationSeconds
@@ -267,7 +288,11 @@ internal fun AudioExportDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (showingProgress) "Exporting audio" else "Export",
+                            text = if (showingProgress) {
+                                if (executionState.isVideo) "Exporting video" else "Exporting audio"
+                            } else {
+                                "Export"
+                            },
                             style = MaterialTheme.typography.headlineSmall,
                             modifier = Modifier.weight(1f)
                         )
@@ -300,8 +325,8 @@ internal fun AudioExportDialog(
                                     AudioExportSectionLabel("Output")
                                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                         SegmentedButton(
-                                            selected = true,
-                                            onClick = {},
+                                            selected = outputMode == AudioExportOutputMode.Audio,
+                                            onClick = { outputMode = AudioExportOutputMode.Audio },
                                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                                             icon = {
                                                 Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -310,9 +335,9 @@ internal fun AudioExportDialog(
                                             Text("Audio")
                                         }
                                         SegmentedButton(
-                                            selected = false,
-                                            onClick = {},
-                                            enabled = false,
+                                            selected = outputMode == AudioExportOutputMode.Video,
+                                            onClick = { outputMode = AudioExportOutputMode.Video },
+                                            enabled = platform.videoExportSupported,
                                             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                                             icon = {
                                                 Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -323,330 +348,263 @@ internal fun AudioExportDialog(
                                     }
                                 }
 
-                                Column {
-                                    AudioExportDropdown(
-                                        label = "Encoder",
-                                        value = encoder,
-                                        values = platform.encoders,
-                                        valueLabel = { it.label },
-                                        onValueChange = {
-                                            encoder = it
-                                            if (it == AudioExportEncoder.MediaCodec) {
-                                                codec = platform.supportedMediaCodecs.minByOrNull { codec ->
-                                                    codec.ordinal
-                                                } ?: AudioExportCodec.Aac
+                                if (outputMode == AudioExportOutputMode.Audio) {
+                                    Column {
+                                        AudioExportDropdown(
+                                            label = "Encoder",
+                                            value = encoder,
+                                            values = platform.encoders,
+                                            valueLabel = { it.label },
+                                            onValueChange = {
+                                                encoder = it
+                                                if (it == AudioExportEncoder.MediaCodec) {
+                                                    codec = platform.supportedMediaCodecs.minByOrNull { codec ->
+                                                        codec.ordinal
+                                                    } ?: AudioExportCodec.Aac
+                                                }
+                                                container = containersFor(codec).first()
+                                                bitrateBps = defaultAudioExportBitrate(codec) ?: 256_000
+                                                if (codec == AudioExportCodec.AmrNb) sampleRateHz = 8_000
+                                                if (codec == AudioExportCodec.Opus) sampleRateHz = 48_000
                                             }
-                                            container = containersFor(codec).first()
-                                            bitrateBps = defaultAudioExportBitrate(codec) ?: 256_000
-                                            if (codec == AudioExportCodec.AmrNb) sampleRateHz = 8_000
-                                            if (codec == AudioExportCodec.Opus) sampleRateHz = 48_000
+                                        )
+                                        if (encoder == AudioExportEncoder.ExternalFfmpeg) {
+                                            AudioExportExternalBinaryRow(platform)
                                         }
-                                    )
-                                    if (encoder == AudioExportEncoder.ExternalFfmpeg) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                                            verticalAlignment = Alignment.Bottom,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                AudioExportFieldLabel("FFmpeg binary")
-                                                Surface(
-                                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                                    shape = Radius.Control,
-                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                    border = androidx.compose.foundation.BorderStroke(
-                                                        1.dp,
-                                                        MaterialTheme.colorScheme.outlineVariant
-                                                    )
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                                                        contentAlignment = Alignment.CenterStart
-                                                    ) {
-                                                        Text(
-                                                            text = platform.externalBinaryLabel ?: "No binary imported",
-                                                            style = MaterialTheme.typography.bodyLarge,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                        if (usesFfmpeg) {
+                                            SingleChoiceSegmentedButtonRow(
+                                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                                            ) {
+                                                AudioExportFfmpegMode.entries.forEachIndexed { index, mode ->
+                                                    SegmentedButton(
+                                                        selected = ffmpegMode == mode,
+                                                        onClick = { ffmpegMode = mode },
+                                                        shape = SegmentedButtonDefaults.itemShape(
+                                                            index = index,
+                                                            count = AudioExportFfmpegMode.entries.size
                                                         )
+                                                    ) {
+                                                        Text(mode.label)
                                                     }
                                                 }
                                             }
-                                            OutlinedButton(
-                                                onClick = platform::chooseExternalBinary,
-                                                shape = Radius.ControlCompact
-                                            ) {
-                                                Text(platform.externalBinaryActionLabel)
-                                            }
                                         }
                                     }
-                                    if (usesFfmpeg) {
-                                        SingleChoiceSegmentedButtonRow(
-                                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-                                        ) {
-                                            AudioExportFfmpegMode.entries.forEachIndexed { index, mode ->
-                                                SegmentedButton(
-                                                    selected = ffmpegMode == mode,
-                                                    onClick = { ffmpegMode = mode },
-                                                    shape = SegmentedButtonDefaults.itemShape(
-                                                        index = index,
-                                                        count = AudioExportFfmpegMode.entries.size
-                                                    )
-                                                ) {
-                                                    Text(mode.label)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    AudioExportDropdown(
-                                        label = "Codec",
-                                        value = codec,
-                                        values = if (usesFfmpeg) {
-                                            AudioExportCodec.entries
-                                        } else {
-                                            platform.supportedMediaCodecs.sortedBy { it.ordinal }
-                                        },
-                                        valueLabel = { it.label },
-                                        onValueChange = {
-                                            codec = it
-                                            container = containersFor(it).first()
-                                            bitrateBps = defaultAudioExportBitrate(it) ?: 256_000
-                                            if (it == AudioExportCodec.AmrNb) sampleRateHz = 8_000
-                                            if (it == AudioExportCodec.Opus) sampleRateHz = 48_000
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    AudioExportDropdown(
-                                        label = "Container",
-                                        value = container,
-                                        values = containersFor(codec),
-                                        valueLabel = { it.label },
-                                        onValueChange = {
-                                            container = it
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (!isLossless) {
-                                        AudioExportDropdown(
-                                            label = "Quality",
-                                            value = bitrateBps,
-                                            values = audioExportBitrates(codec),
-                                            valueLabel = ::formatAudioExportBitrate,
-                                            onValueChange = { bitrateBps = it },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    AudioExportDropdown(
-                                        label = "Sample rate",
-                                        value = sampleRateHz,
-                                        values = when (codec) {
-                                            AudioExportCodec.AmrNb -> listOf(8_000)
-                                            AudioExportCodec.Opus -> listOf(48_000)
-                                            else -> listOf(44_100, 48_000, 96_000)
-                                        },
-                                        valueLabel = { "${it / 1000.0} kHz".replace(".0 ", " ") },
-                                        onValueChange = { sampleRateHz = it },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (usesFfmpeg && ffmpegMode == AudioExportFfmpegMode.Advanced) {
-                                    Column {
-                                        AudioExportFieldLabel("Output arguments")
-                                        OutlinedTextField(
-                                            value = ffmpegArguments,
-                                            onValueChange = { ffmpegArguments = it },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            textStyle = MaterialTheme.typography.bodyLarge,
-                                            singleLine = true,
-                                            shape = Radius.Control
-                                        )
-                                    }
-                                }
-
-                                AudioExportSwitchRow(
-                                    title = "Include metadata",
-                                    subtitle = if (container == AudioExportContainer.Amr) {
-                                        "Raw AMR does not support metadata"
-                                    } else {
-                                        "Title, artist, album, and other decoder tags"
-                                    },
-                                    checked = includeMetadata,
-                                    enabled = container != AudioExportContainer.Amr,
-                                    onCheckedChange = { includeMetadata = it }
-                                )
-                                AudioExportCollapsibleSection(
-                                    title = "Timing and fades",
-                                    summary = timingSummary,
-                                    expanded = timingExpanded,
-                                    onToggle = { timingExpanded = !timingExpanded }
-                                ) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         AudioExportDropdown(
-                                            label = "Duration",
-                                            value = customDuration,
-                                            values = listOf(false, true),
-                                            valueLabel = { if (it) "Custom" else "Full track" },
-                                            onValueChange = { customDuration = it },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        AudioExportDropdown(
-                                            label = "Loop type",
-                                            value = loopType,
-                                            values = AudioExportLoopType.entries,
-                                            valueLabel = { it.label },
-                                            onValueChange = { loopType = it },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        AudioExportInputField(
-                                            label = if (loopType == AudioExportLoopType.Repeat) "Repeats" else "Loop duration",
-                                            value = if (loopType == AudioExportLoopType.Repeat) repeatCountText else loopDurationText,
-                                            onValueChange = { value ->
-                                                if (loopType == AudioExportLoopType.Repeat) {
-                                                    if (value.all(Char::isDigit)) repeatCountText = value
-                                                } else if (value.all { it.isDigit() || it == ':' || it == '.' }) {
-                                                    loopDurationText = value
-                                                }
-                                            },
-                                            isError = invalidRepeat || invalidLoopDuration,
-                                            keyboardType = if (loopType == AudioExportLoopType.Repeat) {
-                                                KeyboardType.Number
+                                            label = "Codec",
+                                            value = codec,
+                                            values = if (usesFfmpeg) {
+                                                AudioExportCodec.entries
                                             } else {
-                                                KeyboardType.Text
+                                                platform.supportedMediaCodecs.sortedBy { it.ordinal }
+                                            },
+                                            valueLabel = { it.label },
+                                            onValueChange = {
+                                                codec = it
+                                                container = containersFor(it).first()
+                                                bitrateBps = defaultAudioExportBitrate(it) ?: 256_000
+                                                if (it == AudioExportCodec.AmrNb) sampleRateHz = 8_000
+                                                if (it == AudioExportCodec.Opus) sampleRateHz = 48_000
                                             },
                                             modifier = Modifier.weight(1f)
                                         )
                                         AudioExportDropdown(
-                                            label = "Repeat mode",
-                                            value = repeatMode,
-                                            values = AudioExportRepeatMode.entries,
+                                            label = "Container",
+                                            value = container,
+                                            values = containersFor(codec),
                                             valueLabel = { it.label },
-                                            onValueChange = { repeatMode = it },
+                                            onValueChange = {
+                                                container = it
+                                            },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    if (loopType == AudioExportLoopType.Repeat && !source.durationReliable) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        if (!isLossless) {
+                                            AudioExportDropdown(
+                                                label = "Quality",
+                                                value = bitrateBps,
+                                                values = audioExportBitrates(codec),
+                                                valueLabel = ::formatAudioExportBitrate,
+                                                onValueChange = { bitrateBps = it },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        AudioExportDropdown(
+                                            label = "Sample rate",
+                                            value = sampleRateHz,
+                                            values = when (codec) {
+                                                AudioExportCodec.AmrNb -> listOf(8_000)
+                                                AudioExportCodec.Opus -> listOf(48_000)
+                                                else -> listOf(44_100, 48_000, 96_000)
+                                            },
+                                            valueLabel = { "${it / 1000.0} kHz".replace(".0 ", " ") },
+                                            onValueChange = { sampleRateHz = it },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (usesFfmpeg && ffmpegMode == AudioExportFfmpegMode.Advanced) {
+                                        Column {
+                                            AudioExportFieldLabel("Output arguments")
+                                            OutlinedTextField(
+                                                value = ffmpegArguments,
+                                                onValueChange = { ffmpegArguments = it },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                textStyle = MaterialTheme.typography.bodyLarge,
+                                                singleLine = true,
+                                                shape = Radius.Control
+                                            )
+                                        }
+                                    }
+
+                                    AudioExportSwitchRow(
+                                        title = "Include metadata",
+                                        subtitle = if (container == AudioExportContainer.Amr) {
+                                            "Raw AMR does not support metadata"
+                                        } else {
+                                            "Title, artist, album, and other decoder tags"
+                                        },
+                                        checked = includeMetadata,
+                                        enabled = container != AudioExportContainer.Amr,
+                                        onCheckedChange = { includeMetadata = it }
+                                    )
+                                    AudioExportCollapsibleSection(
+                                        title = "Timing and fades",
+                                        summary = timingSummary,
+                                        expanded = timingExpanded,
+                                        onToggle = { timingExpanded = !timingExpanded }
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            AudioExportDropdown(
+                                                label = "Duration",
+                                                value = customDuration,
+                                                values = listOf(false, true),
+                                                valueLabel = { if (it) "Custom" else "Full track" },
+                                                onValueChange = { customDuration = it },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            AudioExportDropdown(
+                                                label = "Loop type",
+                                                value = loopType,
+                                                values = AudioExportLoopType.entries,
+                                                valueLabel = { it.label },
+                                                onValueChange = { loopType = it },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            AudioExportInputField(
+                                                label = if (loopType == AudioExportLoopType.Repeat) "Repeats" else "Loop duration",
+                                                value = if (loopType == AudioExportLoopType.Repeat) repeatCountText else loopDurationText,
+                                                onValueChange = { value ->
+                                                    if (loopType == AudioExportLoopType.Repeat) {
+                                                        if (value.all(Char::isDigit)) repeatCountText = value
+                                                    } else if (value.all { it.isDigit() || it == ':' || it == '.' }) {
+                                                        loopDurationText = value
+                                                    }
+                                                },
+                                                isError = invalidRepeat || invalidLoopDuration,
+                                                keyboardType = if (loopType == AudioExportLoopType.Repeat) {
+                                                    KeyboardType.Number
+                                                } else {
+                                                    KeyboardType.Text
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            AudioExportDropdown(
+                                                label = "Repeat mode",
+                                                value = repeatMode,
+                                                values = AudioExportRepeatMode.entries,
+                                                valueLabel = { it.label },
+                                                onValueChange = { repeatMode = it },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (loopType == AudioExportLoopType.Repeat && !source.durationReliable) {
+                                            Text(
+                                                text = "This decoder does not report a track length, " +
+                                                    "so repeat passes may not line up with the track.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (customDuration) {
+                                            OutlinedTextField(
+                                                value = durationSecondsText,
+                                                onValueChange = { durationSecondsText = it },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                label = { Text("Duration in seconds") },
+                                                isError = invalidDuration,
+                                                singleLine = true,
+                                                shape = Radius.Control
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            AudioExportDropdown(
+                                                label = "End fade",
+                                                value = fadeDurationMs,
+                                                values = listOf(0, 3_000, 5_000, 10_000),
+                                                valueLabel = { if (it == 0) "None" else "${it / 1000} seconds" },
+                                                onValueChange = { fadeDurationMs = it },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            AudioExportDropdown(
+                                                label = "Fade curve",
+                                                value = fadeCurve,
+                                                values = EndFadeCurve.entries,
+                                                valueLabel = { it.label },
+                                                onValueChange = { fadeCurve = it },
+                                                modifier = Modifier.weight(1f),
+                                                enabled = fadeDurationMs > 0
+                                            )
+                                        }
+                                        if (fadeDurationMs > 0) {
+                                            AudioExportDropdown(
+                                                label = "Fade placement",
+                                                value = fadePlacement,
+                                                values = AudioExportFadePlacement.entries,
+                                                valueLabel = { it.label },
+                                                onValueChange = { fadePlacement = it },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                    AudioExportCollapsibleSection(
+                                        title = "Audio processing",
+                                        summary = "Gain ${if (useActiveGain) "on" else "off"} · effects " +
+                                            if (useActiveEffects) "on" else "off",
+                                        expanded = processingExpanded,
+                                        onToggle = { processingExpanded = !processingExpanded }
+                                    ) {
+                                        AudioExportSwitchRow(
+                                            title = "Use active gain",
+                                            checked = useActiveGain,
+                                            onCheckedChange = { useActiveGain = it }
+                                        )
+                                        AudioExportSwitchRow(
+                                            title = "Use active effects",
+                                            checked = useActiveEffects,
+                                            onCheckedChange = { useActiveEffects = it }
+                                        )
+                                    }
+                                    AudioExportDestinationCard(platform, suggestedFileName)
+                                    Row(modifier = Modifier.fillMaxWidth()) {
                                         Text(
-                                            text = "This decoder does not report a track length, " +
-                                                "so repeat passes may not line up with the track.",
+                                            text = "Estimated size",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    }
-                                    if (customDuration) {
-                                        OutlinedTextField(
-                                            value = durationSecondsText,
-                                            onValueChange = { durationSecondsText = it },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            label = { Text("Duration in seconds") },
-                                            isError = invalidDuration,
-                                            singleLine = true,
-                                            shape = Radius.Control
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Text(
+                                            text = sizeEstimate,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        AudioExportDropdown(
-                                            label = "End fade",
-                                            value = fadeDurationMs,
-                                            values = listOf(0, 3_000, 5_000, 10_000),
-                                            valueLabel = { if (it == 0) "None" else "${it / 1000} seconds" },
-                                            onValueChange = { fadeDurationMs = it },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        AudioExportDropdown(
-                                            label = "Fade curve",
-                                            value = fadeCurve,
-                                            values = EndFadeCurve.entries,
-                                            valueLabel = { it.label },
-                                            onValueChange = { fadeCurve = it },
-                                            modifier = Modifier.weight(1f),
-                                            enabled = fadeDurationMs > 0
-                                        )
-                                    }
-                                    if (fadeDurationMs > 0) {
-                                        AudioExportDropdown(
-                                            label = "Fade placement",
-                                            value = fadePlacement,
-                                            values = AudioExportFadePlacement.entries,
-                                            valueLabel = { it.label },
-                                            onValueChange = { fadePlacement = it },
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                }
-                                AudioExportCollapsibleSection(
-                                    title = "Audio processing",
-                                    summary = "Gain ${if (useActiveGain) "on" else "off"} · effects " +
-                                        if (useActiveEffects) "on" else "off",
-                                    expanded = processingExpanded,
-                                    onToggle = { processingExpanded = !processingExpanded }
-                                ) {
-                                    AudioExportSwitchRow(
-                                        title = "Use active gain",
-                                        checked = useActiveGain,
-                                        onCheckedChange = { useActiveGain = it }
-                                    )
-                                    AudioExportSwitchRow(
-                                        title = "Use active effects",
-                                        checked = useActiveEffects,
-                                        onCheckedChange = { useActiveEffects = it }
-                                    )
-                                }
-                                Column {
-                                    AudioExportSectionLabel("Destination")
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = Radius.Card,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = platform.destinationLabel ?: suggestedFileName,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = if (destinationLocation == null) {
-                                                        "Choose destination"
-                                                    } else {
-                                                        platform.destinationDescription ?: destinationLocation
-                                                    },
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            IconButton(onClick = { platform.chooseDestination(suggestedFileName) }) {
-                                                Icon(Icons.Default.Folder, contentDescription = "Choose destination")
-                                            }
-                                        }
-                                    }
-                                }
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = "Estimated size",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    Text(
-                                        text = sizeEstimate,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                } else {
+                                    VideoExportTabContent(source = source, platform = platform, state = requireNotNull(videoTab))
                                 }
                             }
                         }
@@ -690,57 +648,67 @@ internal fun AudioExportDialog(
                                 onClick = {
                                     val destination = destinationLocation ?: return@Button
                                     exportStarted = true
-                                    platform.startExport(
-                                        AudioExportUiRequest(
-                                            source = source,
-                                            encoder = encoder,
-                                            container = container,
-                                            codec = codec,
-                                            bitrateBps = bitrateBps.takeUnless { isLossless },
-                                            ffmpegMode = ffmpegMode,
-                                            ffmpegArguments = if (!usesFfmpeg) {
-                                                ""
-                                            } else if (ffmpegMode == AudioExportFfmpegMode.Advanced) {
-                                                ffmpegArguments
-                                            } else {
-                                                easyFfmpegOutputArguments(codec, bitrateBps.takeUnless { isLossless })
-                                                    .joinToString(" ")
-                                            },
-                                            externalBinaryLocation = platform.externalBinaryLocation,
-                                            destinationLocation = destination,
-                                            includeMetadata = includeMetadata && container != AudioExportContainer.Amr,
-                                            loopType = loopType,
-                                            repeatMode = repeatMode,
-                                            repeatCount = if (loopType == AudioExportLoopType.Repeat) {
-                                                requireNotNull(repeatCount)
-                                            } else {
-                                                1
-                                            },
-                                            loopDurationSeconds = if (loopType == AudioExportLoopType.Duration) {
-                                                requireNotNull(loopDurationSeconds)
-                                            } else {
-                                                null
-                                            },
-                                            renderOptions = AudioExportRenderOptions(
-                                                sampleRateHz = sampleRateHz,
-                                                sampleFormat = AudioExportSampleFormat.Pcm24,
-                                                durationCapSeconds = durationCapSeconds,
-                                                endFadeDurationMs = fadeDurationMs,
-                                                endFadeCurve = fadeCurve,
-                                                endFadePlacement = fadePlacement,
-                                                useActiveGain = useActiveGain,
-                                                useActiveEffects = useActiveEffects
+                                    if (outputMode == AudioExportOutputMode.Video) {
+                                        platform.startVideoExport(requireNotNull(videoTab).buildRequest(destination))
+                                    } else {
+                                        platform.startExport(
+                                            AudioExportUiRequest(
+                                                source = source,
+                                                encoder = encoder,
+                                                container = container,
+                                                codec = codec,
+                                                bitrateBps = bitrateBps.takeUnless { isLossless },
+                                                ffmpegMode = ffmpegMode,
+                                                ffmpegArguments = if (!usesFfmpeg) {
+                                                    ""
+                                                } else if (ffmpegMode == AudioExportFfmpegMode.Advanced) {
+                                                    ffmpegArguments
+                                                } else {
+                                                    easyFfmpegOutputArguments(codec, bitrateBps.takeUnless { isLossless })
+                                                        .joinToString(" ")
+                                                },
+                                                externalBinaryLocation = platform.externalBinaryLocation,
+                                                destinationLocation = destination,
+                                                includeMetadata = includeMetadata && container != AudioExportContainer.Amr,
+                                                loopType = loopType,
+                                                repeatMode = repeatMode,
+                                                repeatCount = if (loopType == AudioExportLoopType.Repeat) {
+                                                    requireNotNull(repeatCount)
+                                                } else {
+                                                    1
+                                                },
+                                                loopDurationSeconds = if (loopType == AudioExportLoopType.Duration) {
+                                                    requireNotNull(loopDurationSeconds)
+                                                } else {
+                                                    null
+                                                },
+                                                renderOptions = AudioExportRenderOptions(
+                                                    sampleRateHz = sampleRateHz,
+                                                    sampleFormat = AudioExportSampleFormat.Pcm24,
+                                                    durationCapSeconds = durationCapSeconds,
+                                                    endFadeDurationMs = fadeDurationMs,
+                                                    endFadeCurve = fadeCurve,
+                                                    endFadePlacement = fadePlacement,
+                                                    useActiveGain = useActiveGain,
+                                                    useActiveEffects = useActiveEffects
+                                                )
                                             )
                                         )
-                                    )
+                                    }
                                     if (!platform.executionState.running) exportStarted = false
                                 },
-                                enabled = canExport,
+                                enabled = if (outputMode == AudioExportOutputMode.Video) {
+                                    destinationLocation != null && requireNotNull(videoTab).canExport
+                                } else {
+                                    canExport
+                                },
                                 shape = Radius.ControlCompact
                             ) {
                                 Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Export audio")
+                                Text(
+                                    if (outputMode == AudioExportOutputMode.Video) "Export video" else "Export audio"
+                                )
                             }
                         }
                     }
@@ -775,7 +743,7 @@ private fun AudioExportProgressDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Exporting audio",
+                        text = if (state.isVideo) "Exporting video" else "Exporting audio",
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.weight(1f)
                     )
@@ -854,7 +822,9 @@ private fun AudioExportProgressContent(
                 )
                 AudioExportProgressStat(
                     label = "Speed",
-                    value = formatAudioExportByteRate(progress.writtenBytes, progress.elapsedSeconds),
+                    value = progress.framesPerSecond
+                        ?.let { String.format(java.util.Locale.ROOT, "%.1f fps", it) }
+                        ?: formatAudioExportByteRate(progress.writtenBytes, progress.elapsedSeconds),
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -875,7 +845,7 @@ private fun AudioExportProgressStat(label: String, value: String, modifier: Modi
 }
 
 @Composable
-private fun AudioExportSourceCard(source: AudioExportDialogSource) {
+internal fun AudioExportSourceCard(source: AudioExportDialogSource) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = Radius.Card,
@@ -933,7 +903,92 @@ private fun AudioExportSourceCard(source: AudioExportDialogSource) {
 }
 
 @Composable
-private fun AudioExportSectionLabel(text: String) {
+internal fun AudioExportExternalBinaryRow(platform: AudioExportPlatformAdapter) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            AudioExportFieldLabel("FFmpeg binary")
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = Radius.Control,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = platform.externalBinaryLabel ?: "No binary imported",
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = platform::chooseExternalBinary,
+            shape = Radius.ControlCompact
+        ) {
+            Text(platform.externalBinaryActionLabel)
+        }
+    }
+}
+
+@Composable
+internal fun AudioExportDestinationCard(
+    platform: AudioExportPlatformAdapter,
+    suggestedFileName: String
+) {
+    val destinationLocation = platform.destinationLocation
+    Column {
+        AudioExportSectionLabel("Destination")
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = Radius.Card,
+            color = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = platform.destinationLabel ?: suggestedFileName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (destinationLocation == null) {
+                            "Choose destination"
+                        } else {
+                            platform.destinationDescription ?: destinationLocation
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = { platform.chooseDestination(suggestedFileName) }) {
+                    Icon(Icons.Default.Folder, contentDescription = "Choose destination")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AudioExportSectionLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
@@ -943,7 +998,7 @@ private fun AudioExportSectionLabel(text: String) {
 }
 
 @Composable
-private fun AudioExportFieldLabel(text: String) {
+internal fun AudioExportFieldLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
@@ -953,7 +1008,7 @@ private fun AudioExportFieldLabel(text: String) {
 }
 
 @Composable
-private fun AudioExportInputField(
+internal fun AudioExportInputField(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
@@ -1000,7 +1055,7 @@ private fun AudioExportInputField(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> AudioExportDropdown(
+internal fun <T> AudioExportDropdown(
     label: String,
     value: T,
     values: List<T>,
@@ -1063,7 +1118,7 @@ private fun <T> AudioExportDropdown(
 }
 
 @Composable
-private fun AudioExportSwitchRow(
+internal fun AudioExportSwitchRow(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
@@ -1090,7 +1145,7 @@ private fun AudioExportSwitchRow(
 }
 
 @Composable
-private fun AudioExportCollapsibleSection(
+internal fun AudioExportCollapsibleSection(
     title: String,
     summary: String,
     expanded: Boolean,

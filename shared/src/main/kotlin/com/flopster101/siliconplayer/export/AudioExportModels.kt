@@ -63,7 +63,9 @@ data class AudioExportProgress(
     val totalFrames: Long,
     val sampleRateHz: Int = 48_000,
     val elapsedSeconds: Double = 0.0,
-    val writtenBytes: Long = 0L
+    val writtenBytes: Long = 0L,
+    /** Render rate for exports that advance by frame instead of by sample. */
+    val framesPerSecond: Double? = null
 ) {
     val renderedSeconds: Double
         get() = renderedFrames.toDouble() / sampleRateHz.toDouble()
@@ -92,7 +94,8 @@ data class AudioExportCompletion(
     val sizeBytes: Long,
     val elapsedSeconds: Double,
     val tracks: List<AudioExportCompletedTrack>,
-    val folderPath: String? = null
+    val folderPath: String? = null,
+    val isVideo: Boolean = false
 ) {
     val trackCount: Int
         get() = tracks.size

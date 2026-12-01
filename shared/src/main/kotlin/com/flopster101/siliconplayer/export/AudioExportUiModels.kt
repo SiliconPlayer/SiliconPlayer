@@ -87,12 +87,19 @@ internal data class AudioExportExecutionState(
     val running: Boolean = false,
     val status: String = "",
     val progress: AudioExportProgress? = null,
-    val completion: AudioExportCompletion? = null
+    val completion: AudioExportCompletion? = null,
+    val isVideo: Boolean = false
 )
 
 internal interface AudioExportPlatformAdapter {
     val executionState: AudioExportExecutionState
     val encoders: List<AudioExportEncoder>
+    val videoExportSupported: Boolean
+        get() = false
+    val supportedVideoCodecs: List<VideoExportCodec>
+        get() = emptyList()
+    val supportedVideoAudioCodecs: List<VideoExportAudioCodec>
+        get() = emptyList()
     val supportedMediaCodecs: Set<AudioExportCodec>
         get() = emptySet()
     val mediaCodecSupportsWebM: Boolean
@@ -110,6 +117,7 @@ internal interface AudioExportPlatformAdapter {
     fun resetDestination(suggestedFileName: String)
     fun setDestination(location: String)
     fun startExport(request: AudioExportUiRequest)
+    fun startVideoExport(request: VideoExportUiRequest) = Unit
     fun cancelExport()
     fun shareCompletion(completion: AudioExportCompletion) = Unit
     fun openCompletionFolder(completion: AudioExportCompletion) = Unit
