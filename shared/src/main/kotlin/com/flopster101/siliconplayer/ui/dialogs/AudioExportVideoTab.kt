@@ -28,6 +28,8 @@ import com.flopster101.siliconplayer.export.AudioExportEncoder
 import com.flopster101.siliconplayer.export.AudioExportPlatformAdapter
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
+import com.flopster101.siliconplayer.export.VideoExportContainer
+import com.flopster101.siliconplayer.export.VideoExportEncoderOption
 import com.flopster101.siliconplayer.export.VideoExportSettingsSource
 import com.flopster101.siliconplayer.export.VideoExportUiRequest
 import com.flopster101.siliconplayer.export.formatVideoExportBitrate
@@ -48,7 +50,14 @@ internal class VideoExportTabState(
     val supportedVisualizers: List<VisualizationMode>
 ) {
     var encoder by mutableStateOf(platform.encoders.first())
-    var videoCodec by mutableStateOf(VideoExportCodec.H264)
+    var container by mutableStateOf(
+        platform.videoContainersFor(platform.encoders.first()).firstOrNull()
+            ?: VideoExportContainer.Mp4
+    )
+    var videoEncoder by mutableStateOf(
+        platform.videoEncoderOptionsFor(platform.encoders.first()).firstOrNull()
+            ?: VideoExportEncoderOption(VideoExportCodec.H264, VideoExportCodec.H264.label)
+    )
     var resolutionPresetIndex by mutableIntStateOf(
         videoExportResolutionPresets.indexOf(1920 to 1080).takeIf { it >= 0 } ?: 0
     )
@@ -126,22 +135,45 @@ internal class VideoExportTabState(
     val frameCount: Long
         get() = videoExportFrameCount(plannedSeconds, fps)
 
-    val videoCodecs: List<VideoExportCodec>
-        get() = platform.videoCodecsFor(encoder)
+    val containers: List<VideoExportContainer>
+        get() = platform.videoContainersFor(encoder)
+
+    val videoEncoders: List<VideoExportEncoderOption>
+        get() = platform.videoEncoderOptionsFor(encoder).filter { container.supports(it.codec) }
 
     val videoAudioCodecs: List<VideoExportAudioCodec>
-        get() = platform.videoAudioCodecsFor(encoder)
+        get() = platform.videoAudioCodecsFor(encoder).filter { it in container.audioCodecs }
 
     val canExport: Boolean
         get() = !invalidResolution && !invalidBitrate && !invalidDuration && !externalBinaryMissing &&
-            videoCodec in videoCodecs &&
+            container in containers &&
+            videoEncoder in videoEncoders &&
             audioCodec in videoAudioCodecs &&
             visualizer in supportedVisualizers &&
             frameCount in 1..Int.MAX_VALUE.toLong()
 
     fun changeEncoder(choice: AudioExportEncoder) {
         encoder = choice
-        if (videoCodec !in videoCodecs) videoCodecs.firstOrNull()?.let { videoCodec = it }
+        if (container !in containers) {
+            container = containers.firstOrNull() ?: container
+        }
+        val options = videoEncoders
+        if (videoEncoder !in options) {
+            // Keep the format when the new encoder offers it; only the component changes.
+            videoEncoder = options.firstOrNull { it.codec == videoEncoder.codec }
+                ?: options.firstOrNull()
+                ?: videoEncoder
+        }
+        if (audioCodec !in videoAudioCodecs) videoAudioCodecs.firstOrNull()?.let { audioCodec = it }
+    }
+
+    fun changeContainer(choice: VideoExportContainer) {
+        container = choice
+        val options = videoEncoders
+        if (videoEncoder !in options) {
+            videoEncoder = options.firstOrNull()
+                ?: VideoExportEncoderOption(VideoExportCodec.H264, VideoExportCodec.H264.label)
+        }
         if (audioCodec !in videoAudioCodecs) videoAudioCodecs.firstOrNull()?.let { audioCodec = it }
     }
 
@@ -179,7 +211,9 @@ internal class VideoExportTabState(
             encoder = encoder,
             externalBinaryLocation = platform.externalBinaryLocation,
             destinationLocation = destinationLocation,
-            videoCodec = videoCodec,
+            container = container,
+            videoCodec = videoEncoder.codec,
+            videoEncoderName = videoEncoder.codecName,
             fps = fps,
             width = width,
             height = height,
@@ -233,15 +267,22 @@ internal fun VideoExportTabContent(
                     modifier = Modifier.weight(1f)
                 )
                 AudioExportDropdown(
-                    label = "Video codec",
-                    value = state.videoCodec,
-                    values = state.videoCodecs,
+                    label = "Container",
+                    value = state.container,
+                    values = state.containers,
                     valueLabel = { it.label },
-                    onValueChange = { state.videoCodec = it },
+                    onValueChange = state::changeContainer,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
+        AudioExportDropdown(
+            label = "Video codec",
+            value = state.videoEncoder,
+            values = state.videoEncoders,
+            valueLabel = { it.label },
+            onValueChange = { state.videoEncoder = it }
+        )
         if (state.encoder == AudioExportEncoder.ExternalFfmpeg) {
             AudioExportExternalBinaryRow(platform)
         }
@@ -480,7 +521,7 @@ internal fun VideoExportTabContent(
 
         AudioExportDestinationCard(
             platform = platform,
-            suggestedFileName = suggestedVideoExportFileName(source.title)
+            suggestedFileName = suggestedVideoExportFileName(source.title, state.container)
         )
 
         Row(modifier = Modifier.fillMaxWidth()) {

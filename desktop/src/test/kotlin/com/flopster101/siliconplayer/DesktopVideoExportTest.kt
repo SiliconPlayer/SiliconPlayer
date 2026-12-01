@@ -6,6 +6,7 @@ import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportEncoder
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
+import com.flopster101.siliconplayer.export.VideoExportContainer
 import com.flopster101.siliconplayer.export.VideoExportSettingsSource
 import com.flopster101.siliconplayer.export.VideoExportUiRequest
 import com.flopster101.siliconplayer.export.availableVideoAudioCodecs
@@ -173,6 +174,7 @@ class DesktopVideoExportTest {
         encoder = AudioExportEncoder.ExternalFfmpeg,
         externalBinaryLocation = "ffmpeg-custom",
         destinationLocation = tempFolder.root.resolve("out.mp4").absolutePath,
+        container = VideoExportContainer.Mp4,
         videoCodec = VideoExportCodec.Hevc,
         fps = 60,
         width = 1920,

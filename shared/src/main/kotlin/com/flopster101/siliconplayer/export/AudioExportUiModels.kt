@@ -101,6 +101,12 @@ internal interface AudioExportPlatformAdapter {
     val supportedVideoAudioCodecs: List<VideoExportAudioCodec>
         get() = emptyList()
     fun videoCodecsFor(encoder: AudioExportEncoder): List<VideoExportCodec> = supportedVideoCodecs
+    fun videoEncoderOptionsFor(encoder: AudioExportEncoder): List<VideoExportEncoderOption> =
+        videoCodecsFor(encoder).map { VideoExportEncoderOption(it, it.label) }
+    fun videoContainersFor(encoder: AudioExportEncoder): List<VideoExportContainer> =
+        VideoExportContainer.entries.filter { container ->
+            videoCodecsFor(encoder).any(container::supports)
+        }
     fun videoAudioCodecsFor(encoder: AudioExportEncoder): List<VideoExportAudioCodec> =
         supportedVideoAudioCodecs
     val supportedMediaCodecs: Set<AudioExportCodec>

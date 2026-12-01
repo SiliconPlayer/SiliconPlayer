@@ -55,7 +55,8 @@ internal fun buildFfmpegVideoArguments(
     audioEncoder: String,
     audioCodec: VideoExportAudioCodec,
     audioBitrateBps: Int?,
-    metadata: AudioExportMetadata?
+    metadata: AudioExportMetadata?,
+    container: VideoExportContainer = VideoExportContainer.Mp4
 ): List<String> {
     val command = mutableListOf(
         executable, "-hide_banner", "-loglevel", "warning", "-y",
@@ -69,7 +70,7 @@ internal fun buildFfmpegVideoArguments(
     )
     command += videoEncoderPresetArguments(videoEncoder)
     command += listOf("-b:v", videoBitrate, "-pix_fmt", "yuv420p")
-    if (videoEncoder == "libx265") {
+    if (videoEncoder == "libx265" && container == VideoExportContainer.Mp4) {
         command += listOf("-tag:v", "hvc1")
     }
     command += listOf("-c:a", audioEncoder)
@@ -80,12 +81,17 @@ internal fun buildFfmpegVideoArguments(
     if (metadata != null) {
         command += ffmpegMetadataArguments(metadata)
     }
-    command += listOf("-shortest", "-movflags", "+faststart", output.absolutePath)
+    command += listOf("-shortest")
+    if (container == VideoExportContainer.Mp4) {
+        command += listOf("-movflags", "+faststart")
+    }
+    command += listOf("-f", container.ffmpegMuxer, output.absolutePath)
     return command
 }
 
 internal fun videoEncoderPresetArguments(encoder: String): List<String> = when (encoder) {
     "libx264", "libx265" -> listOf("-preset", "veryfast")
+    "libvpx", "libvpx-vp9" -> listOf("-deadline", "good", "-cpu-used", "5")
     "libsvtav1" -> listOf("-preset", "10")
     else -> emptyList()
 }

@@ -50,6 +50,8 @@ internal fun androidMediaCodecVideoMime(codec: VideoExportCodec): String? = when
     VideoExportCodec.Hevc -> MediaFormat.MIMETYPE_VIDEO_HEVC
     VideoExportCodec.Av1 ->
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaFormat.MIMETYPE_VIDEO_AV1 else null
+    VideoExportCodec.Vp9 -> MediaFormat.MIMETYPE_VIDEO_VP9
+    VideoExportCodec.Vp8 -> MediaFormat.MIMETYPE_VIDEO_VP8
 }
 
 /**

@@ -13,11 +13,108 @@ internal enum class AudioExportOutputMode(val label: String) {
     Video("Video")
 }
 
-internal enum class VideoExportCodec(val label: String, val encoderCandidates: List<String>) {
-    H264("H.264", listOf("libx264")),
-    Hevc("HEVC · H.265", listOf("libx265")),
-    Av1("AV1", listOf("libsvtav1", "libaom-av1"))
+internal enum class VideoExportCodec(
+    val label: String,
+    val shortLabel: String,
+    val encoderCandidates: List<String>
+) {
+    H264("H.264", "H.264", listOf("libx264")),
+    Hevc("HEVC · H.265", "HEVC", listOf("libx265")),
+    Av1("AV1", "AV1", listOf("libsvtav1", "libaom-av1")),
+    Vp9("VP9", "VP9", listOf("libvpx-vp9")),
+    Vp8("VP8", "VP8", listOf("libvpx"))
 }
+
+internal enum class VideoExportContainer(
+    val label: String,
+    val extension: String,
+    val mimeType: String,
+    val ffmpegMuxer: String,
+    val videoCodecs: List<VideoExportCodec>,
+    val audioCodecs: List<VideoExportAudioCodec>
+) {
+    Mp4(
+        label = "MP4",
+        extension = "mp4",
+        mimeType = "video/mp4",
+        ffmpegMuxer = "mp4",
+        videoCodecs = listOf(VideoExportCodec.H264, VideoExportCodec.Hevc, VideoExportCodec.Av1),
+        audioCodecs = listOf(VideoExportAudioCodec.Aac)
+    ),
+    WebM(
+        label = "WebM",
+        extension = "webm",
+        mimeType = "video/webm",
+        ffmpegMuxer = "webm",
+        videoCodecs = listOf(VideoExportCodec.Vp9, VideoExportCodec.Vp8),
+        audioCodecs = listOf(VideoExportAudioCodec.Opus)
+    ),
+    Mkv(
+        label = "MKV",
+        extension = "mkv",
+        mimeType = "video/x-matroska",
+        ffmpegMuxer = "matroska",
+        videoCodecs = listOf(
+            VideoExportCodec.H264,
+            VideoExportCodec.Hevc,
+            VideoExportCodec.Av1,
+            VideoExportCodec.Vp9,
+            VideoExportCodec.Vp8
+        ),
+        audioCodecs = listOf(
+            VideoExportAudioCodec.Aac,
+            VideoExportAudioCodec.Opus,
+            VideoExportAudioCodec.Flac
+        )
+    );
+
+    fun supports(codec: VideoExportCodec): Boolean = codec in videoCodecs
+}
+
+/**
+ * One pick in the video codec list: a format plus the component that encodes it.
+ * [codecName] is the platform component, such as a MediaCodec `c2.*`/`OMX.*`
+ * name; it stays null when the format is all the pick needs.
+ */
+internal data class VideoExportEncoderOption(
+    val codec: VideoExportCodec,
+    val label: String,
+    val codecName: String? = null
+)
+
+internal fun videoEncoderLabel(codec: VideoExportCodec, codecName: String?): String {
+    val name = codecName?.trim().orEmpty()
+    if (name.isEmpty()) return codec.label
+    val detail = androidCodecDetail(name) ?: name
+    return "${codec.shortLabel} ($detail)"
+}
+
+/** Renders `c2.exynos.h264.encoder` as "Exynos C2" and `OMX.Exynos.AVC.Encoder` as "Exynos OMX". */
+private fun androidCodecDetail(codecName: String): String? {
+    val tokens = codecName.split('.')
+    if (tokens.size < 3) return null
+    val backend = when (tokens[0].lowercase(Locale.ROOT)) {
+        "c2" -> "C2"
+        "omx" -> "OMX"
+        else -> return null
+    }
+    return "${codecVendorLabel(tokens[1])} $backend"
+}
+
+private fun codecVendorLabel(token: String): String =
+    when (token.lowercase(Locale.ROOT)) {
+        "android" -> "Android"
+        "google" -> "Google"
+        "exynos", "samsung", "slsi" -> "Exynos"
+        "qcom", "qti", "qualcomm" -> "Qualcomm"
+        "mtk", "mediatek" -> "MediaTek"
+        "hisi", "hisilicon", "kirin" -> "HiSilicon"
+        "nvidia", "tegra" -> "NVIDIA"
+        "intel" -> "Intel"
+        "amlogic" -> "Amlogic"
+        "rockchip", "rk" -> "Rockchip"
+        else -> token.replaceFirstChar { it.uppercase(Locale.ROOT) }
+    }
 
 internal enum class VideoExportAudioCodec(val label: String, val encoderCandidates: List<String>) {
     Aac("AAC", listOf("aac")),
@@ -35,7 +132,10 @@ internal data class VideoExportUiRequest(
     val encoder: AudioExportEncoder,
     val externalBinaryLocation: String?,
     val destinationLocation: String,
+    val container: VideoExportContainer = VideoExportContainer.Mp4,
     val videoCodec: VideoExportCodec,
+    /** MediaCodec component to encode with, or null to let the platform pick. */
+    val videoEncoderName: String? = null,
     val fps: Int,
     val width: Int,
     val height: Int,
@@ -122,11 +222,19 @@ internal fun formatVideoExportSizeEstimate(
 internal fun isVideoExportTriggerApplicable(mode: VisualizationMode): Boolean =
     mode == VisualizationMode.ChannelScope || mode == VisualizationMode.Oscilloscope
 
-internal fun suggestedVideoExportFileName(title: String): String {
+internal fun suggestedVideoExportFileName(
+    title: String,
+    container: VideoExportContainer = VideoExportContainer.Mp4
+): String {
     val base = title.trim()
         .replace(Regex("[\\\\/:*?\"<>|]"), "_")
         .ifBlank { "video-export" }
-    return "$base.mp4"
+    return "$base.${container.extension}"
+}
+
+internal fun videoExportContainerOf(fileName: String): VideoExportContainer? {
+    val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return VideoExportContainer.entries.firstOrNull { it.extension == extension }
 }
 
 internal fun VideoExportUiRequest.plannedDurationSeconds(): Double =
