@@ -23,6 +23,12 @@ import com.flopster101.siliconplayer.export.AudioExportPlaybackRequests
 import com.flopster101.siliconplayer.export.AudioExportProgress
 import com.flopster101.siliconplayer.export.AudioExportUiRequest
 import com.flopster101.siliconplayer.export.LocalAudioExportPlatformAdapter
+import com.flopster101.siliconplayer.export.VideoExportAudioCodec
+import com.flopster101.siliconplayer.export.VideoExportCodec
+import com.flopster101.siliconplayer.export.VideoExportSettingsSource
+import com.flopster101.siliconplayer.export.VideoExportUiRequest
+import com.flopster101.siliconplayer.export.frameCount
+import com.flopster101.siliconplayer.export.plannedDurationSeconds
 import com.flopster101.siliconplayer.library.defaultMusicScanRoot
 import com.flopster101.siliconplayer.platform.AppPreferences
 import com.flopster101.siliconplayer.platform.AppVersionInfo
@@ -215,6 +221,11 @@ private class DesktopAudioExportPlatformAdapter(
     private val toastHandler: ToastHandler
 ) : AudioExportPlatformAdapter {
     override val encoders = listOf(AudioExportEncoder.SystemFfmpeg, AudioExportEncoder.ExternalFfmpeg)
+    override val videoExportSupported = true
+    override var supportedVideoCodecs by mutableStateOf(listOf(VideoExportCodec.H264))
+        private set
+    override var supportedVideoAudioCodecs by mutableStateOf(listOf(VideoExportAudioCodec.Aac))
+        private set
     override var externalBinaryLocation by mutableStateOf(
         prefs.getString(com.flopster101.siliconplayer.AppPreferenceKeys.AUDIO_EXPORT_EXTERNAL_FFMPEG, null)
             ?.takeIf { File(it).isFile && File(it).canExecute() }
@@ -243,6 +254,21 @@ private class DesktopAudioExportPlatformAdapter(
     private var cancelRequested = false
     private var workerStartedNs = 0L
 
+    init {
+        refreshVideoEncoderSupport()
+    }
+
+    private fun refreshVideoEncoderSupport() {
+        val executable = externalBinaryLocation ?: "ffmpeg"
+        scope.launch {
+            val encoders = probeFfmpegEncoders(executable) ?: return@launch
+            availableVideoCodecs(encoders).takeIf { it.isNotEmpty() }?.let { supportedVideoCodecs = it }
+            availableVideoAudioCodecs(encoders).takeIf { it.isNotEmpty() }?.let {
+                supportedVideoAudioCodecs = it
+            }
+        }
+    }
+
     override fun chooseExternalBinary() {
         val chooser = JFileChooser().apply {
             fileSelectionMode = JFileChooser.FILES_ONLY
@@ -254,6 +280,7 @@ private class DesktopAudioExportPlatformAdapter(
         prefs.edit()
             .putString(com.flopster101.siliconplayer.AppPreferenceKeys.AUDIO_EXPORT_EXTERNAL_FFMPEG, path)
             .apply()
+        refreshVideoEncoderSupport()
     }
 
     override fun chooseDestination(suggestedFileName: String) {
@@ -291,7 +318,61 @@ private class DesktopAudioExportPlatformAdapter(
         cancelRequested = false
         workerStartedNs = System.nanoTime()
         executionState = AudioExportExecutionState(running = true, status = "Starting export…")
-        scope.launch { runExportWorker(arguments, request) }
+        scope.launch {
+            runExportWorker(
+                mainClass = "com.flopster101.siliconplayer.desktop.AudioExportKt",
+                arguments = arguments,
+                cancelledMessage = "Audio export cancelled",
+                errorPrefix = "Audio export failed: ",
+                genericFailureMessage = "Audio export failed",
+                failedMessage = { "Audio export failed with exit code $it" },
+                onToken = { updateWorkerProgress(it, request) },
+                onSuccess = {
+                    executionState = executionState.copy(
+                        running = false,
+                        status = "",
+                        progress = null,
+                        completion = request.toCompletion(workerStartedNs)
+                    )
+                }
+            )
+        }
+    }
+
+    override fun startVideoExport(request: VideoExportUiRequest) {
+        if (executionState.running) return
+        val arguments = try {
+            buildDesktopVideoExportArguments(request)
+        } catch (error: IllegalArgumentException) {
+            toastHandler.showToast(error.message ?: "Invalid video export configuration")
+            return
+        }
+        cancelRequested = false
+        workerStartedNs = System.nanoTime()
+        executionState = AudioExportExecutionState(
+            running = true,
+            status = "Starting export…",
+            isVideo = true
+        )
+        scope.launch {
+            runExportWorker(
+                mainClass = "com.flopster101.siliconplayer.desktop.VideoExportKt",
+                arguments = arguments,
+                cancelledMessage = "Video export cancelled",
+                errorPrefix = "Video export failed: ",
+                genericFailureMessage = "Video export failed",
+                failedMessage = { "Video export failed with exit code $it" },
+                onToken = { updateVideoWorkerProgress(it, request) },
+                onSuccess = {
+                    executionState = executionState.copy(
+                        running = false,
+                        status = "",
+                        progress = null,
+                        completion = request.toCompletion(workerStartedNs)
+                    )
+                }
+            )
+        }
     }
 
     override fun openCompletionFolder(completion: AudioExportCompletion) {
@@ -329,7 +410,16 @@ private class DesktopAudioExportPlatformAdapter(
         worker?.destroyForcibly()
     }
 
-    private fun runExportWorker(arguments: List<String>, request: AudioExportUiRequest) {
+    private fun runExportWorker(
+        mainClass: String,
+        arguments: List<String>,
+        cancelledMessage: String,
+        errorPrefix: String,
+        genericFailureMessage: String,
+        failedMessage: (Int) -> String,
+        onToken: (String) -> Unit,
+        onSuccess: () -> Unit
+    ) {
         val errors = mutableListOf<String>()
         try {
             val javaHome = System.getProperty("java.home")
@@ -338,7 +428,7 @@ private class DesktopAudioExportPlatformAdapter(
             System.getProperty("java.library.path")?.takeIf { it.isNotBlank() }?.let {
                 command += "-Djava.library.path=$it"
             }
-            command += listOf("-cp", System.getProperty("java.class.path"), "com.flopster101.siliconplayer.desktop.AudioExportKt")
+            command += listOf("-cp", System.getProperty("java.class.path"), mainClass)
             command += arguments
             val process = ProcessBuilder(command).start()
             worker = process
@@ -363,39 +453,34 @@ private class DesktopAudioExportPlatformAdapter(
                 for (index in 0 until count) {
                     val char = buffer[index]
                     if (char == '\r' || char == '\n') {
-                        updateWorkerProgress(token.toString(), request)
+                        onToken(token.toString())
                         token.clear()
                     } else {
                         token.append(char)
                     }
                 }
             }
-            updateWorkerProgress(token.toString(), request)
+            onToken(token.toString())
             val exitCode = process.waitFor()
             errorThread.join()
             when {
                 cancelRequested -> {
                     executionState = AudioExportExecutionState()
-                    toastHandler.showToast("Audio export cancelled")
+                    toastHandler.showToast(cancelledMessage)
                 }
-                exitCode == 0 -> executionState = executionState.copy(
-                    running = false,
-                    status = "",
-                    progress = null,
-                    completion = request.toCompletion(workerStartedNs)
-                )
+                exitCode == 0 -> onSuccess()
                 else -> {
                     executionState = AudioExportExecutionState()
                     val detail = synchronized(errors) {
                         errors.lastOrNull { !it.startsWith("[SiliconPlayer]") }
-                    }?.removePrefix("Audio export failed: ")
-                    toastHandler.showToast(detail ?: "Audio export failed with exit code $exitCode")
+                    }?.removePrefix(errorPrefix)
+                    toastHandler.showToast(detail ?: failedMessage(exitCode))
                 }
             }
         } catch (error: Exception) {
             executionState = AudioExportExecutionState()
             if (!cancelRequested) {
-                toastHandler.showToast(error.message ?: "Audio export failed")
+                toastHandler.showToast(error.message ?: genericFailureMessage)
             }
         } finally {
             worker = null
@@ -439,6 +524,88 @@ private class DesktopAudioExportPlatformAdapter(
                 null
             }
         )
+    }
+
+    private fun updateVideoWorkerProgress(token: String, request: VideoExportUiRequest) {
+        val match = Regex("Rendered\\s+([0-9.]+)%").find(token) ?: return
+        val fraction = match.groupValues[1].toDoubleOrNull()?.div(100.0)?.coerceIn(0.0, 1.0) ?: return
+        val frameMatch = Regex("frames=([0-9]+)/([0-9]+)").find(token)
+        val totalFrames = frameMatch?.groupValues?.get(2)?.toLongOrNull() ?: request.frameCount()
+        val renderedFrames = frameMatch?.groupValues?.get(1)?.toLongOrNull()
+            ?: (totalFrames * fraction).toLong()
+        val writtenBytes = Regex("bytes=([0-9]+)").find(token)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val framesPerSecond = Regex("fps=([0-9.]+)").find(token)?.groupValues?.get(1)?.toDoubleOrNull()
+        val elapsedSeconds = (System.nanoTime() - workerStartedNs) / 1_000_000_000.0
+        executionState = executionState.copy(
+            status = "Rendering video",
+            progress = if (totalFrames > 0L) {
+                AudioExportProgress(
+                    renderedFrames = renderedFrames,
+                    totalFrames = totalFrames,
+                    sampleRateHz = request.fps,
+                    elapsedSeconds = elapsedSeconds,
+                    writtenBytes = writtenBytes,
+                    framesPerSecond = framesPerSecond
+                )
+            } else {
+                null
+            }
+        )
+    }
+}
+
+internal fun buildDesktopVideoExportArguments(request: VideoExportUiRequest): List<String> = buildList {
+    require(request.encoder != AudioExportEncoder.MediaCodec) { "MediaCodec is unavailable on desktop." }
+    val input = request.source.filePath?.let(::File)?.takeIf { it.isFile }
+    requireNotNull(input) { "The current track has no readable local file." }
+    add("--song")
+    add(input.absolutePath)
+    require(request.destinationLocation.isNotBlank()) { "Choose a destination first." }
+    add("--output")
+    add(request.destinationLocation)
+    add("--vcodec")
+    add(request.videoCodec.name)
+    add("--fps")
+    add(request.fps.toString())
+    add("--width")
+    add(request.width.toString())
+    add("--height")
+    add(request.height.toString())
+    add("--bitrate")
+    add(request.videoBitrate)
+    add("--visualizer")
+    add(request.visualizer.storageValue)
+    if (request.settingsSource == VideoExportSettingsSource.Custom) {
+        add("--backend")
+        add(if (request.preferVulkan) "vulkan" else "gl")
+        request.channelScopeAntialiasMethod?.let {
+            add("--antialias")
+            add(it.storageValue)
+        }
+        request.channelScopeTriggerMode?.let {
+            add("--trigger")
+            add(it.storageValue)
+        }
+    }
+    add("--audioCodec")
+    add(request.audioCodec.name)
+    request.audioBitrateBps?.let {
+        add("--audioBitrate")
+        add(it.toString())
+    }
+    add("--metadata")
+    add(request.includeMetadata.toString())
+    add("--useGain")
+    add(request.useActiveGain.toString())
+    add("--useEffects")
+    add(request.useActiveEffects.toString())
+    request.durationCapSeconds?.let {
+        add("--duration")
+        add(it.toString())
+    }
+    if (request.encoder == AudioExportEncoder.ExternalFfmpeg) {
+        add("--ffmpeg")
+        add(requireNotNull(request.externalBinaryLocation) { "Import an external FFmpeg binary first." })
     }
 }
 
@@ -678,6 +845,24 @@ fun ProvideDesktopPlatformAdapters(
     )
 }
 
+
+private fun VideoExportUiRequest.toCompletion(startedNs: Long): AudioExportCompletion {
+    val output = File(destinationLocation)
+    val durationSeconds = plannedDurationSeconds()
+    return AudioExportCompletion(
+        outputName = output.name,
+        outputLocation = output.absolutePath,
+        formatLabel = "${videoCodec.label} · MP4",
+        durationSeconds = durationSeconds,
+        sizeBytes = output.length(),
+        elapsedSeconds = (System.nanoTime() - startedNs) / 1_000_000_000.0,
+        tracks = listOf(
+            AudioExportCompletedTrack(title = source.title, durationSeconds = durationSeconds)
+        ),
+        folderPath = output.absoluteFile.parent,
+        isVideo = true
+    )
+}
 
 private fun AudioExportUiRequest.toCompletion(startedNs: Long): AudioExportCompletion {
     val output = File(destinationLocation)

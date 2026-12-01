@@ -239,12 +239,17 @@ tasks.register<JavaExec>("exportVideo") {
     mainClass.set("com.flopster101.siliconplayer.desktop.VideoExportKt")
     val exportArguments = listOf(
         "song", "output", "fps", "width", "height", "bitrate", "duration",
-        "visualizer", "antialias", "trigger", "backend"
+        "visualizer", "antialias", "trigger", "backend",
+        "vcodec", "audioCodec", "audioBitrate", "metadata", "useGain", "useEffects", "ffmpeg"
     )
         .flatMap { name ->
             (project.findProperty(name) as? String)?.let { listOf("--$name", it) } ?: emptyList()
         }
-    args(exportArguments)
+    val force = (project.findProperty("force") as? String)?.let { raw ->
+        require(raw == "true" || raw == "false") { "-Pforce must be true or false." }
+        if (raw == "true") listOf("--force") else emptyList()
+    }.orEmpty()
+    args(exportArguments + force)
 }
 
 tasks.register<JavaExec>("exportAudio") {

@@ -410,7 +410,7 @@ internal fun resolveFfmpegExecutable(
     return if (systemFfmpegAvailable) "ffmpeg" else null
 }
 
-private fun isSystemFfmpegAvailable(): Boolean = runCatching {
+internal fun isSystemFfmpegAvailable(): Boolean = runCatching {
     ProcessBuilder("ffmpeg", "-version")
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
         .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -439,7 +439,7 @@ private fun ffmpegOutputArguments(
     addAll(options.ffmpegArguments)
 }
 
-private fun readDecoderMetadata(session: DesktopPlaybackSession): AudioExportMetadata {
+internal fun readDecoderMetadata(session: DesktopPlaybackSession): AudioExportMetadata {
     val subtuneArtist = if (session.subtuneCount > 1) {
         NativeBridge.getSubtuneArtist(session.subtuneIndex).trim().takeIf { it.isNotEmpty() }
     } else {
