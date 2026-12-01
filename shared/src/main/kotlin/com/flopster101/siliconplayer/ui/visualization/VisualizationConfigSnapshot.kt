@@ -1,10 +1,12 @@
 package com.flopster101.siliconplayer.ui.visualization
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as composeLerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.VisualizationChannelScopeBackgroundMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextColorMode
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscColorMode
@@ -22,7 +24,9 @@ data class VisualizationExportTheme(
     val primaryArgb: Int,
     val tertiaryArgb: Int,
     val surfaceArgb: Int,
-    val isLight: Boolean = false
+    val isLight: Boolean = false,
+    val surfaceDimArgb: Int? = null,
+    val surfaceBrightArgb: Int? = null
 )
 
 /**
@@ -122,19 +126,28 @@ data class VisualizationConfigSnapshot(
             prefs: AppPreferences,
             density: Float,
             lineDensity: Float,
-            theme: VisualizationExportTheme
+            theme: VisualizationExportTheme,
+            artworkAccentArgb: Int? = null,
+            artworkVisualizationColorArgb: Int? = null
         ): VisualizationConfigSnapshot {
             val nativeMode = nativeMode(mode)
             val primary = Color(theme.primaryArgb)
             val tertiary = Color(theme.tertiaryArgb)
             val scope = ChannelScopePrefsSupport.from(prefs)
-            val common = commonValues(mode, prefs, scope, density, theme)
+            val common = commonValues(mode, prefs, scope, density, theme, artworkAccentArgb)
             return when (mode) {
-                VisualizationMode.Bars -> fromBarsPrefs(nativeMode, prefs, theme, density, common)
-                VisualizationMode.Oscilloscope -> fromOscilloscopePrefs(nativeMode, prefs, primary, lineDensity, common)
-                VisualizationMode.VuMeters -> fromVuPrefs(nativeMode, prefs, primary, tertiary, common)
+                VisualizationMode.Bars -> fromBarsPrefs(
+                    nativeMode, prefs, theme, density, common, artworkVisualizationColorArgb
+                )
+                VisualizationMode.Oscilloscope -> fromOscilloscopePrefs(
+                    nativeMode, prefs, primary, lineDensity, common, artworkVisualizationColorArgb
+                )
+                VisualizationMode.VuMeters -> fromVuPrefs(
+                    nativeMode, prefs, primary, tertiary, common, artworkVisualizationColorArgb
+                )
                 VisualizationMode.ChannelScope -> fromChannelScopePrefs(
-                    nativeMode, scope, density, lineDensity, primary, common
+                    nativeMode, scope, density, lineDensity, primary, common,
+                    artworkVisualizationColorArgb
                 )
                 VisualizationMode.Starfield -> fromStarfieldPrefs(nativeMode, prefs, common)
                 VisualizationMode.ProjectM -> copyCommon(nativeMode, common)
@@ -147,7 +160,8 @@ data class VisualizationConfigSnapshot(
             prefs: AppPreferences,
             scope: ChannelScopePrefs,
             density: Float,
-            theme: VisualizationExportTheme
+            theme: VisualizationExportTheme,
+            artworkAccentArgb: Int?
         ): VisualizationConfigSnapshot {
             val star = if (mode == VisualizationMode.Starfield) StarfieldPrefsSupport.from(prefs) else null
             val contrastMode = when (mode) {
@@ -183,10 +197,12 @@ data class VisualizationConfigSnapshot(
                 VisualizationMode.ProjectM -> false
                 else -> true
             }
-            val surface = if (mode == VisualizationMode.Bars && !showArtwork) {
-                Color(theme.surfaceArgb).copy(alpha = 0.82f).toArgb()
-            } else {
-                theme.surfaceArgb
+            val surface = when {
+                mode == VisualizationMode.ChannelScope ->
+                    channelScopeSurface(scope, theme, artworkAccentArgb)
+                mode == VisualizationMode.Bars && !showArtwork ->
+                    Color(theme.surfaceArgb).copy(alpha = 0.82f).toArgb()
+                else -> theme.surfaceArgb
             }
             val scrim = if (theme.isLight) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
             return VisualizationConfigSnapshot(
@@ -204,15 +220,56 @@ data class VisualizationConfigSnapshot(
 
         private fun copyCommon(mode: Int, common: VisualizationConfigSnapshot) = common.copy(mode = mode)
 
+        private fun channelScopeSurface(
+            scope: ChannelScopePrefs,
+            theme: VisualizationExportTheme,
+            artworkAccentArgb: Int?
+        ): Int = when (scope.backgroundMode) {
+            VisualizationChannelScopeBackgroundMode.Custom -> scope.customBackgroundColorArgb
+            VisualizationChannelScopeBackgroundMode.Black -> Color.Black.toArgb()
+            VisualizationChannelScopeBackgroundMode.AutoDarkAccent -> {
+                val dim = theme.surfaceDimArgb
+                val bright = theme.surfaceBrightArgb
+                if (dim == null || bright == null) {
+                    theme.surfaceArgb
+                } else {
+                    val accent = artworkAccentArgb?.let(::Color) ?: Color(theme.primaryArgb)
+                    if (theme.isLight) {
+                        composeLerp(
+                            Color(bright), composeLerp(accent, Color.White, 0.62f), 0.70f
+                        ).toArgb()
+                    } else {
+                        composeLerp(
+                            Color(dim), composeLerp(accent, Color.Black, 0.62f), 0.70f
+                        ).toArgb()
+                    }
+                }
+            }
+        }
+
         private fun resolveColor(
             mode: VisualizationOscColorMode,
             custom: Color,
-            fallback: Color
+            fallback: Color,
+            artwork: Color? = null
         ): Int = when (mode) {
+            VisualizationOscColorMode.Artwork -> (artwork ?: fallback).toArgb()
             VisualizationOscColorMode.Custom -> custom.toArgb()
             VisualizationOscColorMode.White -> Color.White.copy(alpha = fallback.alpha).toArgb()
             else -> fallback.toArgb()
         }
+
+        private fun colorModePreference(
+            prefs: AppPreferences,
+            hasArtwork: Boolean,
+            noArtworkKey: String,
+            noArtworkDefault: VisualizationOscColorMode,
+            withArtworkKey: String,
+            withArtworkDefault: VisualizationOscColorMode
+        ): VisualizationOscColorMode = VisualizationOscColorMode.fromStorage(
+            prefs.getString(if (hasArtwork) withArtworkKey else noArtworkKey, null),
+            if (hasArtwork) withArtworkDefault else noArtworkDefault
+        )
 
         private fun harmonize(argb: Int, primary: Color): Color =
             AccentHarmony.harmonize(Color(argb), primary)
@@ -222,7 +279,8 @@ data class VisualizationConfigSnapshot(
             prefs: AppPreferences,
             theme: VisualizationExportTheme,
             density: Float,
-            common: VisualizationConfigSnapshot
+            common: VisualizationConfigSnapshot,
+            artworkVisualizationColorArgb: Int?
         ): VisualizationConfigSnapshot {
             val d = AppDefaults.Visualization.Bars
             val primary = Color(theme.primaryArgb)
@@ -230,17 +288,25 @@ data class VisualizationConfigSnapshot(
             val custom = harmonize(prefs.getInt(
                 AppPreferenceKeys.VISUALIZATION_BAR_CUSTOM_COLOR_ARGB, d.customColorArgb
             ), primary).copy(alpha = monet.alpha)
+            val accent = if (prefs.getBoolean(
+                AppPreferenceKeys.VISUALIZATION_BAR_USE_THEME_COLOR, d.useThemeColor
+            )) {
+                monet
+            } else {
+                Color(theme.tertiaryArgb).copy(alpha = monet.alpha)
+            }
             val color = resolveColor(
-                VisualizationOscColorMode.fromStorage(
-                    prefs.getString(AppPreferenceKeys.VISUALIZATION_BAR_COLOR_MODE_NO_ARTWORK, null),
-                    d.colorModeNoArtwork
+                colorModePreference(
+                    prefs = prefs,
+                    hasArtwork = artworkVisualizationColorArgb != null,
+                    noArtworkKey = AppPreferenceKeys.VISUALIZATION_BAR_COLOR_MODE_NO_ARTWORK,
+                    noArtworkDefault = d.colorModeNoArtwork,
+                    withArtworkKey = AppPreferenceKeys.VISUALIZATION_BAR_COLOR_MODE_WITH_ARTWORK,
+                    withArtworkDefault = d.colorModeWithArtwork
                 ),
                 custom,
-                if (prefs.getBoolean(AppPreferenceKeys.VISUALIZATION_BAR_USE_THEME_COLOR, d.useThemeColor)) {
-                    monet
-                } else {
-                    Color(theme.tertiaryArgb).copy(alpha = monet.alpha)
-                }
+                accent,
+                artworkVisualizationColorArgb?.let { Color(it).copy(alpha = monet.alpha) }
             )
             return common.copy(
                 mode = nativeMode,
@@ -265,30 +331,43 @@ data class VisualizationConfigSnapshot(
             prefs: AppPreferences,
             primary: Color,
             density: Float,
-            common: VisualizationConfigSnapshot
+            common: VisualizationConfigSnapshot,
+            artworkVisualizationColorArgb: Int?
         ): VisualizationConfigSnapshot {
             val d = AppDefaults.Visualization.Oscilloscope
             val lineAlpha = 0.92f
             val gridAlpha = 0.34f
+            val hasArtwork = artworkVisualizationColorArgb != null
+            val artworkColor = artworkVisualizationColorArgb?.let(::Color)
             val line = resolveColor(
-                VisualizationOscColorMode.fromStorage(
-                    prefs.getString(AppPreferenceKeys.VISUALIZATION_OSC_LINE_COLOR_MODE_NO_ARTWORK, null),
-                    d.lineColorModeNoArtwork
+                colorModePreference(
+                    prefs = prefs,
+                    hasArtwork = hasArtwork,
+                    noArtworkKey = AppPreferenceKeys.VISUALIZATION_OSC_LINE_COLOR_MODE_NO_ARTWORK,
+                    noArtworkDefault = d.lineColorModeNoArtwork,
+                    withArtworkKey = AppPreferenceKeys.VISUALIZATION_OSC_LINE_COLOR_MODE_WITH_ARTWORK,
+                    withArtworkDefault = d.lineColorModeWithArtwork
                 ),
                 harmonize(prefs.getInt(
                     AppPreferenceKeys.VISUALIZATION_OSC_CUSTOM_LINE_COLOR_ARGB, d.customLineColorArgb
                 ), primary),
-                primary.copy(alpha = lineAlpha)
+                primary.copy(alpha = lineAlpha),
+                artworkColor
             )
             val grid = resolveColor(
-                VisualizationOscColorMode.fromStorage(
-                    prefs.getString(AppPreferenceKeys.VISUALIZATION_OSC_GRID_COLOR_MODE_NO_ARTWORK, null),
-                    d.gridColorModeNoArtwork
+                colorModePreference(
+                    prefs = prefs,
+                    hasArtwork = hasArtwork,
+                    noArtworkKey = AppPreferenceKeys.VISUALIZATION_OSC_GRID_COLOR_MODE_NO_ARTWORK,
+                    noArtworkDefault = d.gridColorModeNoArtwork,
+                    withArtworkKey = AppPreferenceKeys.VISUALIZATION_OSC_GRID_COLOR_MODE_WITH_ARTWORK,
+                    withArtworkDefault = d.gridColorModeWithArtwork
                 ),
                 harmonize(prefs.getInt(
                     AppPreferenceKeys.VISUALIZATION_OSC_CUSTOM_GRID_COLOR_ARGB, d.customGridColorArgb
                 ), primary),
-                primary.copy(alpha = gridAlpha)
+                primary.copy(alpha = gridAlpha),
+                artworkColor?.copy(alpha = gridAlpha)
             )
             return common.copy(
                 mode = nativeMode,
@@ -320,7 +399,8 @@ data class VisualizationConfigSnapshot(
             prefs: AppPreferences,
             primary: Color,
             tertiary: Color,
-            common: VisualizationConfigSnapshot
+            common: VisualizationConfigSnapshot,
+            artworkVisualizationColorArgb: Int?
         ): VisualizationConfigSnapshot {
             val d = AppDefaults.Visualization.Vu
             val accentAlpha = 0.9f
@@ -328,13 +408,18 @@ data class VisualizationConfigSnapshot(
                 AppPreferenceKeys.VISUALIZATION_VU_USE_THEME_COLOR, d.useThemeColor
             )) primary else tertiary
             val fill = resolveColor(
-                VisualizationOscColorMode.fromStorage(
-                    prefs.getString(AppPreferenceKeys.VISUALIZATION_VU_COLOR_MODE_NO_ARTWORK, null),
-                    d.colorModeNoArtwork
+                colorModePreference(
+                    prefs = prefs,
+                    hasArtwork = artworkVisualizationColorArgb != null,
+                    noArtworkKey = AppPreferenceKeys.VISUALIZATION_VU_COLOR_MODE_NO_ARTWORK,
+                    noArtworkDefault = d.colorModeNoArtwork,
+                    withArtworkKey = AppPreferenceKeys.VISUALIZATION_VU_COLOR_MODE_WITH_ARTWORK,
+                    withArtworkDefault = d.colorModeWithArtwork
                 ),
                 harmonize(prefs.getInt(AppPreferenceKeys.VISUALIZATION_VU_CUSTOM_COLOR_ARGB, d.customColorArgb), primary)
                     .copy(alpha = accentAlpha),
-                fallback.copy(alpha = accentAlpha)
+                fallback.copy(alpha = accentAlpha),
+                artworkVisualizationColorArgb?.let { Color(it).copy(alpha = accentAlpha) }
             )
             val fillColor = Color(fill)
             val track = lerp(fillColor, if (fillColor.luminance() > 0.56f) Color.Black else Color.White, 0.72f)
@@ -364,19 +449,23 @@ data class VisualizationConfigSnapshot(
             density: Float,
             lineDensity: Float,
             primary: Color,
-            common: VisualizationConfigSnapshot
+            common: VisualizationConfigSnapshot,
+            artworkVisualizationColorArgb: Int?
         ): VisualizationConfigSnapshot {
             val monetLine = primary.copy(alpha = 0.92f)
             val monetGrid = primary.copy(alpha = 0.34f)
+            val artworkColor = artworkVisualizationColorArgb?.let(::Color)
             val line = resolveColor(
-                scope.lineColorModeNoArtwork,
+                if (artworkColor != null) scope.lineColorModeWithArtwork else scope.lineColorModeNoArtwork,
                 harmonize(scope.customLineColorArgb, primary),
-                monetLine
+                monetLine,
+                artworkColor
             )
             val grid = resolveColor(
-                scope.gridColorModeNoArtwork,
+                if (artworkColor != null) scope.gridColorModeWithArtwork else scope.gridColorModeNoArtwork,
                 harmonize(scope.customGridColorArgb, primary),
-                monetGrid
+                monetGrid,
+                artworkColor?.copy(alpha = monetGrid.alpha)
             )
             val text = scopeTextPalette(scope.textColorMode, primary, harmonize(scope.customTextColorArgb, primary))
             val vu = scopeVuColor(scope.textVuColorMode, primary, harmonize(scope.textVuCustomColorArgb, primary))

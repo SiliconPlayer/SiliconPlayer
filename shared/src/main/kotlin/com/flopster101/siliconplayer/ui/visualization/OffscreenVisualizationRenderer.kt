@@ -1,6 +1,7 @@
 package com.flopster101.siliconplayer.ui.visualization
 
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import com.flopster101.siliconplayer.ChannelScopeTextCapability
 import com.flopster101.siliconplayer.ChannelScopeVisibleElementId
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
@@ -59,7 +60,15 @@ class OffscreenVisualizationRenderer(
             check(visualizerHandle != 0L) { "Could not create the visualizer." }
             bridge.attachAudioEngine(visualizerHandle)
             bridge.configureVisualization(
-                visualizerHandle, mode, prefs, channelScopePrefs, density, lineDensity, themeProvider
+                visualizerHandle,
+                mode,
+                prefs,
+                channelScopePrefs,
+                density,
+                lineDensity,
+                themeProvider,
+                artworkAccentArgb = extractArtworkAccentColor(artwork)?.toArgb(),
+                artworkVisualizationColorArgb = deriveArtworkVisualizationColor(artwork)?.toArgb()
             )
             surfaceHandle = surface.initialize(visualizerHandle)
             check(surfaceHandle != 0L) { "Could not initialize an offscreen visualization surface." }
@@ -187,14 +196,18 @@ interface OffscreenVisualizationBridge {
         channelScopePrefs: ChannelScopePrefs,
         density: Float,
         lineDensity: Float,
-        themeProvider: VisualizationExportThemeProvider
+        themeProvider: VisualizationExportThemeProvider,
+        artworkAccentArgb: Int? = null,
+        artworkVisualizationColorArgb: Int? = null
     ) {
         val snapshot = VisualizationConfigSnapshot.fromPrefs(
             mode = mode,
             prefs = prefs,
             density = density,
             lineDensity = lineDensity,
-            theme = themeProvider.currentTheme()
+            theme = themeProvider.currentTheme(),
+            artworkAccentArgb = artworkAccentArgb,
+            artworkVisualizationColorArgb = artworkVisualizationColorArgb
         ).copy(
             channelScopeAntialiasMethod = channelScopePrefs.antialiasMethod.nativeValue,
             channelScopeTriggerMode = channelScopePrefs.triggerModeNative,
