@@ -1,9 +1,6 @@
 package com.flopster101.siliconplayer
 
-import com.flopster101.siliconplayer.desktop.availableVideoAudioCodecs
-import com.flopster101.siliconplayer.desktop.availableVideoCodecs
 import com.flopster101.siliconplayer.desktop.buildDesktopVideoExportArguments
-import com.flopster101.siliconplayer.desktop.parseFfmpegEncoderNames
 import com.flopster101.siliconplayer.desktop.parseVideoExportOptions
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportEncoder
@@ -11,6 +8,9 @@ import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
 import com.flopster101.siliconplayer.export.VideoExportSettingsSource
 import com.flopster101.siliconplayer.export.VideoExportUiRequest
+import com.flopster101.siliconplayer.export.availableVideoAudioCodecs
+import com.flopster101.siliconplayer.export.availableVideoCodecs
+import com.flopster101.siliconplayer.export.parseFfmpegEncoderNames
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
