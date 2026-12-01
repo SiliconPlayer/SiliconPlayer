@@ -56,6 +56,8 @@ class AndroidAudioExportService : Service() {
     private var exportStartedNs = 0L
     @Volatile
     private var running = false
+    @Volatile
+    private var lastNotificationNs = 0L
     private val notificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     }
@@ -446,11 +448,17 @@ class AndroidAudioExportService : Service() {
                 putLong(EXTRA_WRITTEN_BYTES, writtenBytes)
             }
         )
-        updateNotification("Exporting audio", percent)
+        val now = System.nanoTime()
+        if (now - lastNotificationNs >= NOTIFICATION_INTERVAL_NS || renderedFrames >= totalFrames) {
+            updateNotification("Exporting audio", percent)
+        }
     }
 
+    // startForeground keeps the service's own notification exempt from the
+    // POST_NOTIFICATIONS gate that silently drops notify() updates.
     private fun updateNotification(status: String, percent: Int) {
-        notificationManager.notify(NOTIFICATION_ID, buildNotification(status, percent))
+        lastNotificationNs = System.nanoTime()
+        startForeground(NOTIFICATION_ID, buildNotification(status, percent))
     }
 
     private fun buildNotification(status: String, percent: Int): Notification {
@@ -471,6 +479,7 @@ class AndroidAudioExportService : Service() {
             .setContentText(if (percent >= 0) "$percent%" else null)
             .setProgress(100, percent.coerceAtLeast(0), percent < 0)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .addAction(0, "Cancel", cancelIntent)
             .build()
     }
@@ -479,6 +488,7 @@ class AndroidAudioExportService : Service() {
         private const val CHANNEL_ID = "silicon_player_audio_export"
         internal const val DESTINATION_MUSIC = "siliconplayer-music"
         private const val NOTIFICATION_ID = 1102
+        private const val NOTIFICATION_INTERVAL_NS = 1_000_000_000L
         private const val ACTION_START = "com.flopster101.siliconplayer.export.START"
         private const val ACTION_CANCEL = "com.flopster101.siliconplayer.export.CANCEL"
         private const val EXTRA_RESULT_RECEIVER = "resultReceiver"

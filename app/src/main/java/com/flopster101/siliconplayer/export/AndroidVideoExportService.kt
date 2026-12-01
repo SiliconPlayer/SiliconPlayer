@@ -51,6 +51,8 @@ class AndroidVideoExportService : Service() {
     private var exportStartedNs = 0L
     @Volatile
     private var running = false
+    @Volatile
+    private var lastNotificationNs = 0L
     private val notificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     }
@@ -383,15 +385,21 @@ class AndroidVideoExportService : Service() {
                 putDouble(EXTRA_FRAMES_PER_SECOND, framesPerSecond(renderedFrames, elapsedSeconds))
             }
         )
-        val percent = if (totalFrames > 0) (renderedFrames * 100 / totalFrames).toInt() else 0
-        updateNotification("Exporting video", percent)
+        val nowNs = System.nanoTime()
+        if (nowNs - lastNotificationNs >= NOTIFICATION_INTERVAL_NS || renderedFrames >= totalFrames) {
+            val percent = if (totalFrames > 0) (renderedFrames * 100 / totalFrames).toInt() else 0
+            updateNotification("Exporting video", percent)
+        }
     }
 
     private fun framesPerSecond(renderedFrames: Long, elapsedSeconds: Double): Double =
         renderedFrames / elapsedSeconds.coerceAtLeast(0.001)
 
+    // startForeground keeps the service's own notification exempt from the
+    // POST_NOTIFICATIONS gate that silently drops notify() updates.
     private fun updateNotification(status: String, percent: Int) {
-        notificationManager.notify(NOTIFICATION_ID, buildNotification(status, percent))
+        lastNotificationNs = System.nanoTime()
+        startForeground(NOTIFICATION_ID, buildNotification(status, percent))
     }
 
     private fun buildNotification(status: String, percent: Int): Notification {
@@ -412,6 +420,7 @@ class AndroidVideoExportService : Service() {
             .setContentText(if (percent >= 0) "$percent%" else null)
             .setProgress(100, percent.coerceAtLeast(0), percent < 0)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .addAction(0, "Cancel", cancelIntent)
             .build()
     }
@@ -454,6 +463,7 @@ class AndroidVideoExportService : Service() {
         private const val ACTION_CANCEL = "com.flopster101.siliconplayer.export.VIDEO_CANCEL"
         private const val EXPORT_AUDIO_RATE = 48_000
         private const val PROGRESS_INTERVAL_NS = 200_000_000L
+        private const val NOTIFICATION_INTERVAL_NS = 1_000_000_000L
         private const val DEFAULT_AUDIO_BITRATE_BPS = 192_000
         private const val EXTRA_RESULT_RECEIVER = "resultReceiver"
         private const val EXTRA_ERROR = "error"
