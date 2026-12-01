@@ -25,24 +25,49 @@ internal interface AndroidVideoExportWriter : AutoCloseable {
 
 internal class AndroidMediaCodecVideoWriter(
     private val file: File,
+    private val container: VideoExportContainer,
     private val width: Int,
     private val height: Int,
     private val fps: Int,
     videoCodec: VideoExportCodec,
+    videoCodecName: String?,
     private val videoBitrateBps: Int,
+    audioCodec: VideoExportAudioCodec,
     audioBitrateBps: Int,
     private val sampleRateHz: Int,
     private val metadata: AudioExportMetadata?
 ) : AndroidVideoExportWriter {
-    private val videoEncoder = createAndroidMediaCodecVideoEncoder(videoCodec)
-    private val audioEncoder = createAndroidMediaCodecEncoder(AudioExportCodec.Aac)
-    private val muxer = MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    private val videoEncoder = createAndroidMediaCodecVideoEncoder(videoCodec, videoCodecName)
+    private val audioEncoder = createAndroidMediaCodecEncoder(
+        when (audioCodec) {
+            VideoExportAudioCodec.Aac -> AudioExportCodec.Aac
+            VideoExportAudioCodec.Opus -> AudioExportCodec.Opus
+            VideoExportAudioCodec.Flac ->
+                throw IllegalArgumentException("FLAC audio needs the FFmpeg encoder.")
+        }
+    )
+    private val muxer = MediaMuxer(
+        file.absolutePath,
+        when (container) {
+            VideoExportContainer.Mp4 -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            VideoExportContainer.WebM -> MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            VideoExportContainer.Mkv ->
+                throw IllegalArgumentException("MKV needs the FFmpeg encoder.")
+        }
+    )
     private val bufferInfo = MediaCodec.BufferInfo()
-    private val audioFormat = MediaFormat.createAudioFormat(
-        MediaFormat.MIMETYPE_AUDIO_AAC, sampleRateHz, 2
-    ).apply {
-        setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-        setInteger(MediaFormat.KEY_BIT_RATE, audioBitrateBps)
+    private val audioFormat = when (audioCodec) {
+        VideoExportAudioCodec.Aac -> MediaFormat.createAudioFormat(
+            MediaFormat.MIMETYPE_AUDIO_AAC, sampleRateHz, 2
+        ).apply {
+            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(MediaFormat.KEY_BIT_RATE, audioBitrateBps)
+        }
+        else -> MediaFormat.createAudioFormat(
+            MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRateHz, 2
+        ).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, audioBitrateBps)
+        }
     }
     private val videoFormat = MediaFormat.createVideoFormat(
         requireNotNull(androidMediaCodecVideoMime(videoCodec)), width, height
@@ -126,7 +151,9 @@ internal class AndroidMediaCodecVideoWriter(
             muxer.stop()
             muxer.release()
             muxerReleased = true
-            if (metadata != null) writeAndroidMp4Metadata(file, metadata)
+            if (metadata != null && container == VideoExportContainer.Mp4) {
+                writeAndroidMp4Metadata(file, metadata)
+            }
         } finally {
             release()
         }
@@ -299,6 +326,7 @@ internal class AndroidFfmpegVideoExportWriter(
     audioCodec: VideoExportAudioCodec,
     audioBitrateBps: Int?,
     metadata: AudioExportMetadata?,
+    container: VideoExportContainer,
     private val frameBytes: Int
 ) : AndroidVideoExportWriter {
     private val queued = ArrayBlockingQueue<ByteArray>(QUEUE_DEPTH)
@@ -321,7 +349,8 @@ internal class AndroidFfmpegVideoExportWriter(
             audioEncoder = audioEncoder,
             audioCodec = audioCodec,
             audioBitrateBps = audioBitrateBps,
-            metadata = metadata
+            metadata = metadata,
+            container = container
         )
     )
         .redirectError(ProcessBuilder.Redirect.INHERIT)

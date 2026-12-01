@@ -169,7 +169,9 @@ class AndroidVideoExportService : Service() {
             writeAudioPass(renderedAudioFile, frameCount * EXPORT_AUDIO_RATE / request.fps)
 
             loadSong()
-            val output = File.createTempFile("video-export-", ".part.mp4", cacheDir)
+            val output = File.createTempFile(
+                "video-export-", ".part.${request.container.extension}", cacheDir
+            )
             temporary = output
             val writer = createWriter(request, renderedAudioFile, output, metadata)
             val renderer = createAndroidVideoExportRenderer(
@@ -247,12 +249,12 @@ class AndroidVideoExportService : Service() {
                     }
                 }
             }
-            val outputName = suggestedVideoExportFileName(request.source.title)
+            val outputName = suggestedVideoExportFileName(request.source.title, request.container)
             when {
                 request.destinationLocation == DESTINATION_MOVIES && Build.VERSION.SDK_INT >= 29 -> {
                     val values = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, outputName)
-                        put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                        put(MediaStore.MediaColumns.MIME_TYPE, request.container.mimeType)
                         put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES)
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
                     }
@@ -290,7 +292,10 @@ class AndroidVideoExportService : Service() {
                         EXTRA_OUTPUT_LOCATION,
                         (createdMediaStoreUri ?: Uri.parse(request.destinationLocation)).toString()
                     )
-                    putString(EXTRA_FORMAT_LABEL, "${request.videoCodec.label} · MP4")
+                    putString(
+                        EXTRA_FORMAT_LABEL,
+                        "${request.videoCodec.label} · ${request.container.label}"
+                    )
                     putDouble(EXTRA_DURATION_SECONDS, durationSeconds)
                     putLong(EXTRA_SIZE_BYTES, output.length())
                     putDouble(
@@ -331,11 +336,14 @@ class AndroidVideoExportService : Service() {
     ): AndroidVideoExportWriter = when (request.encoder) {
         AudioExportEncoder.MediaCodec -> AndroidMediaCodecVideoWriter(
             file = output,
+            container = request.container,
             width = request.width,
             height = request.height,
             fps = request.fps,
             videoCodec = request.videoCodec,
+            videoCodecName = request.videoEncoderName,
             videoBitrateBps = request.videoBitrateBps(),
+            audioCodec = request.audioCodec,
             audioBitrateBps = request.audioBitrateBps ?: DEFAULT_AUDIO_BITRATE_BPS,
             sampleRateHz = EXPORT_AUDIO_RATE,
             metadata = metadata
@@ -361,6 +369,7 @@ class AndroidVideoExportService : Service() {
                 audioCodec = request.audioCodec,
                 audioBitrateBps = request.audioBitrateBps,
                 metadata = metadata,
+                container = request.container,
                 frameBytes = request.width * request.height * 4
             )
         }
@@ -528,7 +537,9 @@ private fun Intent.putVideoExportRequest(request: VideoExportUiRequest): Intent 
     putExtra("encoder", request.encoder.name)
     putExtra("externalBinary", request.externalBinaryLocation)
     putExtra("destination", request.destinationLocation)
+    putExtra("container", request.container.name)
     putExtra("videoCodec", request.videoCodec.name)
+    putExtra("videoEncoderName", request.videoEncoderName)
     putExtra("fps", request.fps)
     putExtra("width", request.width)
     putExtra("height", request.height)
@@ -561,7 +572,11 @@ private fun Intent.readVideoExportRequest(): VideoExportUiRequest {
         encoder = AudioExportEncoder.valueOf(getStringExtra("encoder")!!),
         externalBinaryLocation = getStringExtra("externalBinary"),
         destinationLocation = getStringExtra("destination")!!,
+        container = getStringExtra("container")
+            ?.let(VideoExportContainer::valueOf)
+            ?: VideoExportContainer.Mp4,
         videoCodec = VideoExportCodec.valueOf(getStringExtra("videoCodec")!!),
+        videoEncoderName = getStringExtra("videoEncoderName"),
         fps = getIntExtra("fps", 30),
         width = getIntExtra("width", 1920),
         height = getIntExtra("height", 1080),

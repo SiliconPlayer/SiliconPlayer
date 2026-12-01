@@ -35,13 +35,17 @@ import com.flopster101.siliconplayer.export.AudioExportPlaybackRequests
 import com.flopster101.siliconplayer.export.AudioExportProgress
 import com.flopster101.siliconplayer.export.AudioExportUiRequest
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
+import com.flopster101.siliconplayer.export.VideoExportContainer
 import com.flopster101.siliconplayer.export.VideoExportCodec
+import com.flopster101.siliconplayer.export.VideoExportEncoderOption
 import com.flopster101.siliconplayer.export.VideoExportUiRequest
+import com.flopster101.siliconplayer.export.androidMediaCodecVideoContainers
 import com.flopster101.siliconplayer.export.availableVideoAudioCodecs
 import com.flopster101.siliconplayer.export.availableVideoCodecs
 import com.flopster101.siliconplayer.export.detectAndroidMediaCodecEncoders
-import com.flopster101.siliconplayer.export.detectAndroidMediaCodecVideoEncoders
+import com.flopster101.siliconplayer.export.detectAndroidMediaCodecVideoEncoderOptions
 import com.flopster101.siliconplayer.export.probeFfmpegEncoders
+import com.flopster101.siliconplayer.export.videoExportContainerOf
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,9 +76,11 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
     val supportedCodecs = remember {
         detectAndroidMediaCodecEncoders().ifEmpty { setOf(AudioExportCodec.Aac) }
     }
-    var mediaCodecVideoCodecs by remember {
+    var mediaCodecVideoEncoders by remember {
         mutableStateOf(
-            detectAndroidMediaCodecVideoEncoders().toList().ifEmpty { listOf(VideoExportCodec.H264) }
+            detectAndroidMediaCodecVideoEncoderOptions().ifEmpty {
+                listOf(VideoExportEncoderOption(VideoExportCodec.H264, VideoExportCodec.H264.label))
+            }
         )
     }
     var ffmpegVideoCodecs by remember { mutableStateOf(VideoExportCodec.entries.toList()) }
@@ -125,14 +131,35 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
             override val videoExportSupported = true
             override fun videoCodecsFor(encoder: AudioExportEncoder): List<VideoExportCodec> =
                 when (encoder) {
-                    AudioExportEncoder.MediaCodec -> mediaCodecVideoCodecs
+                    AudioExportEncoder.MediaCodec -> mediaCodecVideoEncoders.map { it.codec }.distinct()
                     AudioExportEncoder.ExternalFfmpeg -> ffmpegVideoCodecs
+                    else -> emptyList()
+                }
+            override fun videoEncoderOptionsFor(
+                encoder: AudioExportEncoder
+            ): List<VideoExportEncoderOption> =
+                when (encoder) {
+                    AudioExportEncoder.MediaCodec -> mediaCodecVideoEncoders
+                    AudioExportEncoder.ExternalFfmpeg ->
+                        ffmpegVideoCodecs.map { VideoExportEncoderOption(it, it.label) }
                     else -> emptyList()
                 }
             override fun videoAudioCodecsFor(encoder: AudioExportEncoder): List<VideoExportAudioCodec> =
                 when (encoder) {
-                    AudioExportEncoder.MediaCodec -> listOf(VideoExportAudioCodec.Aac)
+                    AudioExportEncoder.MediaCodec -> listOfNotNull(
+                        VideoExportAudioCodec.Aac,
+                        VideoExportAudioCodec.Opus.takeIf { AudioExportCodec.Opus in supportedCodecs }
+                    )
                     AudioExportEncoder.ExternalFfmpeg -> ffmpegVideoAudioCodecs
+                    else -> emptyList()
+                }
+            override fun videoContainersFor(
+                encoder: AudioExportEncoder
+            ): List<VideoExportContainer> =
+                when (encoder) {
+                    AudioExportEncoder.MediaCodec ->
+                        androidMediaCodecVideoContainers(mediaCodecVideoEncoders, supportedCodecs)
+                    AudioExportEncoder.ExternalFfmpeg -> super.videoContainersFor(encoder)
                     else -> emptyList()
                 }
             override val executionState: AudioExportExecutionState
@@ -164,7 +191,7 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
             override fun setDestination(location: String) = Unit
 
             override fun resetDestination(suggestedFileName: String) {
-                if (suggestedFileName.endsWith(".mp4")) {
+                if (videoExportContainerOf(suggestedFileName) != null) {
                     destinationLocationState = AndroidVideoExportService.DESTINATION_MOVIES
                     destinationLabelState = null
                     destinationDescriptionState = "Movies"
@@ -288,7 +315,12 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
                     }
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = context.contentResolver.getType(uri)
-                            ?: if (completion.isVideo) "video/mp4" else "audio/*"
+                            ?: if (completion.isVideo) {
+                                videoExportContainerOf(completion.outputName)?.mimeType
+                                    ?: VideoExportContainer.Mp4.mimeType
+                            } else {
+                                "audio/*"
+                            }
                         putExtra(Intent.EXTRA_STREAM, uri)
                         clipData = ClipData.newRawUri(completion.outputName, uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
