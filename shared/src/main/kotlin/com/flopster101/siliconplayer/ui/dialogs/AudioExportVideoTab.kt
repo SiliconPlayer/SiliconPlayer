@@ -126,13 +126,24 @@ internal class VideoExportTabState(
     val frameCount: Long
         get() = videoExportFrameCount(plannedSeconds, fps)
 
+    val videoCodecs: List<VideoExportCodec>
+        get() = platform.videoCodecsFor(encoder)
+
+    val videoAudioCodecs: List<VideoExportAudioCodec>
+        get() = platform.videoAudioCodecsFor(encoder)
+
     val canExport: Boolean
         get() = !invalidResolution && !invalidBitrate && !invalidDuration && !externalBinaryMissing &&
-            encoder != AudioExportEncoder.MediaCodec &&
-            videoCodec in platform.supportedVideoCodecs &&
-            audioCodec in platform.supportedVideoAudioCodecs &&
+            videoCodec in videoCodecs &&
+            audioCodec in videoAudioCodecs &&
             visualizer in supportedVisualizers &&
             frameCount in 1..Int.MAX_VALUE.toLong()
+
+    fun changeEncoder(choice: AudioExportEncoder) {
+        encoder = choice
+        if (videoCodec !in videoCodecs) videoCodecs.firstOrNull()?.let { videoCodec = it }
+        if (audioCodec !in videoAudioCodecs) videoAudioCodecs.firstOrNull()?.let { audioCodec = it }
+    }
 
     val visualizationSummary: String
         get() = "${visualizer.label} · " +
@@ -218,13 +229,13 @@ internal fun VideoExportTabContent(
                     value = state.encoder,
                     values = platform.encoders,
                     valueLabel = { it.label },
-                    onValueChange = { state.encoder = it },
+                    onValueChange = state::changeEncoder,
                     modifier = Modifier.weight(1f)
                 )
                 AudioExportDropdown(
                     label = "Video codec",
                     value = state.videoCodec,
-                    values = platform.supportedVideoCodecs,
+                    values = state.videoCodecs,
                     valueLabel = { it.label },
                     onValueChange = { state.videoCodec = it },
                     modifier = Modifier.weight(1f)
@@ -393,7 +404,7 @@ internal fun VideoExportTabContent(
                 AudioExportDropdown(
                     label = "Audio codec",
                     value = state.audioCodec,
-                    values = platform.supportedVideoAudioCodecs,
+                    values = state.videoAudioCodecs,
                     valueLabel = { it.label },
                     onValueChange = {
                         state.audioCodec = it

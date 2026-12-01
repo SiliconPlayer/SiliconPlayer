@@ -100,6 +100,9 @@ internal interface AudioExportPlatformAdapter {
         get() = emptyList()
     val supportedVideoAudioCodecs: List<VideoExportAudioCodec>
         get() = emptyList()
+    fun videoCodecsFor(encoder: AudioExportEncoder): List<VideoExportCodec> = supportedVideoCodecs
+    fun videoAudioCodecsFor(encoder: AudioExportEncoder): List<VideoExportAudioCodec> =
+        supportedVideoAudioCodecs
     val supportedMediaCodecs: Set<AudioExportCodec>
         get() = emptySet()
     val mediaCodecSupportsWebM: Boolean
