@@ -87,6 +87,14 @@ fun SiliconPlayerTheme(
                     colorScheme.tertiary.toArgb()
                 )
                 .putInt(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE, colorScheme.surface.toArgb())
+                .putInt(
+                    AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE_DIM,
+                    colorScheme.surfaceDim.toArgb()
+                )
+                .putInt(
+                    AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE_BRIGHT,
+                    colorScheme.surfaceBright.toArgb()
+                )
                 .putBoolean(
                     AppPreferenceKeys.THEME_EXPORT_CACHE_IS_LIGHT,
                     colorScheme.surface.luminance() > 0.5f

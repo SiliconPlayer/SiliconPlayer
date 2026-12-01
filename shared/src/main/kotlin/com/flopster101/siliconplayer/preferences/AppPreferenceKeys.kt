@@ -68,6 +68,8 @@ internal object AppPreferenceKeys {
     const val THEME_EXPORT_CACHE_PRIMARY = "theme_export_cache_primary"
     const val THEME_EXPORT_CACHE_TERTIARY = "theme_export_cache_tertiary"
     const val THEME_EXPORT_CACHE_SURFACE = "theme_export_cache_surface"
+    const val THEME_EXPORT_CACHE_SURFACE_DIM = "theme_export_cache_surface_dim"
+    const val THEME_EXPORT_CACHE_SURFACE_BRIGHT = "theme_export_cache_surface_bright"
     const val THEME_EXPORT_CACHE_IS_LIGHT = "theme_export_cache_is_light"
     const val DESKTOP_START_IN_FULLSCREEN = "desktop_start_in_fullscreen"
     const val RECENT_FOLDERS = "recent_folders"

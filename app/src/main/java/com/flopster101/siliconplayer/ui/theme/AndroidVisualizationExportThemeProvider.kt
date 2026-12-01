@@ -18,7 +18,9 @@ object MonetThemeColors {
             primaryArgb = scheme.primary.toArgb(),
             tertiaryArgb = scheme.tertiary.toArgb(),
             surfaceArgb = scheme.surface.toArgb(),
-            isLight = scheme.surface.luminance() > 0.5f
+            isLight = scheme.surface.luminance() > 0.5f,
+            surfaceDimArgb = scheme.surfaceDim.toArgb(),
+            surfaceBrightArgb = scheme.surfaceBright.toArgb()
         )
     }
 
@@ -41,7 +43,11 @@ class AndroidVisualizationExportThemeProvider(
             primaryArgb = prefs.getInt(AppPreferenceKeys.THEME_EXPORT_CACHE_PRIMARY, 0),
             tertiaryArgb = prefs.getInt(AppPreferenceKeys.THEME_EXPORT_CACHE_TERTIARY, 0),
             surfaceArgb = prefs.getInt(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE, 0),
-            isLight = prefs.getBoolean(AppPreferenceKeys.THEME_EXPORT_CACHE_IS_LIGHT, false)
+            isLight = prefs.getBoolean(AppPreferenceKeys.THEME_EXPORT_CACHE_IS_LIGHT, false),
+            surfaceDimArgb = prefs.getInt(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE_DIM, 0)
+                .takeIf { prefs.contains(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE_DIM) },
+            surfaceBrightArgb = prefs.getInt(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE_BRIGHT, 0)
+                .takeIf { prefs.contains(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE_BRIGHT) }
         )
     }
 }
