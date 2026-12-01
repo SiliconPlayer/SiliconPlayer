@@ -3,6 +3,7 @@ package com.flopster101.siliconplayer
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportEncoder
 import com.flopster101.siliconplayer.export.AudioExportExecutionState
+import com.flopster101.siliconplayer.export.AudioExportLoopType
 import com.flopster101.siliconplayer.export.AudioExportPlatformAdapter
 import com.flopster101.siliconplayer.export.AudioExportUiRequest
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
@@ -166,16 +167,47 @@ class VideoExportTabStateTest {
         assertEquals(VideoExportContainer.Mkv, state.buildRequest("fixtures/out.mkv").container)
     }
 
-    private fun source() = AudioExportDialogSource(
-        sourceId = "fixtures/example.pt3",
-        filePath = "fixtures/example.pt3",
-        title = "Example",
-        artist = "",
-        decoderName = "libopenmpt",
-        subtuneIndex = 0,
-        subtuneCount = 1,
-        durationSeconds = 42.0
-    )
+    @Test
+    fun theLoopDurationStartsFromTheTrackLength() {
+        val reliable = VideoExportTabState(
+            source(duration = 209.0),
+            FakeVideoPlatform(
+                mediaCodecVideo = listOf(VideoExportCodec.H264),
+                ffmpegVideo = listOf(VideoExportCodec.H264),
+                ffmpegAudio = listOf(VideoExportAudioCodec.Aac)
+            ),
+            listOf(VisualizationMode.ChannelScope)
+        )
+        assertEquals(AudioExportLoopType.Repeat, reliable.loopType)
+        assertEquals("1", reliable.repeatCountText)
+        assertEquals("03:29", reliable.loopDurationText)
+        assertEquals(209.0, reliable.plannedSeconds, 0.001)
+
+        val unreliable = VideoExportTabState(
+            source(duration = 180.0, reliable = false),
+            FakeVideoPlatform(
+                mediaCodecVideo = listOf(VideoExportCodec.H264),
+                ffmpegVideo = listOf(VideoExportCodec.H264),
+                ffmpegAudio = listOf(VideoExportAudioCodec.Aac)
+            ),
+            listOf(VisualizationMode.ChannelScope)
+        )
+        assertEquals(AudioExportLoopType.Duration, unreliable.loopType)
+        assertEquals("03:00", unreliable.loopDurationText)
+    }
+
+    private fun source(duration: Double = 42.0, reliable: Boolean = true) =
+        AudioExportDialogSource(
+            sourceId = "fixtures/example.pt3",
+            filePath = "fixtures/example.pt3",
+            title = "Example",
+            artist = "",
+            decoderName = "libopenmpt",
+            subtuneIndex = 0,
+            subtuneCount = 1,
+            durationSeconds = duration,
+            durationReliable = reliable
+        )
 }
 
 private class FakeVideoPlatform(

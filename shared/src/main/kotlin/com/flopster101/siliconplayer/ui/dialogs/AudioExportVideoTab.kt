@@ -85,9 +85,11 @@ internal class VideoExportTabState(
     var preferVulkan by mutableStateOf(true)
     var antialiasMethod by mutableStateOf(VisualizationChannelScopeAntialiasMethod.Fast)
     var triggerMode by mutableStateOf(VisualizationOscTriggerMode.Rising)
-    var loopType by mutableStateOf(AudioExportLoopType.Duration)
-    var repeatCountText by mutableStateOf("2")
-    var loopDurationText by mutableStateOf("60")
+    var loopType by mutableStateOf(
+        if (source.durationReliable) AudioExportLoopType.Repeat else AudioExportLoopType.Duration
+    )
+    var repeatCountText by mutableStateOf("1")
+    var loopDurationText by mutableStateOf(formatTime(source.durationSeconds))
     var customDuration by mutableStateOf(false)
     var durationText by mutableStateOf("60")
     var fadeDurationMs by mutableIntStateOf(0)
