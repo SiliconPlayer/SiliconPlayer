@@ -5,6 +5,7 @@ import com.flopster101.siliconplayer.onSizeChangedDeferred
 import com.flopster101.siliconplayer.VisualizationPerformanceMode
 import com.flopster101.siliconplayer.resolveEffectiveVisualizationPerformanceMode
 import com.flopster101.siliconplayer.ui.visualization.AndroidChannelScopeNameSource
+import com.flopster101.siliconplayer.ui.visualization.extractArtworkAccentColor
 import com.flopster101.siliconplayer.ui.visualization.channel.resolveChannelGrid
 import android.content.Context
 import android.graphics.Bitmap
@@ -670,49 +671,6 @@ private fun contextDisplayRefreshRateHz(context: Context): Float {
         ?.firstOrNull { it.isFinite() && it > 0f }
     val rate = activeDisplayRate ?: context.display?.refreshRate ?: 60f
     return if (rate.isFinite() && rate > 0f) rate else 60f
-}
-
-private fun extractArtworkAccentColor(artwork: ImageBitmap?): Color? {
-    if (artwork == null) return null
-    val pixels = artwork.toPixelMap()
-    val width = pixels.width
-    val height = pixels.height
-    if (width <= 0 || height <= 0) return null
-
-    val stepX = maxOf(1, width / 32)
-    val stepY = maxOf(1, height / 32)
-    var weightedR = 0.0
-    var weightedG = 0.0
-    var weightedB = 0.0
-    var weightSum = 0.0
-    var y = 0
-    while (y < height) {
-        var x = 0
-        while (x < width) {
-            val c = pixels[x, y]
-            val r = c.red.toDouble()
-            val g = c.green.toDouble()
-            val b = c.blue.toDouble()
-            val maxCh = maxOf(r, maxOf(g, b))
-            val minCh = minOf(r, minOf(g, b))
-            val sat = if (maxCh <= 1e-6) 0.0 else (maxCh - minCh) / maxCh
-            val value = maxCh
-            val weight = (0.2 + (sat * 0.8)) * (0.3 + (value * 0.7))
-            weightedR += r * weight
-            weightedG += g * weight
-            weightedB += b * weight
-            weightSum += weight
-            x += stepX
-        }
-        y += stepY
-    }
-    if (weightSum <= 1e-6) return null
-    return Color(
-        red = (weightedR / weightSum).toFloat().coerceIn(0f, 1f),
-        green = (weightedG / weightSum).toFloat().coerceIn(0f, 1f),
-        blue = (weightedB / weightSum).toFloat().coerceIn(0f, 1f),
-        alpha = 1f
-    )
 }
 
 private fun computeChannelScopeSampleCount(
