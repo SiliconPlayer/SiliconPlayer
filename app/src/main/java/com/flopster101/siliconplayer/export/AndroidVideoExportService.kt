@@ -171,9 +171,16 @@ class AndroidVideoExportService : Service() {
             }
 
             val metadata = if (request.includeMetadata) readAndroidExportMetadata(request.source) else null
-            val renderedAudioFile = File.createTempFile("video-export-audio-", ".f32", cacheDir)
-            audioFile = renderedAudioFile
-            writeAudioPass(renderedAudioFile, request.fps, schedule, request.timing) { loadSong() }
+            // MediaCodec takes audio while it renders; FFmpeg needs the whole
+            // pass up front, so only that path pays for the extra render.
+            val renderedAudioFile = if (request.encoder == AudioExportEncoder.ExternalFfmpeg) {
+                File.createTempFile("video-export-audio-", ".f32", cacheDir).also { file ->
+                    audioFile = file
+                    writeAudioPass(file, request.fps, schedule, request.timing) { loadSong() }
+                }
+            } else {
+                null
+            }
 
             loadSong()
             val output = File.createTempFile(
@@ -201,11 +208,13 @@ class AndroidVideoExportService : Service() {
             } else {
                 ByteBuffer.allocateDirect(0)
             }
-            val audio = renderedAudioFile.inputStream().buffered()
+            val audioTotalFrames = audioFramesForVideoFrames(schedule.totalFrames, request.fps)
+            val audio = renderedAudioFile?.inputStream()?.buffered()
             val renderStartNs = System.nanoTime()
             var lastProgressNs = 0L
             try {
-                audio.use { audioInput ->
+                val audioStream = audio
+                try {
                     for (frame in 0 until frameCount.toInt()) {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) {
                             throw CancellationException("Video export cancelled")
@@ -224,12 +233,33 @@ class AndroidVideoExportService : Service() {
                         val audioStart = frame.toLong() * EXPORT_AUDIO_RATE / request.fps
                         val audioEnd = (frame + 1L) * EXPORT_AUDIO_RATE / request.fps
                         val framesThisFrame = (audioEnd - audioStart).toInt()
-                        renderAudioDiscarding(framesThisFrame.toLong())
-                        val slice = ByteArray(framesThisFrame * 8)
-                        readFully(audioInput, slice)
-                        writer.writeAudio(
-                            ByteBuffer.wrap(slice).order(ByteOrder.LITTLE_ENDIAN), framesThisFrame
+                        val samples = FloatArray(framesThisFrame * 2)
+                        check(
+                            NativeBridge.renderOfflineAudioFrames(
+                                samples, framesThisFrame, EXPORT_AUDIO_RATE
+                            ) >= 0
+                        ) { "Offline audio rendering failed." }
+                        applyAudioExportFade(
+                            samples = samples,
+                            frameOffset = audioStart,
+                            frameCount = framesThisFrame,
+                            totalFrames = audioTotalFrames,
+                            fadeDurationMs = request.timing.endFadeDurationMs,
+                            fadeCurve = request.timing.endFadeCurve,
+                            sampleRateHz = EXPORT_AUDIO_RATE
                         )
+                        if (audioStream == null) {
+                            val pcm = ByteBuffer.allocate(samples.size * 4)
+                                .order(ByteOrder.LITTLE_ENDIAN)
+                            pcm.asFloatBuffer().put(samples)
+                            writer.writeAudio(pcm, framesThisFrame)
+                        } else {
+                            val slice = ByteArray(framesThisFrame * 8)
+                            readFully(audioStream, slice)
+                            writer.writeAudio(
+                                ByteBuffer.wrap(slice).order(ByteOrder.LITTLE_ENDIAN), framesThisFrame
+                            )
+                        }
                         check(
                             renderer.renderFrame(
                                 pixels,
@@ -248,6 +278,8 @@ class AndroidVideoExportService : Service() {
                             lastProgressNs = nowNs
                         }
                     }
+                } finally {
+                    audioStream?.close()
                 }
                 writer.finish()
             } finally {
@@ -352,7 +384,7 @@ class AndroidVideoExportService : Service() {
 
     private fun createWriter(
         request: VideoExportUiRequest,
-        audioFile: File,
+        audioFile: File?,
         output: File,
         metadata: AudioExportMetadata?
     ): AndroidVideoExportWriter = when (request.encoder) {
@@ -377,10 +409,13 @@ class AndroidVideoExportService : Service() {
             val encoders = requireNotNull(probeFfmpegEncoders(executable)) {
                 "Could not query the imported FFmpeg."
             }
+            val renderedAudio = requireNotNull(audioFile) {
+                "FFmpeg exports render their audio pass first."
+            }
             AndroidFfmpegVideoExportWriter(
                 file = output,
                 executable = executable,
-                audioFile = audioFile,
+                audioFile = renderedAudio,
                 width = request.width,
                 height = request.height,
                 fps = request.fps,
@@ -464,6 +499,7 @@ class AndroidVideoExportService : Service() {
         reloadTrack: () -> Unit
     ) {
         val totalFrames = audioFramesForVideoFrames(schedule.totalFrames, fps)
+        val startNs = System.nanoTime()
         BufferedOutputStream(file.outputStream(), 1024 * 1024).use { output ->
             val bytes = ByteBuffer.allocate(4096 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
             var written = 0L
@@ -495,27 +531,39 @@ class AndroidVideoExportService : Service() {
                     bytes.asFloatBuffer().put(samples)
                     output.write(bytes.array(), 0, samples.size * 4)
                     written += frames
+                    if (cancelled.get() || Thread.currentThread().isInterrupted) {
+                        throw CancellationException("Video export cancelled")
+                    }
+                    reportAudioPassProgress(written, totalFrames, startNs)
                 }
                 passIndex += 1
             }
         }
     }
 
+    // The audio pass runs before any frame exists, so it reports itself rather
+    // than leaving the export sitting at zero.
+    private fun reportAudioPassProgress(written: Long, totalFrames: Long, startNs: Long) {
+        val nowNs = System.nanoTime()
+        if (nowNs - lastNotificationNs < NOTIFICATION_INTERVAL_NS && written < totalFrames) return
+        val percent = if (totalFrames > 0) (written * 100 / totalFrames).toInt() else 0
+        val elapsed = (nowNs - startNs) / 1_000_000_000.0
+        resultReceiver?.send(
+            RESULT_PROGRESS,
+            Bundle().apply {
+                putLong(EXTRA_RENDERED_FRAMES, written)
+                putLong(EXTRA_TOTAL_FRAMES, totalFrames)
+                putInt(EXTRA_SAMPLE_RATE, EXPORT_AUDIO_RATE)
+                putDouble(EXTRA_ELAPSED_SECONDS, elapsed)
+                putLong(EXTRA_WRITTEN_BYTES, 0L)
+                putDouble(EXTRA_FRAMES_PER_SECOND, 0.0)
+            }
+        )
+        updateNotification("Rendering audio", percent)
+    }
+
     private fun audioFramesForVideoFrames(videoFrames: Long, fps: Int): Long =
         (videoFrames * EXPORT_AUDIO_RATE + fps - 1) / fps
-
-    private fun renderAudioDiscarding(frameCount: Long) {
-        var remaining = frameCount
-        while (remaining > 0) {
-            val frames = minOf(4096L, remaining).toInt()
-            check(
-                NativeBridge.renderOfflineAudioFrames(
-                    FloatArray(frames * 2), frames, EXPORT_AUDIO_RATE
-                ) >= 0
-            ) { "Offline audio rendering failed." }
-            remaining -= frames
-        }
-    }
 
     companion object {
         internal const val DESTINATION_MOVIES = "siliconplayer-movies"
