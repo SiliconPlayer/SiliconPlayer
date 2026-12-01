@@ -72,7 +72,8 @@ internal class AndroidOffscreenSurface(
         density: Float,
         pixels: ByteBuffer,
         captureOutput: Boolean,
-        asyncReadback: Boolean
+        asyncReadback: Boolean,
+        fadeGain: Float
     ): Boolean {
         return when (backend) {
             Backend.Vulkan -> {
@@ -87,7 +88,7 @@ internal class AndroidOffscreenSurface(
                     SiliconVisNativeBridge.nativeReadbackVulkan(visualizerHandle, pixels)
                 }
             }
-            Backend.Gl -> renderGl(visualizerHandle, width, height, density, pixels)
+            Backend.Gl -> renderGl(visualizerHandle, width, height, density, pixels, fadeGain)
             null -> false
         }
     }
@@ -97,7 +98,8 @@ internal class AndroidOffscreenSurface(
         width: Int,
         height: Int,
         density: Float,
-        pixels: ByteBuffer
+        pixels: ByteBuffer,
+        fadeGain: Float
     ): Boolean {
         if (width != lastWidth || height != lastHeight || density != lastDensity) {
             SiliconVisNativeBridge.nativeResize(visualizerHandle, width, height, density)
@@ -109,7 +111,12 @@ internal class AndroidOffscreenSurface(
         SiliconVisNativeBridge.nativeRender(visualizerHandle)
         if (usesEncoderSurface) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-            sceneBlitter.draw(sceneTarget.textureId, width, height, 0f, 1f)
+            if (fadeGain < 1f) {
+                // The blitter blends over the encoder buffer, so it starts black.
+                GLES20.glClearColor(0f, 0f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            }
+            sceneBlitter.draw(sceneTarget.textureId, width, height, 0f, fadeGain)
             if (!presentToEncoder()) return false
             frameIndex += 1
             return true

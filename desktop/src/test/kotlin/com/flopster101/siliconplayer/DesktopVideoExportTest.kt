@@ -8,6 +8,7 @@ import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
 import com.flopster101.siliconplayer.export.VideoExportContainer
 import com.flopster101.siliconplayer.export.VideoExportSettingsSource
+import com.flopster101.siliconplayer.export.VideoExportTiming
 import com.flopster101.siliconplayer.export.VideoExportUiRequest
 import com.flopster101.siliconplayer.export.availableVideoAudioCodecs
 import com.flopster101.siliconplayer.export.availableVideoCodecs
@@ -120,7 +121,7 @@ class DesktopVideoExportTest {
         assertFalse(explicit.preferVulkan)
         assertFalse(explicit.includeMetadata)
         assertTrue(explicit.force)
-        assertNull(explicit.durationSeconds)
+        assertNull(explicit.timing.durationCapSeconds)
     }
 
     @Test
@@ -187,7 +188,7 @@ class DesktopVideoExportTest {
         preferVulkan = false,
         channelScopeAntialiasMethod = VisualizationChannelScopeAntialiasMethod.Msaa,
         channelScopeTriggerMode = VisualizationOscTriggerMode.Falling,
-        durationCapSeconds = 15.5,
+        timing = VideoExportTiming(durationCapSeconds = 15.5),
         audioCodec = VideoExportAudioCodec.Opus,
         audioBitrateBps = 256_000,
         includeMetadata = false,

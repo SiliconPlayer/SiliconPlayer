@@ -2,20 +2,29 @@ package com.flopster101.siliconplayer.desktop
 
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DomainStoreDirs
+import com.flopster101.siliconplayer.EndFadeCurve
 import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscTriggerMode
+import com.flopster101.siliconplayer.export.AudioExportFadePlacement
+import com.flopster101.siliconplayer.export.AudioExportLoopType
 import com.flopster101.siliconplayer.export.AudioExportMetadata
+import com.flopster101.siliconplayer.export.MAX_VIDEO_EXPORT_REPEATS
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
 import com.flopster101.siliconplayer.export.VideoExportContainer
+import com.flopster101.siliconplayer.export.VideoExportSchedule
+import com.flopster101.siliconplayer.export.VideoExportTiming
+import com.flopster101.siliconplayer.export.applyAudioExportFade
 import com.flopster101.siliconplayer.export.buildFfmpegVideoArguments
 import com.flopster101.siliconplayer.export.probeFfmpegEncoders
 import com.flopster101.siliconplayer.export.resolveVideoAudioEncoder
 import com.flopster101.siliconplayer.export.resolveVideoEncoder
 import com.flopster101.siliconplayer.export.videoExportContainerOf
+import com.flopster101.siliconplayer.export.videoExportFadeGain
+import com.flopster101.siliconplayer.export.videoExportSchedule
 import com.flopster101.siliconplayer.isVisualizationModeSupported
 import com.flopster101.siliconplayer.ui.visualization.OffscreenVisualizationRenderer
 import java.io.BufferedOutputStream
@@ -44,7 +53,7 @@ internal data class VideoExportOptions(
     val width: Int = DEFAULT_WIDTH,
     val height: Int = DEFAULT_HEIGHT,
     val videoBitrate: String = DEFAULT_BITRATE,
-    val durationSeconds: Double? = null,
+    val timing: VideoExportTiming = VideoExportTiming(),
     val visualizationMode: VisualizationMode = VisualizationMode.ChannelScope,
     val channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod =
         VisualizationChannelScopeAntialiasMethod.Fast,
@@ -142,18 +151,22 @@ internal fun runVideoExport(
         check(trackDurationSeconds.isFinite() && trackDurationSeconds > 0.0) {
             "Could not determine a positive track duration."
         }
-        val durationSeconds = options.durationSeconds?.let { minOf(it, trackDurationSeconds) }
-            ?: trackDurationSeconds
-        val frameCount = kotlin.math.ceil(durationSeconds * options.fps).toLong()
+        val schedule = videoExportSchedule(trackDurationSeconds, options.timing, options.fps)
+        val frameCount = schedule.totalFrames
         check(frameCount in 1..Int.MAX_VALUE.toLong()) { "Track duration is too long to export." }
-        val audioFrameCount = (frameCount * EXPORT_AUDIO_RATE + options.fps - 1) / options.fps
         val metadata = if (options.includeMetadata) readDecoderMetadata(session) else null
         println(
-            "Exporting ${session.title} (${"%.2f".format(durationSeconds)}s, " +
+            "Exporting ${session.title} (${"%.2f".format(frameCount.toDouble() / options.fps)}s, " +
                 "$frameCount frames, $videoEncoder + $audioEncoder)"
         )
 
-        writeAudioPass(audioFile, audioFrameCount)
+        fun reloadTrack() {
+            check(session.loadFile(song, autoStart = false)) {
+                "Could not reopen song for the next repeat."
+            }
+            NativeBridge.setRepeatMode(0)
+        }
+        writeAudioPass(audioFile, options.fps, schedule, options.timing, ::reloadTrack)
         check(session.loadFile(song, autoStart = false)) {
             "Could not reopen song for visualization rendering."
         }
@@ -211,14 +224,25 @@ internal fun runVideoExport(
             var pipeNs = 0L
             for (frame in 0 until frameCount.toInt()) {
                 if (isCancelled()) throw CancellationException("Video export cancelled.")
+                if (frame > 0 && frame.toLong() % schedule.passFrames == 0L) reloadTrack()
                 val audioStart = frame.toLong() * EXPORT_AUDIO_RATE / options.fps
                 val audioEnd = (frame + 1L) * EXPORT_AUDIO_RATE / options.fps
+                val frameFade = if (options.timing.fadeVideo) {
+                    videoExportFadeGain(
+                        frameIndex = frame.toLong(),
+                        totalFrames = schedule.totalFrames,
+                        fadeFrames = schedule.fadeFrames,
+                        fadeCurve = options.timing.endFadeCurve
+                    )
+                } else {
+                    1f
+                }
                 var stageStartNs = System.nanoTime()
                 renderAudioDiscarding(audioEnd - audioStart)
                 audioNs += System.nanoTime() - stageStartNs
                 stageStartNs = System.nanoTime()
                 check(
-                    frameRenderer!!.renderFrame(pixels)
+                    frameRenderer!!.renderFrame(pixels, fadeGain = frameFade)
                 ) { "Offscreen rendering failed at frame $frame." }
                 renderNs += System.nanoTime() - stageStartNs
                 stageStartNs = System.nanoTime()
@@ -355,22 +379,54 @@ private fun queueExportFrame(
     }
 }
 
-private fun writeAudioPass(file: File, frameCount: Long) {
+private fun writeAudioPass(
+    file: File,
+    fps: Int,
+    schedule: VideoExportSchedule,
+    timing: VideoExportTiming,
+    reloadTrack: () -> Unit
+) {
+    val totalFrames = audioFramesForVideoFrames(schedule.totalFrames, fps)
     BufferedOutputStream(file.outputStream(), 1024 * 1024).use { output ->
-        var remaining = frameCount
-        while (remaining > 0) {
-            val frames = minOf(4096L, remaining).toInt()
-            val samples = FloatArray(frames * EXPORT_AUDIO_CHANNELS)
-            check(NativeBridge.renderOfflineAudioFrames(samples, frames, EXPORT_AUDIO_RATE) >= 0) {
-                "Offline audio rendering failed."
+        val bytes = ByteBuffer.allocate(4096 * EXPORT_AUDIO_CHANNELS * 4)
+            .order(ByteOrder.LITTLE_ENDIAN)
+        var written = 0L
+        var passIndex = 0L
+        while (written < totalFrames) {
+            val passEnd = minOf(
+                totalFrames,
+                audioFramesForVideoFrames((passIndex + 1) * schedule.passFrames, fps)
+            )
+            if (passIndex > 0) reloadTrack()
+            while (written < passEnd) {
+                val frames = minOf(4096L, passEnd - written).toInt()
+                val samples = FloatArray(frames * EXPORT_AUDIO_CHANNELS)
+                val rendered = NativeBridge.renderOfflineAudioFrames(samples, frames, EXPORT_AUDIO_RATE)
+                if (rendered < 0) throw IllegalStateException("Offline audio rendering failed.")
+                if (rendered < frames) samples.fill(0f, rendered * EXPORT_AUDIO_CHANNELS, samples.size)
+                applyAudioExportFade(
+                    samples = samples,
+                    frameOffset = written,
+                    frameCount = frames,
+                    totalFrames = totalFrames,
+                    fadeDurationMs = timing.endFadeDurationMs,
+                    fadeCurve = timing.endFadeCurve,
+                    sampleRateHz = EXPORT_AUDIO_RATE
+                )
+                bytes.clear()
+                bytes.asFloatBuffer().put(samples)
+                output.write(bytes.array(), 0, samples.size * 4)
+                written += frames
             }
-            val bytes = ByteBuffer.allocate(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-            bytes.asFloatBuffer().put(samples)
-            output.write(bytes.array())
-            remaining -= frames
+            passIndex += 1
         }
     }
 }
+
+// Rounded up so the audio is never shorter than the video; -shortest would
+// otherwise clip the last frame.
+private fun audioFramesForVideoFrames(videoFrames: Long, fps: Int): Long =
+    (videoFrames * EXPORT_AUDIO_RATE + fps - 1) / fps
 
 private fun renderAudioDiscarding(frameCount: Long) {
     var remaining = frameCount
@@ -434,7 +490,8 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
             "song", "output", "fps", "width", "height", "bitrate", "duration",
             "visualizer", "antialias", "trigger", "backend",
             "container", "vcodec", "audioCodec", "audioBitrate", "metadata", "useGain",
-            "useEffects", "ffmpeg"
+            "useEffects", "ffmpeg", "loopType", "repeats", "loopDuration", "fadeMs", "fadeCurve",
+            "fadePlacement", "fadeVideo"
         )) { "Unknown option: --$name" }
         require(index + 1 < args.size) { "Missing value for --$name" }
         require(values.put(name, args[index + 1]) == null) { "Duplicate option: --$name" }
@@ -478,6 +535,30 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
     val duration = values["duration"]?.let { raw ->
         requireNotNull(raw.toDoubleOrNull()) { "--duration must be a number." }
     }
+    val loopType = values["loopType"]?.let { raw ->
+        requireNotNull(AudioExportLoopType.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }) {
+            "--loopType must be one of ${AudioExportLoopType.entries.joinToString(", ") { it.name }}."
+        }
+    } ?: AudioExportLoopType.Duration
+    val repeats = intValue("repeats") ?: 1
+    val loopDuration = values["loopDuration"]?.let { raw ->
+        requireNotNull(raw.toDoubleOrNull()) { "--loopDuration must be a number." }
+    }
+    val fadeMs = intValue("fadeMs") ?: 0
+    val fadeCurve = values["fadeCurve"]?.let { raw ->
+        requireNotNull(EndFadeCurve.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }) {
+            "--fadeCurve must be one of ${EndFadeCurve.entries.joinToString(", ") { it.name }}."
+        }
+    } ?: EndFadeCurve.EaseOut
+    val fadePlacement = values["fadePlacement"]?.let { raw ->
+        requireNotNull(AudioExportFadePlacement.entries.firstOrNull {
+            it.name.equals(raw, ignoreCase = true)
+        }) {
+            "--fadePlacement must be one of " +
+                AudioExportFadePlacement.entries.joinToString(", ") { it.name } + "."
+        }
+    } ?: AudioExportFadePlacement.Tail
+    val fadeVideo = booleanValue("fadeVideo") ?: true
     val visualizer = values["visualizer"]?.let(VisualizationMode::fromStorage)
         ?: VisualizationMode.ChannelScope
     val antialias = values["antialias"]?.let(VisualizationChannelScopeAntialiasMethod::fromStorage)
@@ -509,6 +590,12 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
         "${container.label} cannot carry ${audioCodec.label} audio."
     }
     require(visualizer != VisualizationMode.Off) { "--visualizer must name a visualization mode." }
+    require(repeats in 1..MAX_VIDEO_EXPORT_REPEATS) {
+        "--repeats must be between 1 and $MAX_VIDEO_EXPORT_REPEATS."
+    }
+    require(loopDuration == null || (loopDuration.isFinite() && loopDuration > 0.0)) {
+        "--loopDuration must be a positive number of seconds."
+    }
     require(fps in 1..120) { "--fps must be between 1 and 120." }
     require(width in 16..7680 && height in 16..4320) { "Invalid output dimensions." }
     require(width % 2 == 0 && height % 2 == 0) { "Output dimensions must be even for yuv420p." }
@@ -520,7 +607,16 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
         width = width,
         height = height,
         videoBitrate = bitrate,
-        durationSeconds = duration,
+        timing = VideoExportTiming(
+            loopType = loopType,
+            repeatCount = repeats,
+            loopDurationSeconds = loopDuration,
+            durationCapSeconds = duration,
+            endFadeDurationMs = fadeMs,
+            endFadeCurve = fadeCurve,
+            endFadePlacement = fadePlacement,
+            fadeVideo = fadeVideo
+        ),
         visualizationMode = visualizer,
         channelScopeAntialiasMethod = antialias,
         channelScopeTriggerMode = trigger,

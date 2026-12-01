@@ -36,7 +36,7 @@ class DesktopOffscreenSurfaceTest {
             val pixels = ByteBuffer.allocateDirect(pixelBytes)
             assertTrue(
                 "Expected successful Vulkan frame",
-                surface.renderFrame(surfaceHandle, handle, width, height, 1f, pixels, true, false)
+                surface.renderFrame(surfaceHandle, handle, width, height, 1f, pixels, true, false, 1f)
             )
             assertTrue("Expected rendered geometry in framebuffer", hasRenderedPixels(pixels))
 
@@ -44,7 +44,7 @@ class DesktopOffscreenSurfaceTest {
             surfaceHandle = 0L
             assertFalse(
                 "Rendering after close should fail",
-                surface.renderFrame(surfaceHandle, handle, width, height, 1f, pixels, true, false)
+                surface.renderFrame(surfaceHandle, handle, width, height, 1f, pixels, true, false, 1f)
             )
         } finally {
             if (surfaceHandle != 0L) surface.close(surfaceHandle, handle)
@@ -69,7 +69,7 @@ class DesktopOffscreenSurfaceTest {
             val pixels = ByteBuffer.allocateDirect(pixelBytes)
             assertTrue(
                 "Expected successful GL frame",
-                surface.renderFrame(surfaceHandle, handle, width, height, 1f, pixels, true, false)
+                surface.renderFrame(surfaceHandle, handle, width, height, 1f, pixels, true, false, 1f)
             )
             assertTrue("Expected rendered geometry in framebuffer", hasRenderedPixels(pixels))
         } finally {

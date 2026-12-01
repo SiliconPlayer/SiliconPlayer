@@ -605,10 +605,26 @@ internal fun buildDesktopVideoExportArguments(request: VideoExportUiRequest): Li
     add(request.useActiveGain.toString())
     add("--useEffects")
     add(request.useActiveEffects.toString())
-    request.durationCapSeconds?.let {
+    request.timing.durationCapSeconds?.let {
         add("--duration")
         add(it.toString())
     }
+    add("--loopType")
+    add(request.timing.loopType.name)
+    add("--repeats")
+    add(request.timing.repeatCount.toString())
+    request.timing.loopDurationSeconds?.let {
+        add("--loopDuration")
+        add(it.toString())
+    }
+    add("--fadeMs")
+    add(request.timing.endFadeDurationMs.toString())
+    add("--fadeCurve")
+    add(request.timing.endFadeCurve.name)
+    add("--fadePlacement")
+    add(request.timing.endFadePlacement.name)
+    add("--fadeVideo")
+    add(request.timing.fadeVideo.toString())
     if (request.encoder == AudioExportEncoder.ExternalFfmpeg) {
         add("--ffmpeg")
         add(requireNotNull(request.externalBinaryLocation) { "Import an external FFmpeg binary first." })

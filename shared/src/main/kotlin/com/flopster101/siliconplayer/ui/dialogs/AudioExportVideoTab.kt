@@ -20,17 +20,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.flopster101.siliconplayer.EndFadeCurve
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscTriggerMode
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportEncoder
+import com.flopster101.siliconplayer.export.AudioExportFadePlacement
+import com.flopster101.siliconplayer.export.AudioExportLoopType
 import com.flopster101.siliconplayer.export.AudioExportPlatformAdapter
+import com.flopster101.siliconplayer.export.MAX_VIDEO_EXPORT_REPEATS
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
 import com.flopster101.siliconplayer.export.VideoExportContainer
 import com.flopster101.siliconplayer.export.VideoExportEncoderOption
 import com.flopster101.siliconplayer.export.VideoExportSettingsSource
+import com.flopster101.siliconplayer.export.VideoExportTiming
 import com.flopster101.siliconplayer.export.VideoExportUiRequest
 import com.flopster101.siliconplayer.export.formatVideoExportBitrate
 import com.flopster101.siliconplayer.export.formatVideoExportSizeEstimate
@@ -39,8 +44,9 @@ import com.flopster101.siliconplayer.export.parseVideoExportBitrateBps
 import com.flopster101.siliconplayer.export.plannedVideoExportSeconds
 import com.flopster101.siliconplayer.export.suggestedVideoExportFileName
 import com.flopster101.siliconplayer.export.videoExportBitratePresetsBps
-import com.flopster101.siliconplayer.export.videoExportFrameCount
 import com.flopster101.siliconplayer.export.videoExportResolutionPresets
+import com.flopster101.siliconplayer.export.videoExportSchedule
+import com.flopster101.siliconplayer.export.videoExportTrackSeconds
 import com.flopster101.siliconplayer.formatTime
 import com.flopster101.siliconplayer.isVisualizationModeSupported
 
@@ -79,8 +85,15 @@ internal class VideoExportTabState(
     var preferVulkan by mutableStateOf(true)
     var antialiasMethod by mutableStateOf(VisualizationChannelScopeAntialiasMethod.Fast)
     var triggerMode by mutableStateOf(VisualizationOscTriggerMode.Rising)
+    var loopType by mutableStateOf(AudioExportLoopType.Duration)
+    var repeatCountText by mutableStateOf("2")
+    var loopDurationText by mutableStateOf("60")
     var customDuration by mutableStateOf(false)
     var durationText by mutableStateOf("60")
+    var fadeDurationMs by mutableIntStateOf(0)
+    var fadeCurve by mutableStateOf(EndFadeCurve.EaseOut)
+    var fadePlacement by mutableStateOf(AudioExportFadePlacement.Tail)
+    var fadeVideo by mutableStateOf(true)
     var audioCodec by mutableStateOf(VideoExportAudioCodec.Aac)
     var audioBitrateBps by mutableIntStateOf(192_000)
     var includeMetadata by mutableStateOf(true)
@@ -126,14 +139,42 @@ internal class VideoExportTabState(
     val invalidDuration: Boolean
         get() = customDuration && (durationCapSeconds == null || durationCapSeconds!! <= 0.0)
 
+    val repeatCount: Int?
+        get() = repeatCountText.toIntOrNull()?.takeIf { it in 1..MAX_VIDEO_EXPORT_REPEATS }
+
+    val loopDurationSeconds: Double?
+        get() = loopDurationText.toDoubleOrNull()?.takeIf { it > 0.0 }
+
+    val invalidRepeat: Boolean
+        get() = loopType == AudioExportLoopType.Repeat && repeatCount == null
+
+    val invalidLoopDuration: Boolean
+        get() = loopType == AudioExportLoopType.Duration && loopDurationSeconds == null
+
+    val timing: VideoExportTiming
+        get() = VideoExportTiming(
+            loopType = loopType,
+            repeatCount = repeatCount ?: 1,
+            loopDurationSeconds = if (loopType == AudioExportLoopType.Duration) {
+                loopDurationSeconds ?: videoExportTrackSeconds(source).takeIf { it > 0.0 }
+            } else {
+                null
+            },
+            durationCapSeconds = durationCapSeconds,
+            endFadeDurationMs = fadeDurationMs,
+            endFadeCurve = fadeCurve,
+            endFadePlacement = fadePlacement,
+            fadeVideo = fadeVideo
+        )
+
     val externalBinaryMissing: Boolean
         get() = encoder == AudioExportEncoder.ExternalFfmpeg && platform.externalBinaryLocation == null
 
     val plannedSeconds: Double
-        get() = plannedVideoExportSeconds(source, durationCapSeconds)
+        get() = plannedVideoExportSeconds(videoExportTrackSeconds(source), timing, fps)
 
     val frameCount: Long
-        get() = videoExportFrameCount(plannedSeconds, fps)
+        get() = videoExportSchedule(videoExportTrackSeconds(source), timing, fps).totalFrames
 
     val containers: List<VideoExportContainer>
         get() = platform.videoContainersFor(encoder)
@@ -145,7 +186,8 @@ internal class VideoExportTabState(
         get() = platform.videoAudioCodecsFor(encoder).filter { it in container.audioCodecs }
 
     val canExport: Boolean
-        get() = !invalidResolution && !invalidBitrate && !invalidDuration && !externalBinaryMissing &&
+        get() = !invalidResolution && !invalidBitrate && !invalidDuration &&
+            !invalidRepeat && !invalidLoopDuration && !externalBinaryMissing &&
             container in containers &&
             videoEncoder in videoEncoders &&
             audioCodec in videoAudioCodecs &&
@@ -223,7 +265,7 @@ internal class VideoExportTabState(
             preferVulkan = if (custom) preferVulkan else true,
             channelScopeAntialiasMethod = if (custom) antialiasMethod else null,
             channelScopeTriggerMode = if (custom) triggerMode else null,
-            durationCapSeconds = durationCapSeconds,
+            timing = timing,
             audioCodec = audioCodec,
             audioBitrateBps = audioBitrateBps.takeIf { audioCodec != VideoExportAudioCodec.Flac },
             includeMetadata = includeMetadata,
@@ -483,17 +525,49 @@ internal fun VideoExportTabContent(
         }
 
         AudioExportCollapsibleSection(
-            title = "Timing",
+            title = "Timing and fades",
             summary = state.timingSummary,
             expanded = state.timingExpanded,
             onToggle = { state.timingExpanded = !state.timingExpanded }
         ) {
-            AudioExportDropdown(
-                label = "Duration",
-                value = state.customDuration,
-                values = listOf(false, true),
-                valueLabel = { if (it) "Custom…" else "Full track" },
-                onValueChange = { state.customDuration = it }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AudioExportDropdown(
+                    label = "Duration",
+                    value = state.customDuration,
+                    values = listOf(false, true),
+                    valueLabel = { if (it) "Custom…" else "Full track" },
+                    onValueChange = { state.customDuration = it },
+                    modifier = Modifier.weight(1f)
+                )
+                AudioExportDropdown(
+                    label = "Loop type",
+                    value = state.loopType,
+                    values = AudioExportLoopType.entries,
+                    valueLabel = { it.label },
+                    onValueChange = { state.loopType = it },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            AudioExportInputField(
+                label = if (state.loopType == AudioExportLoopType.Repeat) {
+                    "Repeats"
+                } else {
+                    "Loop duration in seconds"
+                },
+                value = if (state.loopType == AudioExportLoopType.Repeat) {
+                    state.repeatCountText
+                } else {
+                    state.loopDurationText
+                },
+                onValueChange = { value ->
+                    if (state.loopType == AudioExportLoopType.Repeat) {
+                        if (value.all(Char::isDigit)) state.repeatCountText = value
+                    } else if (value.all { it.isDigit() || it == '.' }) {
+                        state.loopDurationText = value
+                    }
+                },
+                isError = state.invalidRepeat || state.invalidLoopDuration,
+                modifier = Modifier.fillMaxWidth()
             )
             if (state.customDuration) {
                 Row(
@@ -516,6 +590,39 @@ internal fun VideoExportTabContent(
                         )
                     }
                 }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AudioExportDropdown(
+                    label = "End fade",
+                    value = state.fadeDurationMs,
+                    values = listOf(0, 3_000, 5_000, 10_000),
+                    valueLabel = { if (it == 0) "None" else "${it / 1000} seconds" },
+                    onValueChange = { state.fadeDurationMs = it },
+                    modifier = Modifier.weight(1f)
+                )
+                AudioExportDropdown(
+                    label = "Fade curve",
+                    value = state.fadeCurve,
+                    values = EndFadeCurve.entries,
+                    valueLabel = { it.label },
+                    onValueChange = { state.fadeCurve = it },
+                    enabled = state.fadeDurationMs > 0,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (state.fadeDurationMs > 0) {
+                AudioExportDropdown(
+                    label = "Fade placement",
+                    value = state.fadePlacement,
+                    values = AudioExportFadePlacement.entries,
+                    valueLabel = { it.label },
+                    onValueChange = { state.fadePlacement = it }
+                )
+                AudioExportSwitchRow(
+                    title = "Fade video with audio",
+                    checked = state.fadeVideo,
+                    onCheckedChange = { state.fadeVideo = it }
+                )
             }
         }
 

@@ -241,7 +241,8 @@ tasks.register<JavaExec>("exportVideo") {
         "song", "output", "fps", "width", "height", "bitrate", "duration",
         "visualizer", "antialias", "trigger", "backend",
         "container", "vcodec", "audioCodec", "audioBitrate", "metadata", "useGain", "useEffects",
-        "ffmpeg"
+        "ffmpeg", "loopType", "repeats", "loopDuration", "fadeMs", "fadeCurve", "fadePlacement",
+        "fadeVideo"
     )
         .flatMap { name ->
             (project.findProperty(name) as? String)?.let { listOf("--$name", it) } ?: emptyList()

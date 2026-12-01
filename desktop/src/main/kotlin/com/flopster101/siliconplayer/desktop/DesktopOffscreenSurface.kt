@@ -40,7 +40,8 @@ internal class DesktopOffscreenSurface(
         density: Float,
         pixels: ByteBuffer,
         captureOutput: Boolean,
-        asyncReadback: Boolean
+        asyncReadback: Boolean,
+        fadeGain: Float
     ): Boolean {
         return when (backend) {
             Backend.Vulkan -> {

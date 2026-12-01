@@ -1,13 +1,18 @@
 package com.flopster101.siliconplayer
 
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
+import com.flopster101.siliconplayer.export.AudioExportFadePlacement
+import com.flopster101.siliconplayer.export.AudioExportLoopType
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
+import com.flopster101.siliconplayer.export.VideoExportTiming
 import com.flopster101.siliconplayer.export.formatVideoExportBitrate
 import com.flopster101.siliconplayer.export.formatVideoExportSizeEstimate
 import com.flopster101.siliconplayer.export.parseVideoExportBitrateBps
 import com.flopster101.siliconplayer.export.plannedVideoExportSeconds
 import com.flopster101.siliconplayer.export.suggestedVideoExportFileName
 import com.flopster101.siliconplayer.export.videoExportFrameCount
+import com.flopster101.siliconplayer.export.videoExportSchedule
+import com.flopster101.siliconplayer.export.videoExportTrackSeconds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -36,9 +41,61 @@ class VideoExportUiModelsTest {
     @Test
     fun clampsPlannedDurationToTheTrack() {
         val source = source(duration = 42.0)
-        assertEquals(42.0, plannedVideoExportSeconds(source, null), 0.0001)
-        assertEquals(12.0, plannedVideoExportSeconds(source, 12.0), 0.0001)
-        assertEquals(42.0, plannedVideoExportSeconds(source, 120.0), 0.0001)
+        val track = videoExportTrackSeconds(source)
+        assertEquals(42.0, plannedVideoExportSeconds(track, VideoExportTiming(), 30), 0.0001)
+        assertEquals(
+            12.0,
+            plannedVideoExportSeconds(
+                track,
+                VideoExportTiming(durationCapSeconds = 12.0),
+                30
+            ),
+            0.0001
+        )
+        assertEquals(
+            42.0,
+            plannedVideoExportSeconds(
+                track,
+                VideoExportTiming(durationCapSeconds = 120.0),
+                30
+            ),
+            0.0001
+        )
+    }
+
+    @Test
+    fun repeatsMultiplyThePassAndTheFadeExtendsIt() {
+        val track = 42.0
+        val repeat = VideoExportTiming(loopType = AudioExportLoopType.Repeat, repeatCount = 2)
+        val schedule = videoExportSchedule(track, repeat, 30)
+        assertEquals(1_260L, schedule.passFrames)
+        assertEquals(2_520L, schedule.totalFrames)
+
+        val fade = repeat.copy(
+            endFadeDurationMs = 3_000,
+            endFadePlacement = AudioExportFadePlacement.NextLoop
+        )
+        val faded = videoExportSchedule(track, fade, 30)
+        assertEquals(2_610L, faded.totalFrames)
+        assertEquals(90L, faded.fadeFrames)
+
+        val tail = videoExportSchedule(
+            track,
+            VideoExportTiming(endFadeDurationMs = 3_000, endFadePlacement = AudioExportFadePlacement.Tail),
+            30
+        )
+        assertEquals(1_260L, tail.totalFrames)
+    }
+
+    @Test
+    fun theDurationLoopTypeUsesItsOwnLength() {
+        val schedule = videoExportSchedule(
+            42.0,
+            VideoExportTiming(loopType = AudioExportLoopType.Duration, loopDurationSeconds = 10.0),
+            30
+        )
+        assertEquals(300L, schedule.passFrames)
+        assertEquals(300L, schedule.totalFrames)
     }
 
     @Test

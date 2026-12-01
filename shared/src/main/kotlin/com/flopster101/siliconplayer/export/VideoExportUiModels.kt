@@ -1,5 +1,6 @@
 package com.flopster101.siliconplayer.export
 
+import com.flopster101.siliconplayer.EndFadeCurve
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscTriggerMode
@@ -70,6 +71,42 @@ internal enum class VideoExportContainer(
 
     fun supports(codec: VideoExportCodec): Boolean = codec in videoCodecs
 }
+
+/** Length and end-fade choices, mirroring the audio export timing model. */
+internal data class VideoExportTiming(
+    val loopType: AudioExportLoopType = AudioExportLoopType.Duration,
+    val repeatCount: Int = 1,
+    val loopDurationSeconds: Double? = null,
+    val durationCapSeconds: Double? = null,
+    val endFadeDurationMs: Int = 0,
+    val endFadeCurve: EndFadeCurve = EndFadeCurve.EaseOut,
+    val endFadePlacement: AudioExportFadePlacement = AudioExportFadePlacement.Tail,
+    val fadeVideo: Boolean = false
+) {
+    init {
+        require(repeatCount in 1..MAX_VIDEO_EXPORT_REPEATS) {
+            "Repeat count must be between 1 and $MAX_VIDEO_EXPORT_REPEATS."
+        }
+        require(durationCapSeconds == null || (durationCapSeconds.isFinite() && durationCapSeconds > 0.0)) {
+            "Duration must be a positive number of seconds."
+        }
+        require(loopDurationSeconds == null || (loopDurationSeconds.isFinite() && loopDurationSeconds > 0.0)) {
+            "Loop duration must be a positive number of seconds."
+        }
+        require(endFadeDurationMs == 0 || endFadeDurationMs in 100..120_000) {
+            "Fade duration must be 0 or between 100 and 120000 ms."
+        }
+    }
+}
+
+internal const val MAX_VIDEO_EXPORT_REPEATS = 100
+
+/** Video frames per rendered pass and in total, with the end fade measured in frames. */
+internal data class VideoExportSchedule(
+    val passFrames: Long,
+    val totalFrames: Long,
+    val fadeFrames: Long
+)
 
 /**
  * One pick in the video codec list: a format plus the component that encodes it.
@@ -145,7 +182,7 @@ internal data class VideoExportUiRequest(
     val preferVulkan: Boolean,
     val channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod?,
     val channelScopeTriggerMode: VisualizationOscTriggerMode?,
-    val durationCapSeconds: Double?,
+    val timing: VideoExportTiming,
     val audioCodec: VideoExportAudioCodec,
     val audioBitrateBps: Int?,
     val includeMetadata: Boolean,
@@ -190,16 +227,59 @@ internal fun parseVideoExportBitrateBps(text: String): Long? {
     return bps.roundToLong()
 }
 
-internal fun plannedVideoExportSeconds(
-    source: AudioExportDialogSource,
-    durationCapSeconds: Double?
-): Double {
-    val track = source.durationSeconds.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-    return durationCapSeconds?.let { minOf(it, track) } ?: track
+internal fun videoExportTrackSeconds(source: AudioExportDialogSource): Double =
+    source.durationSeconds.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+
+/** One pass is the loop duration, or the whole track when repeating. */
+internal fun videoExportPassSeconds(trackSeconds: Double, timing: VideoExportTiming): Double {
+    val track = trackSeconds.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+    return when (timing.loopType) {
+        AudioExportLoopType.Duration -> timing.loopDurationSeconds ?: track
+        AudioExportLoopType.Repeat -> track
+    }
 }
+
+internal fun videoExportSchedule(
+    trackSeconds: Double,
+    timing: VideoExportTiming,
+    fps: Int
+): VideoExportSchedule {
+    require(fps > 0) { "Frame rate must be positive." }
+    val passFrames = ceil(videoExportPassSeconds(trackSeconds, timing) * fps).toLong()
+    val planned = when (timing.loopType) {
+        AudioExportLoopType.Duration -> passFrames
+        AudioExportLoopType.Repeat -> Math.multiplyExact(passFrames, timing.repeatCount.toLong())
+    }
+    val capped = timing.durationCapSeconds
+        ?.let { cap -> minOf(ceil(cap * fps).toLong(), planned) }
+        ?: planned
+    val fadeFrames = videoExportFadeFrames(timing.endFadeDurationMs, fps)
+    val extension = if (timing.endFadePlacement == AudioExportFadePlacement.NextLoop) {
+        fadeFrames
+    } else {
+        0L
+    }
+    return VideoExportSchedule(
+        passFrames = passFrames,
+        totalFrames = Math.addExact(capped, extension),
+        fadeFrames = fadeFrames
+    )
+}
+
+internal fun plannedVideoExportSeconds(
+    trackSeconds: Double,
+    timing: VideoExportTiming,
+    fps: Int
+): Double = videoExportSchedule(trackSeconds, timing, fps).totalFrames.toDouble() / fps
 
 internal fun videoExportFrameCount(durationSeconds: Double, fps: Int): Long =
     ceil(durationSeconds * fps).toLong()
+
+internal fun videoExportFadeFrames(fadeDurationMs: Int, fps: Int): Long {
+    if (fadeDurationMs <= 0) return 0L
+    require(fps > 0) { "Frame rate must be positive." }
+    return (fadeDurationMs.toLong() * fps + 999L) / 1_000L
+}
 
 internal fun formatVideoExportSizeEstimate(
     durationSeconds: Double,
@@ -237,8 +317,10 @@ internal fun videoExportContainerOf(fileName: String): VideoExportContainer? {
     return VideoExportContainer.entries.firstOrNull { it.extension == extension }
 }
 
-internal fun VideoExportUiRequest.plannedDurationSeconds(): Double =
-    plannedVideoExportSeconds(source, durationCapSeconds)
+internal fun VideoExportUiRequest.schedule(): VideoExportSchedule =
+    videoExportSchedule(videoExportTrackSeconds(source), timing, fps)
 
-internal fun VideoExportUiRequest.frameCount(): Long =
-    videoExportFrameCount(plannedDurationSeconds(), fps)
+internal fun VideoExportUiRequest.plannedDurationSeconds(): Double =
+    schedule().totalFrames.toDouble() / fps
+
+internal fun VideoExportUiRequest.frameCount(): Long = schedule().totalFrames

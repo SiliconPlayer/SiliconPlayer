@@ -22,6 +22,7 @@ import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNa
 import java.nio.ByteBuffer
 
 private const val EXPORT_DESIGN_HEIGHT_PX = 480f
+private const val RGBA_CHANNELS = 4
 private const val EXPORT_HAIRLINE_HEIGHT_PX = 1000f
 
 class OffscreenVisualizationRenderer(
@@ -86,12 +87,34 @@ class OffscreenVisualizationRenderer(
         }
     }
 
-    fun renderFrame(pixels: ByteBuffer, captureOutput: Boolean = true): Boolean {
+    fun renderFrame(
+        pixels: ByteBuffer,
+        captureOutput: Boolean = true,
+        fadeGain: Float = 1f
+    ): Boolean {
         if (mode == VisualizationMode.ChannelScope) updateChannelScopeText()
         pixels.clear()
-        return surface.renderFrame(
-            surfaceHandle, visualizerHandle, width, height, density, pixels, captureOutput, asyncReadback
+        val rendered = surface.renderFrame(
+            surfaceHandle, visualizerHandle, width, height, density, pixels,
+            captureOutput, asyncReadback, fadeGain
         )
+        if (rendered && captureOutput && fadeGain < 1f) applyFrameFade(pixels, fadeGain)
+        return rendered
+    }
+
+    /** Surface-pinned frames fade in the present pass; readback frames fade here. */
+    private fun applyFrameFade(pixels: ByteBuffer, fadeGain: Float) {
+        val gain = fadeGain.coerceIn(0f, 1f)
+        val end = width * height * RGBA_CHANNELS
+        var index = 0
+        while (index < end) {
+            val alpha = pixels.get(index + 3).toInt() and 0xFF
+            pixels.put(index, ((pixels.get(index).toInt() and 0xFF) * gain).toInt().toByte())
+            pixels.put(index + 1, ((pixels.get(index + 1).toInt() and 0xFF) * gain).toInt().toByte())
+            pixels.put(index + 2, ((pixels.get(index + 2).toInt() and 0xFF) * gain).toInt().toByte())
+            pixels.put(index + 3, alpha.toByte())
+            index += RGBA_CHANNELS
+        }
     }
 
     override fun close() {
@@ -166,7 +189,8 @@ interface OffscreenVisualizationSurface {
         density: Float,
         pixels: ByteBuffer,
         captureOutput: Boolean,
-        asyncReadback: Boolean
+        asyncReadback: Boolean,
+        fadeGain: Float
     ): Boolean
 
     fun close(surfaceHandle: Long, visualizerHandle: Long)

@@ -26,15 +26,36 @@ internal fun applyAudioExportFade(
         val position = frameOffset + frame
         if (position < fadeStart) continue
         val progress = ((position - fadeStart).toDouble() / denominator).coerceIn(0.0, 1.0)
-        val remainingGain = 1.0 - progress
-        val gain = when (fadeCurve) {
-            EndFadeCurve.Linear -> remainingGain
-            EndFadeCurve.EaseIn -> 1.0 - progress * progress
-            EndFadeCurve.EaseOut -> remainingGain * remainingGain
-        }.toFloat()
+        val gain = endFadeGain(progress, fadeCurve)
         samples[frame * 2] *= gain
         samples[frame * 2 + 1] *= gain
     }
+}
+
+/** Remaining gain for [progress] through an end fade, 1 at the start and 0 at the end. */
+internal fun endFadeGain(progress: Double, fadeCurve: EndFadeCurve): Float {
+    val clamped = progress.coerceIn(0.0, 1.0)
+    val remaining = 1.0 - clamped
+    return when (fadeCurve) {
+        EndFadeCurve.Linear -> remaining
+        EndFadeCurve.EaseIn -> 1.0 - clamped * clamped
+        EndFadeCurve.EaseOut -> remaining * remaining
+    }.toFloat()
+}
+
+/** Gain for the video frame at [frameIndex] of a [totalFrames] long export. */
+internal fun videoExportFadeGain(
+    frameIndex: Long,
+    totalFrames: Long,
+    fadeFrames: Long,
+    fadeCurve: EndFadeCurve
+): Float {
+    if (fadeFrames <= 0L || totalFrames <= 0L) return 1f
+    val span = minOf(fadeFrames, totalFrames)
+    val start = totalFrames - span
+    if (frameIndex < start) return 1f
+    val denominator = (span - 1L).coerceAtLeast(1L).toDouble()
+    return endFadeGain((frameIndex - start).toDouble() / denominator, fadeCurve)
 }
 
 internal fun audioExportFadeFrames(fadeDurationMs: Int, sampleRateHz: Int): Long {

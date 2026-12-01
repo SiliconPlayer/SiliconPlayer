@@ -17,6 +17,7 @@ import android.os.ResultReceiver
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.EndFadeCurve
 import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.R
@@ -26,6 +27,13 @@ import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscTriggerMode
 import com.flopster101.siliconplayer.VolumeDatabase
 import com.flopster101.siliconplayer.applyStoredPluginConfigurationsToNative
+import com.flopster101.siliconplayer.export.AudioExportFadePlacement
+import com.flopster101.siliconplayer.export.AudioExportLoopType
+import com.flopster101.siliconplayer.export.VideoExportSchedule
+import com.flopster101.siliconplayer.export.VideoExportTiming
+import com.flopster101.siliconplayer.export.applyAudioExportFade
+import com.flopster101.siliconplayer.export.videoExportFadeGain
+import com.flopster101.siliconplayer.export.videoExportSchedule
 import com.flopster101.siliconplayer.hasReliableDuration
 import com.flopster101.siliconplayer.isVisualizationModeSupported
 import com.flopster101.siliconplayer.loadArtworkForFile
@@ -155,10 +163,9 @@ class AndroidVideoExportService : Service() {
             check(trackDurationSeconds.isFinite() && trackDurationSeconds > 0.0) {
                 "Could not determine a positive track duration."
             }
-            val durationSeconds = request.durationCapSeconds
-                ?.let { minOf(it, trackDurationSeconds) }
-                ?: trackDurationSeconds
-            val frameCount = ceil(durationSeconds * request.fps).toLong()
+            val schedule = videoExportSchedule(trackDurationSeconds, request.timing, request.fps)
+            val frameCount = schedule.totalFrames
+            val durationSeconds = frameCount.toDouble() / request.fps
             check(frameCount in 1..Int.MAX_VALUE.toLong()) {
                 "The requested export is too long."
             }
@@ -166,7 +173,7 @@ class AndroidVideoExportService : Service() {
             val metadata = if (request.includeMetadata) readAndroidExportMetadata(request.source) else null
             val renderedAudioFile = File.createTempFile("video-export-audio-", ".f32", cacheDir)
             audioFile = renderedAudioFile
-            writeAudioPass(renderedAudioFile, frameCount * EXPORT_AUDIO_RATE / request.fps)
+            writeAudioPass(renderedAudioFile, request.fps, schedule, request.timing) { loadSong() }
 
             loadSong()
             val output = File.createTempFile(
@@ -203,6 +210,17 @@ class AndroidVideoExportService : Service() {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) {
                             throw CancellationException("Video export cancelled")
                         }
+                        if (frame > 0 && frame.toLong() % schedule.passFrames == 0L) loadSong()
+                        val frameFade = if (request.timing.fadeVideo) {
+                            videoExportFadeGain(
+                                frameIndex = frame.toLong(),
+                                totalFrames = schedule.totalFrames,
+                                fadeFrames = schedule.fadeFrames,
+                                fadeCurve = request.timing.endFadeCurve
+                            )
+                        } else {
+                            1f
+                        }
                         val audioStart = frame.toLong() * EXPORT_AUDIO_RATE / request.fps
                         val audioEnd = (frame + 1L) * EXPORT_AUDIO_RATE / request.fps
                         val framesThisFrame = (audioEnd - audioStart).toInt()
@@ -213,7 +231,11 @@ class AndroidVideoExportService : Service() {
                             ByteBuffer.wrap(slice).order(ByteOrder.LITTLE_ENDIAN), framesThisFrame
                         )
                         check(
-                            renderer.renderFrame(pixels, captureOutput = readsBackPixels)
+                            renderer.renderFrame(
+                                pixels,
+                                captureOutput = readsBackPixels,
+                                fadeGain = frameFade
+                            )
                         ) { "Offscreen rendering failed at frame $frame." }
                         writer.writeFrame(if (readsBackPixels) pixels else null)
                         val renderedFrames = frame + 1L
@@ -434,22 +456,53 @@ class AndroidVideoExportService : Service() {
             .build()
     }
 
-    private fun writeAudioPass(file: File, frameCount: Long) {
+    private fun writeAudioPass(
+        file: File,
+        fps: Int,
+        schedule: VideoExportSchedule,
+        timing: VideoExportTiming,
+        reloadTrack: () -> Unit
+    ) {
+        val totalFrames = audioFramesForVideoFrames(schedule.totalFrames, fps)
         BufferedOutputStream(file.outputStream(), 1024 * 1024).use { output ->
-            var remaining = frameCount
-            while (remaining > 0) {
-                val frames = minOf(4096L, remaining).toInt()
-                val samples = FloatArray(frames * 2)
-                check(
-                    NativeBridge.renderOfflineAudioFrames(samples, frames, EXPORT_AUDIO_RATE) >= 0
-                ) { "Offline audio rendering failed." }
-                val bytes = ByteBuffer.allocate(samples.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                bytes.asFloatBuffer().put(samples)
-                output.write(bytes.array())
-                remaining -= frames
+            val bytes = ByteBuffer.allocate(4096 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
+            var written = 0L
+            var passIndex = 0L
+            while (written < totalFrames) {
+                val passEnd = minOf(
+                    totalFrames,
+                    audioFramesForVideoFrames((passIndex + 1) * schedule.passFrames, fps)
+                )
+                if (passIndex > 0) reloadTrack()
+                while (written < passEnd) {
+                    val frames = minOf(4096L, passEnd - written).toInt()
+                    val samples = FloatArray(frames * 2)
+                    val rendered = NativeBridge.renderOfflineAudioFrames(
+                        samples, frames, EXPORT_AUDIO_RATE
+                    )
+                    check(rendered >= 0) { "Offline audio rendering failed." }
+                    if (rendered < frames) samples.fill(0f, rendered * 2, samples.size)
+                    applyAudioExportFade(
+                        samples = samples,
+                        frameOffset = written,
+                        frameCount = frames,
+                        totalFrames = totalFrames,
+                        fadeDurationMs = timing.endFadeDurationMs,
+                        fadeCurve = timing.endFadeCurve,
+                        sampleRateHz = EXPORT_AUDIO_RATE
+                    )
+                    bytes.clear()
+                    bytes.asFloatBuffer().put(samples)
+                    output.write(bytes.array(), 0, samples.size * 4)
+                    written += frames
+                }
+                passIndex += 1
             }
         }
     }
+
+    private fun audioFramesForVideoFrames(videoFrames: Long, fps: Int): Long =
+        (videoFrames * EXPORT_AUDIO_RATE + fps - 1) / fps
 
     private fun renderAudioDiscarding(frameCount: Long) {
         var remaining = frameCount
@@ -549,7 +602,14 @@ private fun Intent.putVideoExportRequest(request: VideoExportUiRequest): Intent 
     putExtra("preferVulkan", request.preferVulkan)
     putExtra("antialias", request.channelScopeAntialiasMethod?.storageValue)
     putExtra("trigger", request.channelScopeTriggerMode?.storageValue)
-    putExtra("durationCap", request.durationCapSeconds ?: 0.0)
+    putExtra("durationCap", request.timing.durationCapSeconds ?: 0.0)
+    putExtra("loopType", request.timing.loopType.name)
+    putExtra("loopDuration", request.timing.loopDurationSeconds ?: 0.0)
+    putExtra("repeats", request.timing.repeatCount)
+    putExtra("fadeMs", request.timing.endFadeDurationMs)
+    putExtra("fadeCurve", request.timing.endFadeCurve.name)
+    putExtra("fadePlacement", request.timing.endFadePlacement.name)
+    putExtra("fadeVideo", request.timing.fadeVideo)
     putExtra("audioCodec", request.audioCodec.name)
     putExtra("audioBitrate", request.audioBitrateBps ?: 0)
     putExtra("includeMetadata", request.includeMetadata)
@@ -590,7 +650,22 @@ private fun Intent.readVideoExportRequest(): VideoExportUiRequest {
             ?.let(VisualizationChannelScopeAntialiasMethod::fromStorage),
         channelScopeTriggerMode = getStringExtra("trigger")
             ?.let(VisualizationOscTriggerMode::fromStorage),
-        durationCapSeconds = getDoubleExtra("durationCap", 0.0).takeIf { it > 0.0 },
+        timing = VideoExportTiming(
+            loopType = AudioExportLoopType.valueOf(
+                getStringExtra("loopType") ?: AudioExportLoopType.Duration.name
+            ),
+            repeatCount = getIntExtra("repeats", 1),
+            loopDurationSeconds = getDoubleExtra("loopDuration", 0.0).takeIf { it > 0.0 },
+            durationCapSeconds = getDoubleExtra("durationCap", 0.0).takeIf { it > 0.0 },
+            endFadeDurationMs = getIntExtra("fadeMs", 0),
+            endFadeCurve = EndFadeCurve.valueOf(
+                getStringExtra("fadeCurve") ?: EndFadeCurve.EaseOut.name
+            ),
+            endFadePlacement = AudioExportFadePlacement.valueOf(
+                getStringExtra("fadePlacement") ?: AudioExportFadePlacement.Tail.name
+            ),
+            fadeVideo = getBooleanExtra("fadeVideo", false)
+        ),
         audioCodec = VideoExportAudioCodec.valueOf(getStringExtra("audioCodec")!!),
         audioBitrateBps = getIntExtra("audioBitrate", 0).takeIf { it > 0 },
         includeMetadata = getBooleanExtra("includeMetadata", true),
