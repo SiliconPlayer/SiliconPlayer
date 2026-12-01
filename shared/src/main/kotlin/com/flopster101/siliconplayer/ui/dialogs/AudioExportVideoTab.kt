@@ -241,85 +241,85 @@ internal fun VideoExportTabContent(
                     modifier = Modifier.weight(1f)
                 )
             }
-            if (state.encoder == AudioExportEncoder.ExternalFfmpeg) {
-                AudioExportExternalBinaryRow(platform)
-            }
+        }
+        if (state.encoder == AudioExportEncoder.ExternalFfmpeg) {
+            AudioExportExternalBinaryRow(platform)
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AudioExportDropdown(
+                label = "Resolution",
+                value = if (state.customResolution) -1 else state.resolutionPresetIndex,
+                values = videoExportResolutionPresets.indices.toList() + (-1),
+                valueLabel = { index ->
+                    videoExportResolutionPresets.getOrNull(index)
+                        ?.let { (width, height) -> "$width × $height" }
+                        ?: "Custom…"
+                },
+                onValueChange = { index ->
+                    if (index < 0) {
+                        state.customResolution = true
+                    } else {
+                        state.customResolution = false
+                        state.resolutionPresetIndex = index
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+            AudioExportDropdown(
+                label = "Frame rate",
+                value = state.fps,
+                values = listOf(24, 30, 60, 120),
+                valueLabel = { "$it fps" },
+                onValueChange = { state.fps = it },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (state.customResolution) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AudioExportDropdown(
-                    label = "Resolution",
-                    value = if (state.customResolution) -1 else state.resolutionPresetIndex,
-                    values = videoExportResolutionPresets.indices.toList() + (-1),
-                    valueLabel = { index ->
-                        videoExportResolutionPresets.getOrNull(index)
-                            ?.let { (width, height) -> "$width × $height" }
-                            ?: "Custom…"
-                    },
-                    onValueChange = { index ->
-                        if (index < 0) {
-                            state.customResolution = true
-                        } else {
-                            state.customResolution = false
-                            state.resolutionPresetIndex = index
-                        }
-                    },
+                AudioExportInputField(
+                    label = "Width",
+                    value = state.widthText,
+                    onValueChange = { if (it.all(Char::isDigit)) state.widthText = it },
+                    isError = state.invalidResolution,
                     modifier = Modifier.weight(1f)
                 )
-                AudioExportDropdown(
-                    label = "Frame rate",
-                    value = state.fps,
-                    values = listOf(24, 30, 60, 120),
-                    valueLabel = { "$it fps" },
-                    onValueChange = { state.fps = it },
+                AudioExportInputField(
+                    label = "Height",
+                    value = state.heightText,
+                    onValueChange = { if (it.all(Char::isDigit)) state.heightText = it },
+                    isError = state.invalidResolution,
                     modifier = Modifier.weight(1f)
                 )
             }
-            if (state.customResolution) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AudioExportInputField(
-                        label = "Width",
-                        value = state.widthText,
-                        onValueChange = { if (it.all(Char::isDigit)) state.widthText = it },
-                        isError = state.invalidResolution,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AudioExportInputField(
-                        label = "Height",
-                        value = state.heightText,
-                        onValueChange = { if (it.all(Char::isDigit)) state.heightText = it },
-                        isError = state.invalidResolution,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AudioExportDropdown(
-                    label = "Video quality",
-                    value = if (state.customBitrate) -1 else state.bitratePresetIndex,
-                    values = videoExportBitratePresetsBps.indices.toList() + (-1),
-                    valueLabel = { index ->
-                        videoExportBitratePresetsBps.getOrNull(index)
-                            ?.let(::formatVideoExportBitrate)
-                            ?: "Custom…"
-                    },
-                    onValueChange = { index ->
-                        if (index < 0) {
-                            state.customBitrate = true
-                        } else {
-                            state.customBitrate = false
-                            state.bitratePresetIndex = index
-                        }
-                    },
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AudioExportDropdown(
+                label = "Video quality",
+                value = if (state.customBitrate) -1 else state.bitratePresetIndex,
+                values = videoExportBitratePresetsBps.indices.toList() + (-1),
+                valueLabel = { index ->
+                    videoExportBitratePresetsBps.getOrNull(index)
+                        ?.let(::formatVideoExportBitrate)
+                        ?: "Custom…"
+                },
+                onValueChange = { index ->
+                    if (index < 0) {
+                        state.customBitrate = true
+                    } else {
+                        state.customBitrate = false
+                        state.bitratePresetIndex = index
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+            if (state.customBitrate) {
+                AudioExportInputField(
+                    label = "Bitrate",
+                    value = state.bitrateText,
+                    onValueChange = { state.bitrateText = it },
+                    isError = state.invalidBitrate,
                     modifier = Modifier.weight(1f)
                 )
-                if (state.customBitrate) {
-                    AudioExportInputField(
-                        label = "Bitrate",
-                        value = state.bitrateText,
-                        onValueChange = { state.bitrateText = it },
-                        isError = state.invalidBitrate,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
             }
         }
 
@@ -336,7 +336,7 @@ internal fun VideoExportTabContent(
                 valueLabel = { it.label },
                 onValueChange = { state.visualizer = it }
             )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 VideoExportSettingsSource.entries.forEachIndexed { index, sourceMode ->
                     SegmentedButton(
                         selected = state.settingsSource == sourceMode,
@@ -352,7 +352,7 @@ internal fun VideoExportTabContent(
             }
             if (state.settingsSource == VideoExportSettingsSource.Custom) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AudioExportDropdown(
@@ -395,7 +395,7 @@ internal fun VideoExportTabContent(
         }
 
         AudioExportCollapsibleSection(
-            title = "Audio track",
+            title = "Audio",
             summary = state.audioTrackSummary,
             expanded = state.audioTrackExpanded,
             onToggle = { state.audioTrackExpanded = !state.audioTrackExpanded }
@@ -456,7 +456,7 @@ internal fun VideoExportTabContent(
             )
             if (state.customDuration) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AudioExportInputField(
