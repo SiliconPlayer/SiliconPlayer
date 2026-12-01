@@ -144,7 +144,7 @@ class AndroidAudioExportService : Service() {
                 NativeBridge.setOfflineLoopPointRepeatPasses(if (loopPoint && counted) loopPassLimit else 0)
             }
             fun loadPass(loopPoint: Boolean = false, counted: Boolean = false) {
-                pushStoredAndroidTrackOptions(prefs, request.renderOptions)
+                pushStoredAndroidTrackOptions(prefs, request.renderOptions.unknownDurationSeconds)
                 NativeBridge.stopEngineSyncNative()
                 NativeBridge.loadAudio(input.absolutePath)
                 if (request.source.subtuneIndex > 0) {
@@ -541,11 +541,11 @@ private fun androidExportMimeType(container: AudioExportContainer): String = whe
     AudioExportContainer.Wav -> "audio/x-wav"
 }
 
-private fun pushStoredAndroidTrackOptions(
+internal fun pushStoredAndroidTrackOptions(
     prefs: AndroidAppPreferences,
-    options: AudioExportRenderOptions
+    unknownDurationSeconds: Int?
 ) {
-    val unknownDuration = options.unknownDurationSeconds ?: prefs.getInt(
+    val unknownDuration = unknownDurationSeconds ?: prefs.getInt(
         AppPreferenceKeys.UNKNOWN_TRACK_DURATION_SECONDS,
         GmeDefaults.unknownDurationSeconds
     )
@@ -560,7 +560,7 @@ private fun pushStoredAndroidTrackOptions(
     NativeBridge.setEndFadeDurationMs(0)
 }
 
-private fun applyAndroidExportAudioSettings(
+internal fun applyAndroidExportAudioSettings(
     prefs: AndroidAppPreferences,
     sourcePath: String,
     decoderName: String,
@@ -593,7 +593,7 @@ private fun applyAndroidExportAudioSettings(
     )
 }
 
-private fun readAndroidExportMetadata(source: AudioExportDialogSource): AudioExportMetadata {
+internal fun readAndroidExportMetadata(source: AudioExportDialogSource): AudioExportMetadata {
     val subtuneTitle = if (source.subtuneCount > 1) {
         NativeBridge.getSubtuneTitle(source.subtuneIndex).trim().takeIf { it.isNotEmpty() }
     } else {

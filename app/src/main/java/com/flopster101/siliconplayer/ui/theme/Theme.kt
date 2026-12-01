@@ -2,6 +2,7 @@ package com.flopster101.siliconplayer.ui.theme
 
 import android.app.Activity
 import android.app.WallpaperManager
+import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -23,6 +25,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.flopster101.siliconplayer.AppPreferenceKeys
 
 private const val LEGACY_SYSTEM_BAR_DARK = 0xFF202020.toInt()
 
@@ -76,6 +79,19 @@ fun SiliconPlayerTheme(
     if (!view.isInEditMode) {
         LaunchedEffect(colorScheme) {
             MonetThemeColors.update(colorScheme)
+            context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(AppPreferenceKeys.THEME_EXPORT_CACHE_PRIMARY, colorScheme.primary.toArgb())
+                .putInt(
+                    AppPreferenceKeys.THEME_EXPORT_CACHE_TERTIARY,
+                    colorScheme.tertiary.toArgb()
+                )
+                .putInt(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE, colorScheme.surface.toArgb())
+                .putBoolean(
+                    AppPreferenceKeys.THEME_EXPORT_CACHE_IS_LIGHT,
+                    colorScheme.surface.luminance() > 0.5f
+                )
+                .apply()
         }
         SideEffect {
             val window = (view.context as Activity).window

@@ -16,12 +16,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.export.AndroidAudioExportService
+import com.flopster101.siliconplayer.export.AndroidVideoExportService
 import com.flopster101.siliconplayer.export.AudioExportCodec
 import com.flopster101.siliconplayer.export.AudioExportCompletedTrack
 import com.flopster101.siliconplayer.export.AudioExportCompletion
@@ -32,7 +34,14 @@ import com.flopster101.siliconplayer.export.AudioExportPlatformAdapter
 import com.flopster101.siliconplayer.export.AudioExportPlaybackRequests
 import com.flopster101.siliconplayer.export.AudioExportProgress
 import com.flopster101.siliconplayer.export.AudioExportUiRequest
+import com.flopster101.siliconplayer.export.VideoExportAudioCodec
+import com.flopster101.siliconplayer.export.VideoExportCodec
+import com.flopster101.siliconplayer.export.VideoExportUiRequest
+import com.flopster101.siliconplayer.export.availableVideoAudioCodecs
+import com.flopster101.siliconplayer.export.availableVideoCodecs
 import com.flopster101.siliconplayer.export.detectAndroidMediaCodecEncoders
+import com.flopster101.siliconplayer.export.detectAndroidMediaCodecVideoEncoders
+import com.flopster101.siliconplayer.export.probeFfmpegEncoders
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -59,10 +68,25 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
     var destinationLabelState by remember { mutableStateOf<String?>(null) }
     var destinationDescriptionState by remember { mutableStateOf("Music") }
     var executionStateState by remember { mutableStateOf(AudioExportExecutionState()) }
+    var runningExportIsVideo by remember { mutableStateOf(false) }
     val supportedCodecs = remember {
         detectAndroidMediaCodecEncoders().ifEmpty { setOf(AudioExportCodec.Aac) }
     }
+    var mediaCodecVideoCodecs by remember {
+        mutableStateOf(
+            detectAndroidMediaCodecVideoEncoders().toList().ifEmpty { listOf(VideoExportCodec.H264) }
+        )
+    }
+    var ffmpegVideoCodecs by remember { mutableStateOf(VideoExportCodec.entries.toList()) }
+    var ffmpegVideoAudioCodecs by remember { mutableStateOf(VideoExportAudioCodec.entries.toList()) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(externalBinaryLocationState) {
+        val binary = externalBinaryLocationState ?: return@LaunchedEffect
+        val encoders = withContext(Dispatchers.IO) { probeFfmpegEncoders(binary) } ?: return@LaunchedEffect
+        availableVideoCodecs(encoders).takeIf { it.isNotEmpty() }?.let { ffmpegVideoCodecs = it }
+        availableVideoAudioCodecs(encoders).takeIf { it.isNotEmpty() }
+            ?.let { ffmpegVideoAudioCodecs = it }
+    }
     val binaryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -98,6 +122,19 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
             override val supportedMediaCodecs: Set<AudioExportCodec>
                 get() = supportedCodecs
             override val mediaCodecSupportsWebM = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            override val videoExportSupported = true
+            override fun videoCodecsFor(encoder: AudioExportEncoder): List<VideoExportCodec> =
+                when (encoder) {
+                    AudioExportEncoder.MediaCodec -> mediaCodecVideoCodecs
+                    AudioExportEncoder.ExternalFfmpeg -> ffmpegVideoCodecs
+                    else -> emptyList()
+                }
+            override fun videoAudioCodecsFor(encoder: AudioExportEncoder): List<VideoExportAudioCodec> =
+                when (encoder) {
+                    AudioExportEncoder.MediaCodec -> listOf(VideoExportAudioCodec.Aac)
+                    AudioExportEncoder.ExternalFfmpeg -> ffmpegVideoAudioCodecs
+                    else -> emptyList()
+                }
             override val executionState: AudioExportExecutionState
                 get() = executionStateState
             override val externalBinaryLocation: String?
@@ -127,13 +164,20 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
             override fun setDestination(location: String) = Unit
 
             override fun resetDestination(suggestedFileName: String) {
-                destinationLocationState = AndroidAudioExportService.DESTINATION_MUSIC
-                destinationLabelState = null
-                destinationDescriptionState = "Music"
+                if (suggestedFileName.endsWith(".mp4")) {
+                    destinationLocationState = AndroidVideoExportService.DESTINATION_MOVIES
+                    destinationLabelState = null
+                    destinationDescriptionState = "Movies"
+                } else {
+                    destinationLocationState = AndroidAudioExportService.DESTINATION_MUSIC
+                    destinationLabelState = null
+                    destinationDescriptionState = "Music"
+                }
             }
 
             override fun startExport(request: AudioExportUiRequest) {
                 if (executionStateState.running) return
+                runningExportIsVideo = false
                 val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
                     override fun onReceiveResult(resultCode: Int, resultData: Bundle) {
                         when (resultCode) {
@@ -179,6 +223,57 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
                 }
             }
 
+            override fun startVideoExport(request: VideoExportUiRequest) {
+                if (executionStateState.running) return
+                runningExportIsVideo = true
+                val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+                    override fun onReceiveResult(resultCode: Int, resultData: Bundle) {
+                        when (resultCode) {
+                            AndroidVideoExportService.RESULT_PROGRESS -> {
+                                executionStateState = executionStateState.copy(
+                                    status = "Rendering video",
+                                    progress = AudioExportProgress(
+                                        renderedFrames = resultData.getLong("renderedFrames"),
+                                        totalFrames = resultData.getLong("totalFrames"),
+                                        sampleRateHz = resultData.getInt("sampleRate"),
+                                        elapsedSeconds = resultData.getDouble("elapsedSeconds"),
+                                        writtenBytes = resultData.getLong("writtenBytes"),
+                                        framesPerSecond = resultData.getDouble("framesPerSecond")
+                                            .takeIf { it > 0.0 }
+                                    )
+                                )
+                            }
+                            AndroidVideoExportService.RESULT_COMPLETE -> {
+                                executionStateState = AudioExportExecutionState(
+                                    completion = resultData.toAudioExportCompletion()
+                                )
+                            }
+                            AndroidVideoExportService.RESULT_CANCELLED -> {
+                                executionStateState = AudioExportExecutionState()
+                                toastHandler.showToast("Video export cancelled")
+                            }
+                            AndroidVideoExportService.RESULT_ERROR -> {
+                                executionStateState = AudioExportExecutionState()
+                                toastHandler.showToast(
+                                    resultData.getString("error") ?: "Video export failed"
+                                )
+                            }
+                        }
+                    }
+                }
+                executionStateState = AudioExportExecutionState(
+                    running = true,
+                    status = "Starting export…",
+                    isVideo = true
+                )
+                try {
+                    AndroidVideoExportService.start(context, request, receiver)
+                } catch (error: Exception) {
+                    executionStateState = AudioExportExecutionState()
+                    toastHandler.showToast(error.message ?: "Could not start video export")
+                }
+            }
+
             override val completionActions = setOf(
                 AudioExportCompletionAction.Share,
                 AudioExportCompletionAction.PlayNow
@@ -192,7 +287,8 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
                         return@launch
                     }
                     val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = context.contentResolver.getType(uri) ?: "audio/*"
+                        type = context.contentResolver.getType(uri)
+                            ?: if (completion.isVideo) "video/mp4" else "audio/*"
                         putExtra(Intent.EXTRA_STREAM, uri)
                         clipData = ClipData.newRawUri(completion.outputName, uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -231,7 +327,11 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
             override fun cancelExport() {
                 if (!executionStateState.running) return
                 executionStateState = executionStateState.copy(status = "Cancelling…")
-                AndroidAudioExportService.cancel(context)
+                if (runningExportIsVideo) {
+                    AndroidVideoExportService.cancel(context)
+                } else {
+                    AndroidAudioExportService.cancel(context)
+                }
             }
         }
     }
@@ -310,7 +410,8 @@ private fun Bundle.toAudioExportCompletion(): AudioExportCompletion {
         elapsedSeconds = getDouble("elapsedSeconds"),
         tracks = listOf(
             AudioExportCompletedTrack(title = title, durationSeconds = getDouble("durationSeconds"))
-        )
+        ),
+        isVideo = getBoolean("isVideo", false)
     )
 }
 

@@ -4,6 +4,7 @@ import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.onSizeChangedDeferred
 import com.flopster101.siliconplayer.VisualizationPerformanceMode
 import com.flopster101.siliconplayer.resolveEffectiveVisualizationPerformanceMode
+import com.flopster101.siliconplayer.ui.visualization.AndroidChannelScopeNameSource
 import com.flopster101.siliconplayer.ui.visualization.channel.resolveChannelGrid
 import android.content.Context
 import android.graphics.Bitmap
@@ -104,7 +105,6 @@ import com.flopster101.siliconplayer.ui.visualization.VisualizationDebugOverlay
 import com.flopster101.siliconplayer.ui.visualization.artworkNeedsBlurFill
 import com.flopster101.siliconplayer.ui.visualization.basic.BasicVisualizationOverlay
 import com.flopster101.siliconplayer.ui.visualization.blurThumbPixels
-import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeNameSource
 import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMapsWhenReady
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import java.io.File
@@ -1080,20 +1080,6 @@ private fun buildChannelScopeHistories(
         }
     }
     return histories
-}
-
-private object AndroidChannelScopeNameSource : ChannelScopeNameSource {
-    override fun openMptInstrumentNames(): String = NativeBridge.getOpenMptInstrumentNames()
-    override fun openMptSampleNames(): String = NativeBridge.getOpenMptSampleNames()
-    override fun xmpInstrumentNames(): String = NativeBridge.getXmpInstrumentNames()
-    override fun xmpSampleNames(): String = NativeBridge.getXmpSampleNames()
-    override fun furnaceInstrumentNames(): String = NativeBridge.getFurnaceInstrumentNames()
-    override fun furnaceSampleNames(): String = NativeBridge.getFurnaceSampleNames()
-    override fun klystrackInstrumentNames(): String = NativeBridge.getKlystrackInstrumentNames()
-    override fun hivelyInstrumentNames(): String = NativeBridge.getHivelyInstrumentNames()
-    override fun dnfamitrackerInstrumentNames(): String = NativeBridge.getDnfamitrackerInstrumentNames()
-    override fun dnfamitrackerSampleNames(): String = NativeBridge.getDnfamitrackerSampleNames()
-    override fun decoderToggleChannelNames(): Array<String> = NativeBridge.getDecoderToggleChannelNames()
 }
 
 // Per-channel persistent state for the correlation trigger.

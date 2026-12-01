@@ -101,6 +101,12 @@
             android:process=":export"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".export.AndroidVideoExportService"
+            android:exported="false"
+            android:process=":export"
+            android:foregroundServiceType="dataSync" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
