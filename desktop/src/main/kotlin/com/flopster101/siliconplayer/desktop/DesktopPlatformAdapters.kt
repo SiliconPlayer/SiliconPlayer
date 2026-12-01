@@ -377,12 +377,13 @@ private class DesktopAudioExportPlatformAdapter(
 
     override fun openCompletionFolder(completion: AudioExportCompletion) {
         val folder = completion.folderPath?.let(::File) ?: return
+        // Never java.awt.Desktop here: on KDE the launcher hands our stdout/stderr
+        // to the file manager, whose leaked pipe ends wedge the Gradle run task.
         runCatching {
-            if (java.awt.Desktop.isDesktopSupported()) {
-                java.awt.Desktop.getDesktop().open(folder)
-            } else {
-                ProcessBuilder("xdg-open", folder.absolutePath).start()
-            }
+            ProcessBuilder("xdg-open", folder.absolutePath)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
         }.onFailure {
             toastHandler.showToast("Unable to open ${folder.absolutePath}")
         }
