@@ -29,8 +29,6 @@ import java.io.File
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
-import javax.swing.JFileChooser
-import javax.swing.filechooser.FileNameExtensionFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -39,17 +37,14 @@ private const val PLAYLIST_COVERS_DIR = "playlist_covers"
 private const val MAX_PICKED_PLAYLIST_BYTES = 4 * 1024 * 1024
 private const val MAX_COVER_DIMENSION = 1024
 
-private val IMAGE_FILE_FILTER = FileNameExtensionFilter(
+private val IMAGE_FILE_FILTER = DesktopFileFilter(
     "Images",
-    "jpg",
-    "jpeg",
-    "png",
-    "webp",
-    "bmp"
+    listOf("jpg", "jpeg", "png", "webp", "bmp")
 )
 
-private val PLAYLIST_FILE_FILTER = FileNameExtensionFilter("Playlists", "m3u", "m3u8")
-private val PLAYLIST_PACKAGE_FILTER = FileNameExtensionFilter("Playlist packages", PLAYLIST_PACKAGE_EXTENSION)
+private val PLAYLIST_FILE_FILTER = DesktopFileFilter("Playlists", listOf("m3u", "m3u8"))
+private val PLAYLIST_PACKAGE_FILTER =
+    DesktopFileFilter("Playlist packages", listOf(PLAYLIST_PACKAGE_EXTENSION))
 
 /**
  * Desktop artwork pipeline: recents thumbnails are memoized on disk under the
@@ -105,9 +100,10 @@ internal fun rememberDesktopArtworkCacheSupport(cacheDir: File): ArtworkCacheSup
 }
 
 /**
- * Desktop playlist file/cover pickers backed by Swing choosers. The port has no system document
- * contract, so [PlaylistPlatformSupport.supportsSystemPicker] stays `false` and the shared UI
- * falls back to its in-app file picker.
+ * Desktop playlist file/cover pickers. Dialogs go through the desktop portal when the session
+ * offers one and fall back to Swing otherwise. The port has no system document contract, so
+ * [PlaylistPlatformSupport.supportsSystemPicker] stays `false` and the shared UI falls back to its
+ * in-app file picker.
  */
 @Composable
 internal fun rememberDesktopPlaylistPlatformSupport(cacheDir: File): PlaylistPlatformSupport {
@@ -324,22 +320,11 @@ private fun rotateImageFile(file: File, degrees: Float): Boolean {
     return true
 }
 
-private fun chooseOpenFile(title: String, filter: FileNameExtensionFilter): File? {
-    val chooser = JFileChooser().apply {
-        dialogTitle = title
-        fileSelectionMode = JFileChooser.FILES_ONLY
-        fileFilter = filter
-    }
-    return if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
-}
+private suspend fun chooseOpenFile(title: String, filter: DesktopFileFilter): File? =
+    DesktopFileDialogs.openFile(title, listOf(filter))
 
-private fun chooseSaveFile(suggestedName: String, extension: String): File? {
-    val chooser = JFileChooser().apply {
-        dialogTitle = "Export playlist"
-        fileSelectionMode = JFileChooser.FILES_ONLY
-        selectedFile = File(suggestedName)
-    }
-    if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return null
-    val target = chooser.selectedFile
+private suspend fun chooseSaveFile(suggestedName: String, extension: String): File? {
+    val target = DesktopFileDialogs.saveFile("Export playlist", suggestedName) ?: return null
+    // Some dialogs drop an extension the user did not retype.
     return if (target.extension.isEmpty()) File("${target.absolutePath}.$extension") else target
 }

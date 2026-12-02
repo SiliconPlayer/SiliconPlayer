@@ -272,7 +272,6 @@ import java.awt.event.KeyEvent as AwtKeyEvent
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
-import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 
 // Mini player docking: Android's MiniPlayerOverlayHost floats the bar 14.dp/6.dp inside the
@@ -336,16 +335,6 @@ private fun ToastOverlay(
                     }
                 }
             }
-        }
-    }
-}
-
-fun openDesktopFileChooser(onFileSelected: (File) -> Unit) {
-    SwingUtilities.invokeLater {
-        val chooser = JFileChooser()
-        val result = chooser.showOpenDialog(null)
-        if (result == JFileChooser.APPROVE_OPTION && chooser.selectedFile != null) {
-            onFileSelected(chooser.selectedFile)
         }
     }
 }

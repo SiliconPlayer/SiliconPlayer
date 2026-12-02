@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.flopster101.siliconplayer.DecoderPlatform
@@ -72,7 +73,6 @@ import com.flopster101.siliconplayer.platform.WindowSizeInfo
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.prefs.Preferences
-import javax.swing.JFileChooser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -273,27 +273,26 @@ private class DesktopAudioExportPlatformAdapter(
     }
 
     override fun chooseExternalBinary() {
-        val chooser = JFileChooser().apply {
-            fileSelectionMode = JFileChooser.FILES_ONLY
-            dialogTitle = "Choose External FFmpeg"
+        scope.launch {
+            val file = DesktopFileDialogs.openFile("Choose External FFmpeg") ?: return@launch
+            val path = file.absolutePath
+            externalBinaryLocation = path
+            prefs.edit()
+                .putString(com.flopster101.siliconplayer.AppPreferenceKeys.AUDIO_EXPORT_EXTERNAL_FFMPEG, path)
+                .apply()
+            refreshVideoEncoderSupport()
         }
-        if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return
-        val path = chooser.selectedFile.absolutePath
-        externalBinaryLocation = path
-        prefs.edit()
-            .putString(com.flopster101.siliconplayer.AppPreferenceKeys.AUDIO_EXPORT_EXTERNAL_FFMPEG, path)
-            .apply()
-        refreshVideoEncoderSupport()
     }
 
     override fun chooseDestination(suggestedFileName: String) {
-        val chooser = JFileChooser().apply {
-            fileSelectionMode = JFileChooser.FILES_ONLY
-            dialogTitle = "Export Audio"
-            selectedFile = File(destinationLocation ?: suggestedFileName)
-        }
-        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-            destinationLocation = chooser.selectedFile.absolutePath
+        scope.launch {
+            val existing = destinationLocation?.let(::File)
+            val target = DesktopFileDialogs.saveFile(
+                title = "Export Audio",
+                suggestedName = existing?.name ?: suggestedFileName,
+                currentFolder = existing?.parentFile
+            )
+            if (target != null) destinationLocation = target.absolutePath
         }
     }
 
@@ -711,6 +710,7 @@ fun ProvideDesktopPlatformAdapters(
     remember(prefs) {
         com.flopster101.siliconplayer.NetworkCredentialStore.preferencesProvider = { prefs }
     }
+    val pickerScope = rememberCoroutineScope()
     val audioRouteManager = remember(openAudioSettings) { DesktopAudioRouteManager(openAudioSettings) }
     val windowSizeInfo = remember(windowWidthDp, windowHeightDp) {
         WindowSizeInfo(
@@ -847,13 +847,9 @@ fun ProvideDesktopPlatformAdapters(
         LocalPlaylistRefreshNotifier provides playlistRefreshNotifier,
         LocalRemoteSourceExportSupport provides { remoteSourceExportSupport },
         LocalFileExportHandler provides FileExportHandler { files ->
-            val chooser = JFileChooser().apply {
-                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                dialogTitle = "Select Destination Folder"
-            }
-            val result = chooser.showSaveDialog(null)
-            if (result == JFileChooser.APPROVE_OPTION) {
-                val destDir = chooser.selectedFile
+            pickerScope.launch {
+                val destDir = DesktopFileDialogs.selectFolder("Select Destination Folder")
+                    ?: return@launch
                 files.forEach { file ->
                     file.copyTo(destDir.resolve(file.name), overwrite = true)
                 }

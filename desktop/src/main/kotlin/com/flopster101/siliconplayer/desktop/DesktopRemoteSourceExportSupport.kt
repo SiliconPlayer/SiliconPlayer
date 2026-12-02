@@ -40,7 +40,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import javax.swing.JFileChooser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -115,17 +114,8 @@ private class DesktopRemoteSourceExportSupport(
         if (distinctItems.isEmpty()) {
             return CacheExportResult(exportedCount = 0, failedCount = 0, cancelled = true)
         }
-        val destinationDirectory = withContext(Dispatchers.Main.immediate) {
-            val chooser = JFileChooser().apply {
-                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-                dialogTitle = "Select Destination Folder"
-            }
-            if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                chooser.selectedFile
-            } else {
-                null
-            }
-        } ?: return CacheExportResult(exportedCount = 0, failedCount = 0, cancelled = true)
+        val destinationDirectory = DesktopFileDialogs.selectFolder("Select Destination Folder")
+            ?: return CacheExportResult(exportedCount = 0, failedCount = 0, cancelled = true)
 
         return withContext(Dispatchers.IO) {
             copyExportItems(

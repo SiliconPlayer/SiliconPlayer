@@ -14,7 +14,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Desktop settings porting IO via the XDG FileChooser portal. Without a
- * session bus the pickers return null, so the flow degrades to a toast.
+ * session bus the pickers report [DesktopFileChooserPortal.Result.Unavailable],
+ * so the flow degrades to a toast.
  */
 @Composable
 internal fun rememberDesktopPortingFileIo(): PortingFileIo {
@@ -22,10 +23,14 @@ internal fun rememberDesktopPortingFileIo(): PortingFileIo {
     return remember(toastHandler) {
         object : PortingFileIo {
             override suspend fun pickExportTarget(defaultName: String): PortingFileTarget? {
-                val path = withContext(Dispatchers.IO) {
-                    DesktopPortingPortal.saveFile("Export settings as\u2026", defaultName)
-                } ?: run { toastUnavailable(toastHandler); return null }
-                return PortingFileTarget(path)
+                val picked = withContext(Dispatchers.IO) {
+                    DesktopFileChooserPortal.saveFile("Export settings as\u2026", defaultName)
+                } as? DesktopFileChooserPortal.Result.Picked
+                if (picked == null) {
+                    toastUnavailable(toastHandler)
+                    return null
+                }
+                return PortingFileTarget(picked.file.absolutePath)
             }
 
             override suspend fun writeTarget(target: PortingFileTarget, data: ByteArray) {
@@ -35,10 +40,14 @@ internal fun rememberDesktopPortingFileIo(): PortingFileIo {
             }
 
             override suspend fun pickImportSource(): PortingFileSource? {
-                val path = withContext(Dispatchers.IO) {
-                    DesktopPortingPortal.openFile("Import settings file (.spxs)")
-                } ?: run { toastUnavailable(toastHandler); return null }
-                val file = File(path)
+                val picked = withContext(Dispatchers.IO) {
+                    DesktopFileChooserPortal.openFile("Import settings file (.spxs)")
+                } as? DesktopFileChooserPortal.Result.Picked
+                if (picked == null) {
+                    toastUnavailable(toastHandler)
+                    return null
+                }
+                val file = picked.file
                 if (!file.isFile) {
                     toastHandler.showToast("Cannot read that settings file")
                     return null
