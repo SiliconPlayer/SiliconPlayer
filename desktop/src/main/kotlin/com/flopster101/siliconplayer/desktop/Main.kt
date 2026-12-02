@@ -987,6 +987,10 @@ fun main(args: Array<String>) = application {
             }
         }
         DisposableEffect(window) {
+            DesktopWindowHandle.install(window)
+            onDispose { DesktopWindowHandle.clear() }
+        }
+        DisposableEffect(window) {
             val dispatcher = KeyEventDispatcher { event ->
                 if (
                     event.id == AwtKeyEvent.KEY_PRESSED &&

@@ -81,9 +81,18 @@ internal object DesktopFileChooserPortal {
         directoriesOnly: Boolean
     ): Result {
         val connection = DbusSessionBus.connectForPortals()?.connection ?: return Result.Unavailable
+        val parentWindow = DesktopWindowHandle.parentWindow()
         return try {
-            val handle = requestHandle(connection, member, title, suggestedName, filters, currentFolder, directoriesOnly)
-                ?: return Result.Unavailable
+            val handle = requestHandle(
+                connection,
+                parentWindow,
+                member,
+                title,
+                suggestedName,
+                filters,
+                currentFolder,
+                directoriesOnly
+            ) ?: return Result.Unavailable
             val response = connection.waitForSignal(handle, REQUEST, "Response", RESPONSE_TIMEOUT_MS)
                 ?: return Result.Cancelled
             when ((response.body.getOrNull(0) as? DbusValue.Uint32Value)?.value?.toInt() ?: 1) {
@@ -102,6 +111,7 @@ internal object DesktopFileChooserPortal {
 
     private fun requestHandle(
         connection: DbusConnection,
+        parentWindow: String,
         member: String,
         title: String,
         suggestedName: String?,
@@ -119,11 +129,13 @@ internal object DesktopFileChooserPortal {
                 DbusValue.StringValue("type='signal',interface='$REQUEST',member='Response'")
             )
         )
-        // No `modal`: that needs a parent window, and with the empty one below the KDE backend
-        // cancels the dialog before it is ever shown.
+        // Modal without a real parent makes KDE cancel the dialog before it is shown.
         val options = mutableListOf<Pair<String, DbusValue>>(
             "handle_token" to DbusValue.StringValue(nextToken())
         )
+        if (parentWindow.isNotEmpty()) {
+            options += "modal" to DbusValue.BoolValue(true)
+        }
         if (directoriesOnly) {
             options += "directory" to DbusValue.BoolValue(true)
         } else {
@@ -138,7 +150,7 @@ internal object DesktopFileChooserPortal {
             FILE_CHOOSER,
             member,
             listOf(
-                DbusValue.StringValue(""),
+                DbusValue.StringValue(parentWindow),
                 DbusValue.StringValue(title),
                 dbusSvArray(options)
             )

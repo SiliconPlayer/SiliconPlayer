@@ -113,10 +113,16 @@ tasks.named("processResources") {
     dependsOn(generateAboutVersions)
 }
 
+val portalParentWindowJvmArgs = listOf(
+    "--add-opens=java.desktop/java.awt=ALL-UNNAMED",
+    "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED"
+)
+
 compose.desktop {
     application {
         mainClass = "com.flopster101.siliconplayer.desktop.MainKt"
         nativeDistributions {
+            jvmArgs(*portalParentWindowJvmArgs.toTypedArray())
             targetFormats(
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.AppImage
             )
@@ -230,6 +236,11 @@ fun configureNativePaths(task: JavaForkOptions) {
 tasks.withType<JavaExec>().configureEach {
     dependsOn(buildDesktopNative)
     configureNativePaths(this)
+    jvmArgs(portalParentWindowJvmArgs)
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgs(portalParentWindowJvmArgs)
 }
 
 tasks.register<JavaExec>("exportVideo") {
