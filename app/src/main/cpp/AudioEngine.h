@@ -73,6 +73,7 @@ public:
     void setBackgroundPlaybackMode(bool enabled);
     bool consumeNaturalEndEvent();
     bool consumeTransportErrorEvent();
+    bool consumeDecoderFallbackEvent(std::string& unavailable, std::string& fallback);
     std::string getTitle();
     std::string getArtist();
     std::string getComposer();
@@ -538,6 +539,12 @@ private:
     // keep retrying for kTransportStallTimeoutNs, then transportErrorPending
     // fires once and playback stops. Never set for genuine EOF.
     std::atomic<bool> transportErrorPending { false };
+    std::mutex decoderFallbackMutex;
+    bool decoderFallbackPending = false;
+    std::string unavailableDecoderName;
+    std::string fallbackDecoderName;
+    void clearDecoderFallbackEvent();
+    void noteDecoderFallback(const std::string& unavailable, const std::string& fallback);
     std::atomic<int64_t> transportStallStartNs { 0 };
     static constexpr int64_t kTransportStallTimeoutNs = 15'000'000'000;
     void clearTransportStallState() {

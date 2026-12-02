@@ -50,6 +50,8 @@ class DesktopPlaybackSession(
     // latest request may start the engine.
     private val playGeneration = AtomicLong(0L)
 
+    var onDecoderFallback: ((String, String) -> Unit)? = null
+
     companion object {
         private const val STALE_PAUSE_ECHO_NS = 2_000_000_000L
     }
@@ -624,6 +626,9 @@ class DesktopPlaybackSession(
 
                     if (NativeBridge.consumeTransportErrorEvent()) {
                         println("SiliconPlayer: stream stalled, playback stopped")
+                    }
+                    NativeBridge.consumeDecoderFallbackEvent()?.let { (unavailable, fallback) ->
+                        onDecoderFallback?.invoke(unavailable, fallback)
                     }
                     // Crossing the entry length counts as a natural end. Edge-triggered
                     // on the previous tick so a stale read after the end handling

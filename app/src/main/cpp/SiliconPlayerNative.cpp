@@ -783,6 +783,29 @@ Java_com_flopster101_siliconplayer_MainActivity_consumeTransportErrorEvent(JNIEn
     return audioEngine->consumeTransportErrorEvent() ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_flopster101_siliconplayer_MainActivity_consumeDecoderFallbackEvent(JNIEnv* env, jobject) {
+    if (audioEngine == nullptr) {
+        return nullptr;
+    }
+    std::string unavailable;
+    std::string fallback;
+    if (!audioEngine->consumeDecoderFallbackEvent(unavailable, fallback)) {
+        return nullptr;
+    }
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (stringClass == nullptr) {
+        return nullptr;
+    }
+    jobjectArray result = env->NewObjectArray(2, stringClass, nullptr);
+    if (result == nullptr) {
+        return nullptr;
+    }
+    env->SetObjectArrayElement(result, 0, toJString(env, unavailable));
+    env->SetObjectArrayElement(result, 1, toJString(env, fallback));
+    return result;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_seekTo(JNIEnv* env, jobject, jdouble seconds) {
     if (audioEngine == nullptr) {
@@ -2723,6 +2746,11 @@ Java_com_flopster101_siliconplayer_NativeBridge_consumeNaturalEndEventImpl(JNIEn
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_consumeTransportErrorEventImpl(JNIEnv* env, jobject thiz) {
     return Java_com_flopster101_siliconplayer_MainActivity_consumeTransportErrorEvent(env, thiz);
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_flopster101_siliconplayer_NativeBridge_consumeDecoderFallbackEventImpl(JNIEnv* env, jobject thiz) {
+    return Java_com_flopster101_siliconplayer_MainActivity_consumeDecoderFallbackEvent(env, thiz);
 }
 
 extern "C" JNIEXPORT void JNICALL

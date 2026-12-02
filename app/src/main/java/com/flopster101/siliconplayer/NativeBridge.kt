@@ -331,6 +331,12 @@ object NativeBridge {
         else consumeNaturalEndEventImpl()
 
     @JvmStatic
+    fun consumeDecoderFallbackEvent(): Pair<String, String>? =
+        if (PlatformDolbyPlayer.isActive()) null else consumeDecoderFallbackEventImpl()?.let {
+            if (it.size < 2) null else it[0] to it[1]
+        }
+
+    @JvmStatic
     fun consumeTransportErrorEvent(): Boolean =
         if (PlatformDolbyPlayer.isActive()) false
         else consumeTransportErrorEventImpl()
@@ -359,6 +365,7 @@ object NativeBridge {
     external fun getPositionImpl(): Double
     external fun consumeNaturalEndEventImpl(): Boolean
     external fun consumeTransportErrorEventImpl(): Boolean
+    external fun consumeDecoderFallbackEventImpl(): Array<String>?
     external fun isEnginePlayingImpl(): Boolean
     external fun isSeekInProgressImpl(): Boolean
     external fun releaseCurrentDecoderNative()

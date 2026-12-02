@@ -17,6 +17,7 @@ private data class PlaybackPollSnapshot(
     val positionSeconds: Double,
     val naturalEnd: Boolean,
     val transportError: Boolean,
+    val decoderFallback: Pair<String, String>?,
     val trackSnapshot: NativeTrackSnapshot?
 )
 
@@ -30,6 +31,7 @@ private suspend fun readPlaybackPollSnapshot(
     val nextIsPlaying = NativeBridge.isEnginePlaying()
     val endedNaturally = NativeBridge.consumeNaturalEndEvent()
     val transportErrored = NativeBridge.consumeTransportErrorEvent()
+    val decoderFallback = NativeBridge.consumeDecoderFallbackEvent()
     // Skip the expensive snapshot during active seek. The seek worker holds
     // decoderMutex for the entire seek duration, and readNativeTrackSnapshot
     // would block on that mutex, stalling the PlaybackIo thread and freezing
@@ -68,6 +70,7 @@ private suspend fun readPlaybackPollSnapshot(
         positionSeconds = nextPosition,
         naturalEnd = endedNaturally,
         transportError = transportErrored,
+        decoderFallback = decoderFallback,
         trackSnapshot = trackSnapshot
     )
 }
@@ -120,6 +123,7 @@ internal fun AppNavigationPlaybackPollEffects(
     onRestartCurrentTrack: () -> Unit,
     onStopPlaybackAndUnload: () -> Unit,
     onTransportError: () -> Unit,
+    onDecoderFallback: (String, String) -> Unit,
     isLocalPlayableFile: (File?) -> Boolean
 ) {
     val latestDurationOverrideSeconds = rememberUpdatedState(durationOverrideSeconds)
@@ -233,6 +237,9 @@ internal fun AppNavigationPlaybackPollEffects(
             if (nextIsPlaying != localIsPlaying) {
                 onIsPlayingChanged(nextIsPlaying)
                 localIsPlaying = nextIsPlaying
+            }
+            snapshot.decoderFallback?.let { (unavailable, fallback) ->
+                onDecoderFallback(unavailable, fallback)
             }
 
             if (!nextSeekInProgress && !isAnimating) {

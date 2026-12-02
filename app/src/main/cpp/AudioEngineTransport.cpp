@@ -475,6 +475,7 @@ void AudioEngine::stopOutputStreamLocked() {
 void AudioEngine::setUrl(const char* url, const char* forcedDecoder) {
     const uint64_t myGeneration = loadGeneration.fetch_add(1, std::memory_order_relaxed) + 1;
     clearTransportStallState();
+    clearDecoderFallbackEvent();
     decoderOpenCount.fetch_add(1, std::memory_order_release);
     {
         std::lock_guard<std::mutex> abortLock(openAbortMutex);
@@ -540,12 +541,18 @@ void AudioEngine::setUrl(const char* url, const char* forcedDecoder) {
     }
 
     std::unique_ptr<AudioDecoder> newDecoder;
+    std::string failedDecoderName;
     if (forcedDecoder && forcedDecoder[0] != '\0' &&
         DecoderRegistry::getInstance().isDecoderEnabled(forcedDecoder)) {
         newDecoder = DecoderRegistry::getInstance().createDecoderByName(forcedDecoder);
+        if (!newDecoder) {
+            failedDecoderName = forcedDecoder;
+        }
+    } else if (forcedDecoder && forcedDecoder[0] != '\0') {
+        failedDecoderName = forcedDecoder;
     }
     if (!newDecoder) {
-        newDecoder = DecoderRegistry::getInstance().createDecoder(url);
+        newDecoder = DecoderRegistry::getInstance().createDecoder(url, &failedDecoderName);
     }
     if (newDecoder) {
         const std::string newDecoderName = newDecoder->getName();
@@ -625,6 +632,9 @@ void AudioEngine::setUrl(const char* url, const char* forcedDecoder) {
         decoderRenderSampleRate = newDecoder->getRenderSampleRate();
         newDecoder->setRepeatMode(repeatMode.load());
         decoder = std::move(newDecoder);
+        if (!failedDecoderName.empty() && failedDecoderName != newDecoderName) {
+            noteDecoderFallback(failedDecoderName, newDecoderName);
+        }
         ++decoderInstallGeneration;
         if (offlineRenderMode.load(std::memory_order_relaxed)) {
             if (const auto state = decoder->getChannelScopeSharedState()) {

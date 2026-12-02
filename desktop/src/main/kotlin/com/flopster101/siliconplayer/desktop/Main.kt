@@ -248,6 +248,7 @@ import com.flopster101.siliconplayer.LocalPlayerOverlayVisibility
 import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.canOpenCoreSettingsForDecoder
 import com.flopster101.siliconplayer.canSeekPlayback
+import com.flopster101.siliconplayer.decoderFallbackMessage
 import com.flopster101.siliconplayer.formatShortDuration
 import com.flopster101.siliconplayer.hasReliableDuration
 import com.flopster101.siliconplayer.placeholderArtworkIconForFile
@@ -829,6 +830,9 @@ fun main(args: Array<String>) = application {
 
     val toasts = remember { mutableStateListOf<ToastItem>() }
     var nextToastId by remember { mutableStateOf(0L) }
+    session.onDecoderFallback = { unavailable, fallback ->
+        toasts.add(ToastItem(nextToastId++, decoderFallbackMessage(unavailable, fallback)))
+    }
     fun showFullscreenExitHint() {
         toasts.add(ToastItem(nextToastId++, "Press F11 again to exit fullscreen"))
     }

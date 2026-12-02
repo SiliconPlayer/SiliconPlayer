@@ -48,7 +48,8 @@ public:
             DecoderStaticInfo staticInfo = {},
             const std::vector<std::string>& defaultEnabledExtensions = {});
 
-    std::unique_ptr<AudioDecoder> createDecoder(const char* path);
+    // failedDecoder receives the first enabled decoder whose factory failed.
+    std::unique_ptr<AudioDecoder> createDecoder(const char* path, std::string* failedDecoder = nullptr);
     std::unique_ptr<AudioDecoder> createDecoderByName(const std::string& name);
     // Enabled decoders claiming the path's extensions, in pick order.
     std::vector<std::string> getDecoderClaimants(const char* path);

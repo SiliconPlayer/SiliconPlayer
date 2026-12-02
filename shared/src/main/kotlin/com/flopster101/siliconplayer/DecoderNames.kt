@@ -1,5 +1,8 @@
 package com.flopster101.siliconplayer
 
+internal fun decoderFallbackMessage(unavailable: String, fallback: String): String =
+    "$unavailable is unavailable, used $fallback instead"
+
 internal object DecoderNames {
     const val FFMPEG = "FFmpeg"
     const val PLATFORM_DOLBY = "Dolby MediaCodec"

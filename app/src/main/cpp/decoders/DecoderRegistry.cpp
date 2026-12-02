@@ -110,7 +110,9 @@ void DecoderRegistry::registerDecoder(
     LOGD("Registered decoder: %s with priority %d", name.c_str(), priority);
 }
 
-std::unique_ptr<AudioDecoder> DecoderRegistry::createDecoder(const char* path) {
+std::unique_ptr<AudioDecoder> DecoderRegistry::createDecoder(
+        const char* path,
+        std::string* failedDecoder) {
     if (!path) return nullptr;
 
     std::string filePath = path;
@@ -138,6 +140,9 @@ std::unique_ptr<AudioDecoder> DecoderRegistry::createDecoder(const char* path) {
             auto decoder = info.factory();
             if (decoder) {
                 return decoder;
+            }
+            if (failedDecoder != nullptr && failedDecoder->empty()) {
+                *failedDecoder = info.name;
             }
         }
     }

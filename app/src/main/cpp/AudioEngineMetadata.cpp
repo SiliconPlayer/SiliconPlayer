@@ -188,6 +188,33 @@ bool AudioEngine::consumeTransportErrorEvent() {
     return transportErrorPending.exchange(false);
 }
 
+void AudioEngine::clearDecoderFallbackEvent() {
+    std::lock_guard<std::mutex> lock(decoderFallbackMutex);
+    decoderFallbackPending = false;
+    unavailableDecoderName.clear();
+    fallbackDecoderName.clear();
+}
+
+void AudioEngine::noteDecoderFallback(
+        const std::string& unavailable,
+        const std::string& fallback) {
+    std::lock_guard<std::mutex> lock(decoderFallbackMutex);
+    decoderFallbackPending = true;
+    unavailableDecoderName = unavailable;
+    fallbackDecoderName = fallback;
+}
+
+bool AudioEngine::consumeDecoderFallbackEvent(std::string& unavailable, std::string& fallback) {
+    std::lock_guard<std::mutex> lock(decoderFallbackMutex);
+    if (!decoderFallbackPending) {
+        return false;
+    }
+    decoderFallbackPending = false;
+    unavailable = unavailableDecoderName;
+    fallback = fallbackDecoderName;
+    return true;
+}
+
 // Caller must hold decoderMutex. Copies the live decoder's metadata into
 // the cache served while the mutex is busy.
 void AudioEngine::refreshMetadataCacheLocked() {

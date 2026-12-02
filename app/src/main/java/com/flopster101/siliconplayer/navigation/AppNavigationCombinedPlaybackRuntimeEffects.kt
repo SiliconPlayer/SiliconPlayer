@@ -146,6 +146,13 @@ internal fun AppNavigationCombinedPlaybackRuntimeEffects(
         onTransportError = {
             Toast.makeText(context, "Stream stalled, playback stopped", Toast.LENGTH_LONG).show()
         },
+        onDecoderFallback = { unavailable, fallback ->
+            Toast.makeText(
+                context,
+                decoderFallbackMessage(unavailable, fallback),
+                Toast.LENGTH_LONG
+            ).show()
+        },
         isLocalPlayableFile = isLocalPlayableFile,
         onMetadataAlbumChanged = onMetadataAlbumChanged,
         metadataAlbumProvider = { metadataAlbum },
