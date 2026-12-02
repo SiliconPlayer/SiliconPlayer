@@ -364,11 +364,14 @@ build_ffmpeg() {
 build_libopenmpt() {
     local PROJECT_PATH="$ABSOLUTE_PATH/libopenmpt"
     if [ ! -d "$PROJECT_PATH" ]; then return 0; fi
+    # The decoder plugin links against the SONAME; a rebuilt .so loses the link.
+    ln -sfn libopenmpt.so "$INSTALL_DIR/lib/libopenmpt.so.6"
     if [ "$FORCE_CLEAN" -ne 1 ] && [ -f "$INSTALL_DIR/lib/libopenmpt.so" ]; then return 0; fi
     echo "Building libopenmpt for host..."
     make -C "$PROJECT_PATH" clean >/dev/null 2>&1 || true
     make -C "$PROJECT_PATH" -j"$NPROC" bin/libopenmpt.so CONFIG=gcc CFLAGS="-fPIC $DEP_OPT_FLAGS" CXXFLAGS="-fPIC $DEP_OPT_FLAGS"
     cp "$PROJECT_PATH/bin/libopenmpt.so" "$INSTALL_DIR/lib/"
+    ln -sfn libopenmpt.so "$INSTALL_DIR/lib/libopenmpt.so.6"
     mkdir -p "$INSTALL_DIR/include/libopenmpt"
     cp "$PROJECT_PATH/libopenmpt/"*.h "$PROJECT_PATH/libopenmpt/"*.hpp "$INSTALL_DIR/include/libopenmpt/" 2>/dev/null || true
 }
