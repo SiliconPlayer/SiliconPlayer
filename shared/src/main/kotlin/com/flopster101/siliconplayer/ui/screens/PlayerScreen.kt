@@ -1,5 +1,6 @@
 package com.flopster101.siliconplayer.ui.screens
 
+import com.flopster101.siliconplayer.ui.theme.ExpressiveSliderTrack
 import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.ui.theme.SurfaceLadder
 import com.flopster101.siliconplayer.ui.theme.rememberMorphingCornerShape
@@ -175,10 +176,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AnimatedMetadataPlaceholderLine
@@ -5146,51 +5145,14 @@ internal fun PlayerSeekSlider(
         onValueChangeFinished = onValueChangeFinished,
         colors = SliderDefaults.colors(thumbColor = thumbColor),
         track = { sliderState ->
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(12.dp)
-            ) {
-                val ratio = if (maxValue > 0f) {
-                    (sliderState.value / maxValue).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val outer = size.height / 2f
-                val inner = 2.dp.toPx()
-                val gap = 6.dp.toPx() + 2.dp.toPx()
-                val thumbX = size.width * ratio
-                drawTrackSegment(0f, thumbX - gap, outer, inner, activeColor)
-                drawTrackSegment(thumbX + gap, size.width, inner, outer, inactiveColor)
-            }
+            ExpressiveSliderTrack(
+                sliderState = sliderState,
+                enabled = enabled,
+                activeColor = activeColor,
+                inactiveColor = inactiveColor
+            )
         }
     )
-}
-
-private fun DrawScope.drawTrackSegment(
-    startX: Float,
-    endX: Float,
-    startRadius: Float,
-    endRadius: Float,
-    color: Color
-) {
-    val width = endX - startX
-    if (width <= 0f) return
-    val maxRadius = width / 2f
-    val startCorner = CornerRadius(minOf(startRadius, maxRadius), minOf(startRadius, maxRadius))
-    val endCorner = CornerRadius(minOf(endRadius, maxRadius), minOf(endRadius, maxRadius))
-    val path = Path().apply {
-        addRoundRect(
-            RoundRect(
-                rect = Rect(Offset(startX, 0f), Size(width, size.height)),
-                topLeft = startCorner,
-                topRight = endCorner,
-                bottomRight = endCorner,
-                bottomLeft = startCorner
-            )
-        )
-    }
-    drawPath(path, color)
 }
 
 internal fun formatBitrate(bitrateInBitsPerSecond: Long, isVBR: Boolean): String {

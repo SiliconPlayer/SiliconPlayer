@@ -39,8 +39,8 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import com.flopster101.siliconplayer.ui.theme.ExpressiveLinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -780,9 +780,9 @@ private fun AudioExportProgressContent(
         )
         val progress = state.progress
         if (progress == null) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            ExpressiveLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         } else {
-            LinearProgressIndicator(
+            ExpressiveLinearProgressIndicator(
                 progress = { progress.fraction.toFloat() },
                 modifier = Modifier.fillMaxWidth()
             )

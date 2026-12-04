@@ -100,6 +100,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.flopster101.siliconplayer.ui.theme.ExpressiveSliderTrack
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.flopster101.siliconplayer.AboutCatalog
@@ -2381,7 +2382,13 @@ private fun CompactParamSliderRow(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
                         inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                    )
+                    ),
+                    track = { sliderState ->
+                        ExpressiveSliderTrack(
+                            sliderState = sliderState,
+                            enabled = enabled
+                        )
+                    }
                 )
             }
 
@@ -2624,6 +2631,7 @@ private fun VolumeTabContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VolumeSliderRow(
     label: String,
@@ -2675,7 +2683,13 @@ private fun VolumeSliderRow(
                 valueRange = -20f..20f,
                 steps = 39,
                 modifier = Modifier.weight(1f),
-                enabled = enabled
+                enabled = enabled,
+                track = { sliderState ->
+                    ExpressiveSliderTrack(
+                        sliderState = sliderState,
+                        enabled = enabled
+                    )
+                }
             )
 
             IconButton(

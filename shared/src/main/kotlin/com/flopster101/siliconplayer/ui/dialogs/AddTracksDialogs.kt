@@ -75,7 +75,7 @@ import com.flopster101.siliconplayer.platform.LocalLibraryRepository
 import com.flopster101.siliconplayer.platform.PlatformBackHandler
 import com.flopster101.siliconplayer.ui.screens.formatFileSize
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material3.LinearProgressIndicator
+import com.flopster101.siliconplayer.ui.theme.ExpressiveLinearProgressIndicator
 import com.flopster101.siliconplayer.NetworkNode
 import com.flopster101.siliconplayer.NetworkNodeType
 import com.flopster101.siliconplayer.NetworkSourceKind
@@ -542,7 +542,11 @@ private fun AddFromLibraryPickerSheetContent(
                 .height(4.dp)
         ) {
             if (isLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                ExpressiveLinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 4.dp,
+                    gapSize = 3.dp
+                )
             }
         }
         Box(
@@ -964,7 +968,11 @@ private fun AddFromNetworkPickerSheetContent(
                 .height(4.dp)
         ) {
             if (isLoadingSmb) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                ExpressiveLinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 4.dp,
+                    gapSize = 3.dp
+                )
             }
         }
 

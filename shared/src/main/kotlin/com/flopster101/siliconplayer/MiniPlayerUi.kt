@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.sharp.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
@@ -74,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flopster101.siliconplayer.platform.LocalWindowSizeInfo
+import com.flopster101.siliconplayer.ui.theme.ExpressiveLinearProgressIndicator
 import com.flopster101.siliconplayer.ui.theme.rememberMorphingCornerShape
 import java.io.File
 import java.util.Locale
@@ -525,37 +525,37 @@ internal fun MiniPlayerBar(
                     remoteLoadUiState?.indeterminate != true &&
                     remotePercent != null
                 if (remoteDeterminate) {
-                    LinearProgressIndicator(
+                    ExpressiveLinearProgressIndicator(
                         progress = { remotePercent ?: 0f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 3.dp,
+                        gapSize = 3.dp,
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
+                    ExpressiveLinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 3.dp,
+                        gapSize = 3.dp,
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 }
             } else if (playbackStartInProgress) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
+                ExpressiveLinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 3.dp,
+                    gapSize = 3.dp,
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             } else {
-                LinearProgressIndicator(
+                ExpressiveLinearProgressIndicator(
                     progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 3.dp,
+                    gapSize = 3.dp,
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )

@@ -1,5 +1,6 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.ui.theme.ExpressiveSliderTrack
 import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.TrackTextInputActive
 import com.flopster101.siliconplayer.onGloballyPositionedDeferred
@@ -947,6 +948,7 @@ internal fun FilenameDisplayModeDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SteppedIntSliderRow(
     range: IntRange,
@@ -1008,7 +1010,13 @@ internal fun SteppedIntSliderRow(
             },
             valueRange = if (isNonLinear) 0f..1f else min.toFloat()..max.toFloat(),
             steps = if (isNonLinear) 0 else (stepCount - 1).coerceAtLeast(0),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            track = { sliderState ->
+                ExpressiveSliderTrack(
+                    sliderState = sliderState,
+                    showStepTicks = !isNonLinear
+                )
+            }
         )
         if (showNudgeButtons) {
             OutlinedButton(
