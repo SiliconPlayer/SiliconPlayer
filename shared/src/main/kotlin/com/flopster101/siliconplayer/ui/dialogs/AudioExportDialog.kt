@@ -43,10 +43,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import com.flopster101.siliconplayer.ui.theme.ConnectedButtonGroup
+import com.flopster101.siliconplayer.ui.theme.ConnectedButtonGroupItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -324,29 +323,23 @@ internal fun AudioExportDialog(
                                 AudioExportSourceCard(source)
                                 Column {
                                     AudioExportSectionLabel("Output")
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        SegmentedButton(
-                                            selected = outputMode == AudioExportOutputMode.Audio,
-                                            onClick = { outputMode = AudioExportOutputMode.Audio },
-                                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                                            icon = {
-                                                Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            }
-                                        ) {
-                                            Text("Audio")
-                                        }
-                                        SegmentedButton(
-                                            selected = outputMode == AudioExportOutputMode.Video,
-                                            onClick = { outputMode = AudioExportOutputMode.Video },
-                                            enabled = platform.videoExportSupported,
-                                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                                            icon = {
-                                                Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            }
-                                        ) {
-                                            Text("Video")
-                                        }
-                                    }
+                                    ConnectedButtonGroup(
+                                        items = listOf(
+                                            ConnectedButtonGroupItem(
+                                                value = AudioExportOutputMode.Audio,
+                                                label = "Audio",
+                                                icon = Icons.Default.MusicNote
+                                            ),
+                                            ConnectedButtonGroupItem(
+                                                value = AudioExportOutputMode.Video,
+                                                label = "Video",
+                                                icon = Icons.Default.Videocam,
+                                                enabled = platform.videoExportSupported
+                                            )
+                                        ),
+                                        selectedValue = outputMode,
+                                        onSelect = { outputMode = it }
+                                    )
                                 }
 
                                 if (outputMode == AudioExportOutputMode.Audio) {
@@ -373,22 +366,17 @@ internal fun AudioExportDialog(
                                             AudioExportExternalBinaryRow(platform)
                                         }
                                         if (usesFfmpeg) {
-                                            SingleChoiceSegmentedButtonRow(
-                                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-                                            ) {
-                                                AudioExportFfmpegMode.entries.forEachIndexed { index, mode ->
-                                                    SegmentedButton(
-                                                        selected = ffmpegMode == mode,
-                                                        onClick = { ffmpegMode = mode },
-                                                        shape = SegmentedButtonDefaults.itemShape(
-                                                            index = index,
-                                                            count = AudioExportFfmpegMode.entries.size
-                                                        )
-                                                    ) {
-                                                        Text(mode.label)
-                                                    }
-                                                }
-                                            }
+                                            ConnectedButtonGroup(
+                                                items = AudioExportFfmpegMode.entries.map { mode ->
+                                                    ConnectedButtonGroupItem(
+                                                        value = mode,
+                                                        label = mode.label
+                                                    )
+                                                },
+                                                selectedValue = ffmpegMode,
+                                                onSelect = { ffmpegMode = it },
+                                                modifier = Modifier.padding(top = 12.dp)
+                                            )
                                         }
                                     }
 

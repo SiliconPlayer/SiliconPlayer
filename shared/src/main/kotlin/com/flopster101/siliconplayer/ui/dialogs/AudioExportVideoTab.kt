@@ -7,10 +7,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import com.flopster101.siliconplayer.ui.theme.ConnectedButtonGroup
+import com.flopster101.siliconplayer.ui.theme.ConnectedButtonGroupItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -421,20 +420,16 @@ internal fun VideoExportTabContent(
                 valueLabel = { it.label },
                 onValueChange = { state.visualizer = it }
             )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                VideoExportSettingsSource.entries.forEachIndexed { index, sourceMode ->
-                    SegmentedButton(
-                        selected = state.settingsSource == sourceMode,
-                        onClick = { state.settingsSource = sourceMode },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = VideoExportSettingsSource.entries.size
-                        )
-                    ) {
-                        Text(sourceMode.label)
-                    }
-                }
-            }
+            ConnectedButtonGroup(
+                items = VideoExportSettingsSource.entries.map { sourceMode ->
+                    ConnectedButtonGroupItem(
+                        value = sourceMode,
+                        label = sourceMode.label
+                    )
+                },
+                selectedValue = state.settingsSource,
+                onSelect = { state.settingsSource = it }
+            )
             if (state.settingsSource == VideoExportSettingsSource.Custom) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

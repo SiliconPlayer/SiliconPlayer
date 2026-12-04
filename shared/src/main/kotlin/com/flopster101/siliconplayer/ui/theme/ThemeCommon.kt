@@ -1,20 +1,42 @@
 package com.flopster101.siliconplayer.ui.theme
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 val IconDarkColorScheme = darkColorScheme(
     primary = Color(0xFFBAC4FF),
@@ -112,4 +134,114 @@ fun rememberMorphingCornerShape(
         label = label
     )
     return RoundedCornerShape(corner)
+}
+
+data class ConnectedButtonGroupItem<T>(
+    val value: T,
+    val label: String,
+    val icon: ImageVector? = null,
+    val enabled: Boolean = true
+)
+
+@Composable
+fun <T> ConnectedButtonGroup(
+    items: List<ConnectedButtonGroupItem<T>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pillCorner = 20.dp
+    val innerCorner = 8.dp
+    val pressedCorner = 6.dp
+    val cornerSpec = spring<Dp>(dampingRatio = 0.65f, stiffness = 420f)
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEachIndexed { index, item ->
+            val isSelected = item.value == selectedValue
+            val interactionSource = remember { MutableInteractionSource() }
+            val isPressed by interactionSource.collectIsPressedAsState()
+
+            val startCorner by animateDpAsState(
+                targetValue = when {
+                    index == 0 || isSelected -> pillCorner
+                    isPressed -> pressedCorner
+                    else -> innerCorner
+                },
+                animationSpec = cornerSpec,
+                label = "connectedBtnStart_$index"
+            )
+            val endCorner by animateDpAsState(
+                targetValue = when {
+                    index == items.lastIndex || isSelected -> pillCorner
+                    isPressed -> pressedCorner
+                    else -> innerCorner
+                },
+                animationSpec = cornerSpec,
+                label = "connectedBtnEnd_$index"
+            )
+            val containerColor by animateColorAsState(
+                targetValue = when {
+                    !item.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    isSelected -> MaterialTheme.colorScheme.secondaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                label = "connectedBtnBg_$index"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = when {
+                    !item.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                label = "connectedBtnFg_$index"
+            )
+
+            Surface(
+                onClick = { onSelect(item.value) },
+                enabled = item.enabled,
+                interactionSource = interactionSource,
+                shape = RoundedCornerShape(
+                    topStart = startCorner,
+                    bottomStart = startCorner,
+                    topEnd = endCorner,
+                    bottomEnd = endCorner
+                ),
+                color = containerColor,
+                contentColor = contentColor,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .semantics {
+                        role = Role.RadioButton
+                        selected = isSelected
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (item.icon != null) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
 }
