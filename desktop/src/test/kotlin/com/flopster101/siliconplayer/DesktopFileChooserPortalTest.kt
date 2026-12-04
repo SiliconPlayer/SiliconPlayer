@@ -1,9 +1,12 @@
 package com.flopster101.siliconplayer
 
 import com.flopster101.siliconplayer.desktop.DesktopFileFilter
+import com.flopster101.siliconplayer.desktop.DesktopWindowHandle
 import com.flopster101.siliconplayer.desktop.portalUriToPath
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DesktopFileChooserPortalTest {
@@ -24,5 +27,22 @@ class DesktopFileChooserPortalTest {
         assertEquals("/tmp/a.ogg", portalUriToPath("file://localhost/tmp/a.ogg"))
         assertEquals("/tmp/ünïcode.flac", portalUriToPath("file:///tmp/%C3%BCn%C3%AFcode.flac"))
         assertNull(portalUriToPath("https://example.invalid/a.ogg"))
+    }
+
+    @Test
+    fun modalBlockTracksDepthAndIsIdempotentOnClose() {
+        assertFalse(DesktopWindowHandle.isModalBlocked)
+        val first = DesktopWindowHandle.beginModal()
+        assertTrue(DesktopWindowHandle.isModalBlocked)
+        val second = DesktopWindowHandle.beginModal()
+        assertTrue(DesktopWindowHandle.isModalBlocked)
+
+        // Closing the same block twice must not release the remaining active block.
+        first.close()
+        first.close()
+        assertTrue(DesktopWindowHandle.isModalBlocked)
+
+        second.close()
+        assertFalse(DesktopWindowHandle.isModalBlocked)
     }
 }

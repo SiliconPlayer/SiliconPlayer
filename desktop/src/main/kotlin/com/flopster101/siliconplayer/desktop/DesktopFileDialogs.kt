@@ -29,7 +29,7 @@ internal object DesktopFileDialogs {
                 filters.firstOrNull()?.let { fileFilter = it.toSwingFilter() }
                 currentFolder?.let { currentDirectory = it }
             }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+            if (chooser.showOpenDialog(DesktopWindowHandle.currentWindow()) == JFileChooser.APPROVE_OPTION) {
                 chooser.selectedFile
             } else {
                 null
@@ -54,7 +54,7 @@ internal object DesktopFileDialogs {
                 currentFolder?.let { currentDirectory = it }
                 selectedFile = File(currentFolder ?: File(""), suggestedName)
             }
-            if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+            if (chooser.showSaveDialog(DesktopWindowHandle.currentWindow()) == JFileChooser.APPROVE_OPTION) {
                 chooser.selectedFile
             } else {
                 null
@@ -70,7 +70,7 @@ internal object DesktopFileDialogs {
                 fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
                 currentFolder?.let { currentDirectory = it }
             }
-            if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+            if (chooser.showOpenDialog(DesktopWindowHandle.currentWindow()) == JFileChooser.APPROVE_OPTION) {
                 chooser.selectedFile
             } else {
                 null

@@ -81,7 +81,8 @@ internal object DesktopFileChooserPortal {
         directoriesOnly: Boolean
     ): Result {
         val connection = DbusSessionBus.connectForPortals()?.connection ?: return Result.Unavailable
-        val parentWindow = DesktopWindowHandle.parentWindow()
+        val modal = DesktopWindowHandle.beginModal()
+        val parentWindow = modal.parentWindow
         return try {
             val handle = requestHandle(
                 connection,
@@ -105,6 +106,7 @@ internal object DesktopFileChooserPortal {
         } catch (_: IOException) {
             Result.Unavailable
         } finally {
+            runCatching { modal.close() }
             runCatching { connection.close() }
         }
     }

@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -129,9 +130,17 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -285,6 +294,41 @@ private const val KeyboardSeekStepSeconds = 5.0
 private const val AwtVkPause = 19
 
 private data class ToastItem(val id: Long, val message: String)
+
+@Composable
+private fun PortalModalScrim() {
+    Popup(
+        popupPositionProvider = object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset = IntOffset.Zero
+        },
+        properties = PopupProperties(
+            focusable = true,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.42f))
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                }
+                .onPreviewKeyEvent { true }
+                .onKeyEvent { true }
+        )
+    }
+}
 
 @Composable
 private fun ToastOverlay(
@@ -875,6 +919,7 @@ fun main(args: Array<String>) = application {
         title = windowTitle,
         icon = painterResource("app_icon.webp"),
         onPreviewKeyEvent = { keyEvent ->
+            if (DesktopWindowHandle.isModalBlocked) return@Window true
             // Capture-phase Space: always play/pause when expanded, never
             // control activation. The player panel only covers part of the
             // layout (the header pill lives outside it), so this must sit
@@ -932,6 +977,7 @@ fun main(args: Array<String>) = application {
             false
         },
         onKeyEvent = { keyEvent ->
+            if (DesktopWindowHandle.isModalBlocked) return@Window true
             if (keyEvent.type == KeyEventType.KeyDown) {
                 if (textInputTracker.hasActiveInput) return@Window false
                 if (!isPlayerExpanded) {
@@ -997,7 +1043,9 @@ fun main(args: Array<String>) = application {
                     event.keyCode == AwtKeyEvent.VK_F11 &&
                     event.component?.let { SwingUtilities.getWindowAncestor(it) } == window
                 ) {
-                    toggleApplicationFullscreen()
+                    if (!DesktopWindowHandle.isModalBlocked) {
+                        toggleApplicationFullscreen()
+                    }
                     true
                 } else {
                     false
@@ -3932,6 +3980,9 @@ fun main(args: Array<String>) = application {
             }
             SiliconPlayerBaseTheme(darkTheme = darkTheme) {
                 ToastOverlay(items = toasts, onDismiss = {})
+            }
+            if (DesktopWindowHandle.isModalBlocked) {
+                PortalModalScrim()
             }
         }
     }
