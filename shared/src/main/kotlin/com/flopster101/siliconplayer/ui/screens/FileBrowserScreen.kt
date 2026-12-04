@@ -1358,7 +1358,7 @@ internal fun FileBrowserScreen(
                                                     }
                                                 )
                                             }
-                                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                            MenuSectionDivider()
                                             Text(
                                                 text = "Directory tree",
                                                 style = MaterialTheme.typography.labelSmall,

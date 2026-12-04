@@ -77,7 +77,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.focusable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -2885,10 +2885,7 @@ private fun PlayerTopBar(
                                     onClick = { showMoreSubmenu = false }
                                 )
 
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                )
+                                MenuSectionDivider()
 
                                 DropdownMenuItem(
                                     text = { Text("Export audio...", style = MaterialTheme.typography.bodyLarge) },
@@ -2934,10 +2931,7 @@ private fun PlayerTopBar(
                                     }
                                 )
 
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                )
+                                MenuSectionDivider()
 
                                 DropdownMenuItem(
                                     text = {
@@ -2988,10 +2982,7 @@ private fun PlayerTopBar(
                                     }
                                 )
 
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                )
+                                MenuSectionDivider()
 
                                 DropdownMenuItem(
                                     text = {
@@ -3071,22 +3062,19 @@ private fun PlayerTopBar(
                                 )
 
                                 if (onOpenAudioExport != null) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                    )
+                                    MenuSectionDivider()
                                     DropdownMenuItem(
                                         text = { Text("More", style = MaterialTheme.typography.bodyLarge) },
                                         leadingIcon = {
                                             Icon(
-                                    imageVector = Icons.Default.MoreHoriz,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                                imageVector = Icons.Default.MoreHoriz,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(22.dp)
+                                            )
                                         },
                                         trailingIcon = {
                                             Icon(
-                                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                Icons.AutoMirrored.Filled.ArrowRight,
                                                 null,
                                                 modifier = Modifier.size(20.dp)
                                             )
