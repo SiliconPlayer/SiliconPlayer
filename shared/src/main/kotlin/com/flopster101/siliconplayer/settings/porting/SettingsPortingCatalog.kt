@@ -28,7 +28,7 @@ private fun audioBackendKeys(): List<TypedPrefValue> = listOf(
     stringV(AppPreferenceKeys.AUDIO_BUFFER_PRESET, "", onlyWhenSet = true),
     stringV(AppPreferenceKeys.BIT_PERFECT_DRIVER_METHOD, "", onlyWhenSet = true),
     boolV(AppPreferenceKeys.BIT_PERFECT_USB_AUDIO, false),
-    floatV(AppPreferenceKeys.DIRECT_UAC_MANUAL_VOLUME, 1.0f),
+    floatV(AppPreferenceKeys.DIRECT_UAC_MANUAL_VOLUME, AppDefaults.OutputPipeline.directUacManualVolume),
     stringV(AppPreferenceKeys.DIRECT_UAC_VOLUME_MODE, DirectUacVolumeMode.System.storageValue),
     boolV(AppPreferenceKeys.PLATFORM_DOLBY_DECODER, AppDefaults.OutputPipeline.platformDolbyDecoder),
     boolV(AppPreferenceKeys.PLATFORM_DOLBY_PARALLEL_VIS, true),

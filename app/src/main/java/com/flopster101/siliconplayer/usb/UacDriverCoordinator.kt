@@ -12,6 +12,7 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.media.AudioManager
 import android.os.Build
+import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.BitPerfectDriverMethod
 import com.flopster101.siliconplayer.NativeBridge
@@ -23,6 +24,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import kotlin.coroutines.resume
+import kotlin.math.pow
 
 enum class UacStartError(val code: Int) {
     Ok(0),
@@ -80,7 +82,7 @@ object UacDriverCoordinator {
     private val _volumeMode = MutableStateFlow(DirectUacVolumeMode.System)
     val volumeMode: StateFlow<DirectUacVolumeMode> = _volumeMode.asStateFlow()
 
-    private val _manualVolume = MutableStateFlow(1.0f)
+    private val _manualVolume = MutableStateFlow(AppDefaults.OutputPipeline.directUacManualVolume)
     val manualVolume: StateFlow<Float> = _manualVolume.asStateFlow()
 
     private val _effectiveVolumeScale = MutableStateFlow(1.0f)
@@ -345,12 +347,15 @@ object UacDriverCoordinator {
         val prefs = context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val mode = DirectUacVolumeMode.fromStorage(prefs.getString(AppPreferenceKeys.DIRECT_UAC_VOLUME_MODE, DirectUacVolumeMode.System.storageValue))
         _volumeMode.value = mode
-        val manualVol = prefs.getFloat(AppPreferenceKeys.DIRECT_UAC_MANUAL_VOLUME, 1.0f).coerceIn(0f, 1f)
+        val manualVol = prefs.getFloat(
+            AppPreferenceKeys.DIRECT_UAC_MANUAL_VOLUME,
+            AppDefaults.OutputPipeline.directUacManualVolume
+        ).coerceIn(0f, 1f)
         _manualVolume.value = manualVol
 
         val scale = when (mode) {
             DirectUacVolumeMode.None -> 1.0f
-            DirectUacVolumeMode.Manual -> manualVol
+            DirectUacVolumeMode.Manual -> manualVolumeToLinearScale(manualVol)
             DirectUacVolumeMode.System -> {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 if (am != null) {
@@ -462,4 +467,14 @@ object UacDriverCoordinator {
 
     fun getLastErrorCode(): UacStartError = UacStartError.fromCode(UacDriverNative.nativeLastErrorCode())
     fun getLastErrorDetail(): String? = UacDriverNative.nativeLastErrorDetail()
+}
+
+private const val MANUAL_VOLUME_DB_RANGE = 60f
+
+internal fun manualVolumeToLinearScale(volume: Float): Float {
+    val clamped = volume.coerceIn(0f, 1f)
+    if (clamped <= 0f) return 0f
+    if (clamped >= 1f) return 1f
+    val db = (clamped - 1f) * MANUAL_VOLUME_DB_RANGE
+    return 10.0.pow(db.toDouble() / 20.0).toFloat().coerceIn(0f, 1f)
 }

@@ -25,7 +25,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -56,11 +55,13 @@ import com.flopster101.siliconplayer.ChoiceDialogOption
 import com.flopster101.siliconplayer.DecoderArtworkHint
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.SettingsSingleChoiceDialog
+import com.flopster101.siliconplayer.SteppedIntSliderRow
 import com.flopster101.siliconplayer.supportsLiveSampleRateChange
 import com.flopster101.siliconplayer.ui.dialogs.DialogSectionHeader
 import com.flopster101.siliconplayer.ui.dialogs.formatSampleRateForInspector
 import com.flopster101.siliconplayer.usb.DirectUacVolumeMode
 import com.flopster101.siliconplayer.usb.UacDriverCoordinator
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /** USB/bit-perfect inspector detail; Android-only, slotted into the shared dialog. */
@@ -376,33 +377,46 @@ internal fun AndroidBitPerfectSection(params: BitPerfectSectionParams) {
                     }
 
                     if (uacVolumeMode == DirectUacVolumeMode.Manual) {
+                        val volumePercent = (uacManualVolume * 100f).roundToInt().coerceIn(0, 100)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Slider(
-                                value = uacManualVolume,
-                                onValueChange = { newVol ->
-                                    UacDriverCoordinator.setManualVolume(context, newVol)
-                                },
-                                valueRange = 0f..1f,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Manual volume",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text(
-                                text = "${(uacManualVolume * 100).toInt()}%",
+                                text = "$volumePercent%",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.width(36.dp)
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
+                        SteppedIntSliderRow(
+                            range = 0..100,
+                            step = 1,
+                            value = volumePercent,
+                            onValueChange = { percent ->
+                                UacDriverCoordinator.setManualVolume(context, percent / 100f)
+                            },
+                            nudgeButtonWidth = 44.dp,
+                            nudgeButtonShape = Radius.ControlCompact,
+                            nudgeButtonContentPadding = PaddingValues(0.dp)
+                        )
                     }
                 }
             }

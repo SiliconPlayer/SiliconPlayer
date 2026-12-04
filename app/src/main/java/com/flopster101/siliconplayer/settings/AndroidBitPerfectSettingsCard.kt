@@ -28,6 +28,10 @@ import com.flopster101.siliconplayer.PlayerSettingToggleCard
 import com.flopster101.siliconplayer.SettingsRowSpacer
 import com.flopster101.siliconplayer.SettingsSingleChoiceDialog
 import com.flopster101.siliconplayer.SettingsValuePickerCard
+import com.flopster101.siliconplayer.SteppedIntSliderDialog
+import com.flopster101.siliconplayer.usb.DirectUacVolumeMode
+import com.flopster101.siliconplayer.usb.UacDriverCoordinator
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -139,7 +143,9 @@ fun AndroidBitPerfectSettingsCard(
     )
 
     var showVolumeModeDialog by remember { mutableStateOf(false) }
-    val uacVolumeMode by com.flopster101.siliconplayer.usb.UacDriverCoordinator.volumeMode.collectAsState()
+    var showManualVolumeDialog by remember { mutableStateOf(false) }
+    val uacVolumeMode by UacDriverCoordinator.volumeMode.collectAsState()
+    val uacManualVolume by UacDriverCoordinator.manualVolume.collectAsState()
     var uacSettlePilotTone by remember {
         mutableStateOf(prefs.getBoolean(AppPreferenceKeys.UAC_SETTLE_PILOT_TONE, false))
     }
@@ -163,6 +169,15 @@ fun AndroidBitPerfectSettingsCard(
             value = uacVolumeMode.displayName,
             onClick = { showVolumeModeDialog = true }
         )
+        if (uacVolumeMode == DirectUacVolumeMode.Manual) {
+            SettingsRowSpacer()
+            SettingsValuePickerCard(
+                title = "Manual volume level",
+                description = "Set the output volume level sent to the USB DAC.",
+                value = "${(uacManualVolume * 100f).roundToInt().coerceIn(0, 100)}%",
+                onClick = { showManualVolumeDialog = true }
+            )
+        }
     }
 
     if (showDriverMethodDialog) {
@@ -217,18 +232,33 @@ fun AndroidBitPerfectSettingsCard(
         SettingsSingleChoiceDialog(
             title = "Direct UAC volume scaling",
             selectedValue = uacVolumeMode.storageValue,
-            options = com.flopster101.siliconplayer.usb.DirectUacVolumeMode.entries.map {
+            options = DirectUacVolumeMode.entries.map {
                 ChoiceDialogOption(
                     value = it.storageValue,
                     label = it.displayName
                 )
             },
             onSelected = { selectedStorage ->
-                val selected = com.flopster101.siliconplayer.usb.DirectUacVolumeMode.fromStorage(selectedStorage)
-                com.flopster101.siliconplayer.usb.UacDriverCoordinator.setVolumeMode(context, selected)
+                val selected = DirectUacVolumeMode.fromStorage(selectedStorage)
+                UacDriverCoordinator.setVolumeMode(context, selected)
                 showVolumeModeDialog = false
             },
             onDismiss = { showVolumeModeDialog = false }
+        )
+    }
+
+    if (showManualVolumeDialog) {
+        SteppedIntSliderDialog(
+            title = "Manual volume level",
+            unitLabel = "%",
+            range = 0..100,
+            step = 1,
+            currentValue = (uacManualVolume * 100f).roundToInt().coerceIn(0, 100),
+            onDismiss = { showManualVolumeDialog = false },
+            onConfirm = { percent ->
+                UacDriverCoordinator.setManualVolume(context, percent / 100f)
+                showManualVolumeDialog = false
+            }
         )
     }
 

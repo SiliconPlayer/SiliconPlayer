@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
@@ -945,6 +948,90 @@ internal fun FilenameDisplayModeDialog(
 }
 
 @Composable
+internal fun SteppedIntSliderRow(
+    range: IntRange,
+    step: Int,
+    value: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    showNudgeButtons: Boolean = true,
+    nudgeStep: Int = step,
+    nudgeButtonWidth: Dp = 56.dp,
+    nudgeButtonShape: Shape = ButtonDefaults.outlinedShape,
+    nudgeButtonContentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    rowSpacing: Dp = 8.dp,
+    valueToFraction: ((Int) -> Float)? = null,
+    fractionToValue: ((Float) -> Int)? = null,
+    stepNudge: ((current: Int, increase: Boolean) -> Int)? = null
+) {
+    val safeStep = step.coerceAtLeast(1)
+    val min = range.first
+    val max = range.last
+    val stepCount = ((max - min) / safeStep).coerceAtLeast(1)
+    val isNonLinear = valueToFraction != null && fractionToValue != null
+    val safeNudgeStep = nudgeStep.coerceAtLeast(1)
+
+    fun normalize(raw: Int): Int {
+        val snapped = min + (((raw - min).toFloat() / safeStep).roundToInt() * safeStep)
+        return snapped.coerceIn(min, max)
+    }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(rowSpacing)
+    ) {
+        if (showNudgeButtons) {
+            OutlinedButton(
+                onClick = {
+                    onValueChange(
+                        if (stepNudge != null) stepNudge(value, false) else normalize(value - safeNudgeStep)
+                    )
+                },
+                enabled = value > min,
+                modifier = Modifier.width(nudgeButtonWidth),
+                shape = nudgeButtonShape,
+                contentPadding = nudgeButtonContentPadding
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Remove,
+                    contentDescription = "Decrease"
+                )
+            }
+        }
+        Slider(
+            value = if (isNonLinear) valueToFraction!!(value).coerceIn(0f, 1f) else value.toFloat(),
+            onValueChange = { raw ->
+                onValueChange(
+                    if (isNonLinear) fractionToValue!!(raw.coerceIn(0f, 1f)) else normalize(raw.roundToInt())
+                )
+            },
+            valueRange = if (isNonLinear) 0f..1f else min.toFloat()..max.toFloat(),
+            steps = if (isNonLinear) 0 else (stepCount - 1).coerceAtLeast(0),
+            modifier = Modifier.weight(1f)
+        )
+        if (showNudgeButtons) {
+            OutlinedButton(
+                onClick = {
+                    onValueChange(
+                        if (stepNudge != null) stepNudge(value, true) else normalize(value + safeNudgeStep)
+                    )
+                },
+                enabled = value < max,
+                modifier = Modifier.width(nudgeButtonWidth),
+                shape = nudgeButtonShape,
+                contentPadding = nudgeButtonContentPadding
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Increase"
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun SteppedIntSliderDialog(
     title: String,
     unitLabel: String,
@@ -961,18 +1048,9 @@ internal fun SteppedIntSliderDialog(
     fractionToValue: ((Float) -> Int)? = null,
     stepNudge: ((current: Int, increase: Boolean) -> Int)? = null
 ) {
-    val safeStep = step.coerceAtLeast(1)
     val min = range.first
     val max = range.last
-    val stepCount = ((max - min) / safeStep).coerceAtLeast(1)
-    val isNonLinear = valueToFraction != null && fractionToValue != null
     var value by remember { mutableIntStateOf(currentValue.coerceIn(min, max)) }
-    val safeNudgeStep = nudgeStep.coerceAtLeast(1)
-
-    fun normalize(raw: Int): Int {
-        val snapped = min + (((raw - min).toFloat() / safeStep).roundToInt() * safeStep)
-        return snapped.coerceIn(min, max)
-    }
 
     if (isWatchDevice()) {
         WatchDialogContainer(
@@ -985,51 +1063,20 @@ internal fun SteppedIntSliderDialog(
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (showNudgeButtons) {
-                    OutlinedButton(
-                        onClick = {
-                            value = if (stepNudge != null) stepNudge(value, false) else normalize(value - safeNudgeStep)
-                        },
-                        enabled = value > min,
-                        modifier = Modifier.width(48.dp),
-                        shape = Radius.ControlCompact
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Remove,
-                            contentDescription = "Decrease"
-                        )
-                    }
-                }
-                Slider(
-                    value = if (isNonLinear) valueToFraction!!(value).coerceIn(0f, 1f) else value.toFloat(),
-                    onValueChange = { raw ->
-                        value = if (isNonLinear) fractionToValue!!(raw.coerceIn(0f, 1f)) else normalize(raw.roundToInt())
-                    },
-                    valueRange = if (isNonLinear) 0f..1f else min.toFloat()..max.toFloat(),
-                    steps = if (isNonLinear) 0 else (stepCount - 1).coerceAtLeast(0),
-                    modifier = Modifier.weight(1f)
-                )
-                if (showNudgeButtons) {
-                    OutlinedButton(
-                        onClick = {
-                            value = if (stepNudge != null) stepNudge(value, true) else normalize(value + safeNudgeStep)
-                        },
-                        enabled = value < max,
-                        modifier = Modifier.width(48.dp),
-                        shape = Radius.ControlCompact
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Increase"
-                        )
-                    }
-                }
-            }
+            SteppedIntSliderRow(
+                range = range,
+                step = step,
+                value = value,
+                onValueChange = { value = it },
+                showNudgeButtons = showNudgeButtons,
+                nudgeStep = nudgeStep,
+                nudgeButtonWidth = 48.dp,
+                nudgeButtonShape = Radius.ControlCompact,
+                rowSpacing = 6.dp,
+                valueToFraction = valueToFraction,
+                fractionToValue = fractionToValue,
+                stepNudge = stepNudge
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1065,49 +1112,17 @@ internal fun SteppedIntSliderDialog(
                             ?: if (unitLabel == "%") "$value$unitLabel" else "$value $unitLabel",
                         style = MaterialTheme.typography.titleMedium
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (showNudgeButtons) {
-                            OutlinedButton(
-                                onClick = {
-                                    value = if (stepNudge != null) stepNudge(value, false) else normalize(value - safeNudgeStep)
-                                },
-                                enabled = value > min,
-                                modifier = Modifier.width(56.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Remove,
-                                    contentDescription = "Decrease"
-                                )
-                            }
-                        }
-                        Slider(
-                            value = if (isNonLinear) valueToFraction!!(value).coerceIn(0f, 1f) else value.toFloat(),
-                            onValueChange = { raw ->
-                                value = if (isNonLinear) fractionToValue!!(raw.coerceIn(0f, 1f)) else normalize(raw.roundToInt())
-                            },
-                            valueRange = if (isNonLinear) 0f..1f else min.toFloat()..max.toFloat(),
-                            steps = if (isNonLinear) 0 else (stepCount - 1).coerceAtLeast(0),
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (showNudgeButtons) {
-                            OutlinedButton(
-                                onClick = {
-                                    value = if (stepNudge != null) stepNudge(value, true) else normalize(value + safeNudgeStep)
-                                },
-                                enabled = value < max,
-                                modifier = Modifier.width(56.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Increase"
-                                )
-                            }
-                        }
-                    }
+                    SteppedIntSliderRow(
+                        range = range,
+                        step = step,
+                        value = value,
+                        onValueChange = { value = it },
+                        showNudgeButtons = showNudgeButtons,
+                        nudgeStep = nudgeStep,
+                        valueToFraction = valueToFraction,
+                        fractionToValue = fractionToValue,
+                        stepNudge = stepNudge
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween

@@ -32,7 +32,7 @@ object AppDefaults {
         const val bitPerfectUsbAudio = false
         const val platformDolbyDecoder = false
         val directUacVolumeMode = com.flopster101.siliconplayer.usb.DirectUacVolumeMode.System
-        const val directUacManualVolume = 1.0f
+        const val directUacManualVolume = 0.5f
         val multiChannelOutputMode = MultiChannelOutputMode.FfmpegOnly
     }
 
