@@ -41,7 +41,7 @@ public:
     VkCommandBuffer getCurrentCommandBuffer() const { return currentCmd_; }
     VkContext* getContext() { return &context_; }
     VkPrimitivePipelines& getPipelines() { return pipelines_; }
-    VkDynamicVertexBuffer& getVertexBuffer() { return vertexBuffer_; }
+    VkDynamicVertexBuffer& getVertexBuffer() { return vertexBuffers_[currentFrameIndex_]; }
     VkFontAtlas& getFontAtlas() { return fontAtlas_; }
     VkArtworkRenderer& getArtworkRenderer() { return artworkRenderer_; }
     VkStarfieldRenderer& getStarfield() { return starfield_; }
@@ -88,7 +88,7 @@ public:
         artworkRenderer_.setMonochromeTarget(enabled);
     }
     void drawArtwork(VkCommandBuffer cmd, float density) {
-        artworkRenderer_.draw(cmd, &pipelines_, &vertexBuffer_, static_cast<float>(width_), static_cast<float>(height_), density);
+        artworkRenderer_.draw(cmd, &pipelines_, &vertexBuffers_[currentFrameIndex_], static_cast<float>(width_), static_cast<float>(height_), density);
     }
 
     // Readback for offscreen desktop rendering
@@ -117,15 +117,15 @@ private:
     float density_ = 1.0f;
     float clearColor_[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 
+    static constexpr int kMaxFramesInFlight = 2;
     VkContext context_;
     VkSwapchain swapchain_;
     VkPrimitivePipelines pipelines_;
-    VkDynamicVertexBuffer vertexBuffer_;
+    VkDynamicVertexBuffer vertexBuffers_[kMaxFramesInFlight];
     VkFontAtlas fontAtlas_;
     VkArtworkRenderer artworkRenderer_;
     VkStarfieldRenderer starfield_;
 
-    static constexpr int kMaxFramesInFlight = 2;
     VkCommandBuffer commandBuffers_[kMaxFramesInFlight]{};
     VkSemaphore imageAvailableSemaphores_[kMaxFramesInFlight]{};
     VkSemaphore renderFinishedSemaphores_[kMaxFramesInFlight]{};

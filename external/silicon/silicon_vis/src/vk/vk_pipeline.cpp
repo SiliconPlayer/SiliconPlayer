@@ -88,11 +88,14 @@ bool SiliconVisVulkanPipeline::init(uint32_t width, uint32_t height, void* nativ
         return false;
     }
 
-    // 16 MB host-visible streaming buffer. Channel scope waves alone reach
-    // ~2 MB fullscreen at high channel counts; overflow silently drops draws.
-    if (!vertexBuffer_.init(&context_, 16 * 1024 * 1024)) {
-        release();
-        return false;
+    // 16 MB host-visible streaming buffer per frame in flight. Channel scope
+    // waves alone reach ~2 MB fullscreen at high channel counts; overflow
+    // silently drops draws.
+    for (int i = 0; i < kMaxFramesInFlight; ++i) {
+        if (!vertexBuffers_[i].init(&context_, 16 * 1024 * 1024)) {
+            release();
+            return false;
+        }
     }
 
     if (!fontAtlas_.init(&context_, pipelines_.getTextDescLayout())) {
@@ -147,7 +150,9 @@ void SiliconVisVulkanPipeline::release() {
     artworkRenderer_.release();
     starfield_.release();
     fontAtlas_.release();
-    vertexBuffer_.release();
+    for (int i = 0; i < kMaxFramesInFlight; ++i) {
+        vertexBuffers_[i].release();
+    }
     pipelines_.release();
     swapchain_.release();
     context_.release();
@@ -604,7 +609,7 @@ bool SiliconVisVulkanPipeline::beginFrameNoPass() {
     }
 
     // Reset per-frame vertex stream buffer
-    vertexBuffer_.reset();
+    vertexBuffers_[currentFrameIndex_].reset();
 
     if (isSurfaceMode_) {
         uint32_t imageIndex = 0;
@@ -1073,13 +1078,14 @@ void SiliconVisVulkanPipeline::drawTransition(float offsetX, float alpha) {
         0.0f, h,    0.0f, 1.0f,
     };
 
-    size_t offsetBytes = vertexBuffer_.allocate(verts, sizeof(verts));
+    VkDynamicVertexBuffer& vb = vertexBuffers_[currentFrameIndex_];
+    size_t offsetBytes = vb.allocate(verts, sizeof(verts));
     if (offsetBytes == static_cast<size_t>(-1)) {
         return;
     }
 
     const auto& table = VkLoader::table();
-    VkBuffer buf = vertexBuffer_.getBuffer();
+    VkBuffer buf = vb.getBuffer();
     VkDeviceSize vkOffset = offsetBytes;
     table.vkCmdBindVertexBuffers(currentCmd_, 0, 1, &buf, &vkOffset);
 
