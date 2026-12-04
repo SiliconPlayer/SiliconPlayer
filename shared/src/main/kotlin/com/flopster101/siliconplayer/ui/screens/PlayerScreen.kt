@@ -29,10 +29,12 @@ import com.flopster101.siliconplayer.platform.LocalWindowSizeInfo
 import com.flopster101.siliconplayer.platform.PlatformBackHandler
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.formatDisplayArtist
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -4741,7 +4743,21 @@ private fun ChannelControlDialog(
             onDismiss = onDismiss,
             confirmText = "Done",
             confirmIcon = Icons.Default.Check,
-            onConfirm = onDismiss
+            onConfirm = onDismiss,
+            headerAction = {
+                DialogFlatIconButton(
+                    icon = Icons.Default.Info,
+                    contentDescription = "Help",
+                    onClick = { showChannelHelpDialog = true }
+                )
+            },
+            leadingFooterAction = {
+                DialogFlatActionButton(
+                    text = "Unmute all",
+                    icon = Icons.Default.Refresh,
+                    onClick = unmuteAllChannels
+                )
+            }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DialogSectionLabel(text = "Master channels")
@@ -4764,10 +4780,6 @@ private fun ChannelControlDialog(
                     )
                 }
             }
-            ChannelControlActions(
-                onUnmuteAll = unmuteAllChannels,
-                onHelp = { showChannelHelpDialog = true }
-            )
         }
     }
 
@@ -4789,9 +4801,8 @@ private fun ChannelControlGrid(
     onToggleMute: (ChannelControlItem) -> Unit,
     onSoloHold: (ChannelControlItem) -> Unit
 ) {
-    val isPaulaSet = items.isNotEmpty() && items.all { it.name.startsWith("Paula ") }
     val columns = when {
-        isPaulaSet && items.size == 4 -> 2
+        items.size == 4 -> 2
         items.size <= 2 -> items.size.coerceAtLeast(1)
         else -> 3
     }
@@ -4839,18 +4850,32 @@ private fun ChannelControlGrid(
                             isActive -> MaterialTheme.colorScheme.onPrimaryContainer
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
+                        val chipInteractionSource = remember { MutableInteractionSource() }
+                        val isChipPressed by chipInteractionSource.collectIsPressedAsState()
+                        val chipShape = rememberMorphingCornerShape(
+                            targetCorner = when {
+                                isChipPressed -> 8.dp
+                                isActive -> 20.dp
+                                else -> 10.dp
+                            },
+                            label = "channelChipShape"
+                        )
+                        val animatedBg by animateColorAsState(backgroundColor, label = "channelChipBg")
+                        val animatedFg by animateColorAsState(contentColor, label = "channelChipFg")
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(Radius.Card)
+                                .clip(chipShape)
                                 .tvKeyLongPress(if (item.available) { { onSoloHold(item) } } else null)
                                 .combinedClickable(
+                                    interactionSource = chipInteractionSource,
+                                    indication = LocalIndication.current,
                                     enabled = item.available,
                                     onClick = { onToggleMute(item) },
                                     onLongClick = { onSoloHold(item) }
                                 ),
-                            shape = Radius.Card,
-                            color = backgroundColor
+                            shape = chipShape,
+                            color = animatedBg
                         ) {
                             Box(
                                 modifier = Modifier
@@ -4860,7 +4885,7 @@ private fun ChannelControlGrid(
                             ) {
                                 CompositionLocalProvider(
                                     LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(
-                                        color = contentColor,
+                                        color = animatedFg,
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
                                     )
                                 ) {
@@ -4868,6 +4893,9 @@ private fun ChannelControlGrid(
                                 }
                             }
                         }
+                    }
+                    repeat(columns - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }

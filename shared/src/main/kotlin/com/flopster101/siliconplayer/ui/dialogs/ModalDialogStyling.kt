@@ -103,6 +103,7 @@ internal fun FloatingActionDialog(
     onConfirm: (() -> Unit)? = null,
     dismissText: String? = if (confirmText != null && confirmText != "Done") "Cancel" else null,
     headerAction: (@Composable () -> Unit)? = null,
+    leadingFooterAction: (@Composable () -> Unit)? = null,
     bodyMaxHeight: Dp = 460.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -186,6 +187,10 @@ internal fun FloatingActionDialog(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (leadingFooterAction != null) {
+                            leadingFooterAction()
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                         if (dismissText != null) {
                             TextButton(
                                 onClick = onDismiss,
