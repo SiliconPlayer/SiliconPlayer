@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Box
@@ -72,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flopster101.siliconplayer.platform.LocalWindowSizeInfo
+import com.flopster101.siliconplayer.ui.theme.rememberMorphingCornerShape
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -664,12 +667,23 @@ internal fun WearMiniPlayerPill(
             }
 
             // Play / Pause Action Button
+            val playPauseInteractionSource = remember { MutableInteractionSource() }
+            val isPlayPausePressed by playPauseInteractionSource.collectIsPressedAsState()
+            val playPauseShape = rememberMorphingCornerShape(
+                targetCorner = when {
+                    isPlayPausePressed -> 6.dp
+                    isPlaying -> 8.dp
+                    else -> 13.dp
+                },
+                label = "miniPlayPauseShape"
+            )
             Surface(
                 onClick = onPlayPause,
+                interactionSource = playPauseInteractionSource,
                 modifier = Modifier
                     .size(26.dp)
-                    .clip(CircleShape),
-                shape = CircleShape,
+                    .clip(playPauseShape),
+                shape = playPauseShape,
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             ) {

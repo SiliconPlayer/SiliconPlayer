@@ -2,6 +2,7 @@ package com.flopster101.siliconplayer.ui.screens
 
 import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.ui.theme.SurfaceLadder
+import com.flopster101.siliconplayer.ui.theme.rememberMorphingCornerShape
 import com.flopster101.siliconplayer.data.sha1Hex
 import com.flopster101.siliconplayer.migrateVisualizationBackendsToVulkan
 import com.flopster101.siliconplayer.onGloballyPositionedDeferred
@@ -4084,6 +4085,12 @@ private fun TransportControls(
                         modifier = Modifier.size(stopIconSize)
                     )
                 }
+                val previousInteractionSource = remember { MutableInteractionSource() }
+                val isPreviousPressed by previousInteractionSource.collectIsPressedAsState()
+                val previousShape = rememberMorphingCornerShape(
+                    targetCorner = if (isPreviousPressed) 16.dp else sideButtonSize / 2,
+                    label = "playerPrevShape"
+                )
                 Box(
                     modifier = Modifier.size(sideButtonSize),
                     contentAlignment = Alignment.Center
@@ -4091,6 +4098,7 @@ private fun TransportControls(
                     FilledTonalIconButton(
                         onClick = previousTransportTapAction,
                         enabled = previousTransportEnabled,
+                        interactionSource = previousInteractionSource,
                         modifier = Modifier
                             .focusRequester(previousTrackFocusRequester)
                             .matchParentSize()
@@ -4118,9 +4126,9 @@ private fun TransportControls(
                                 ) ?: previousTrackFocusRequester
                                 down = previousTrackFocusRequester
                             }
-                            .playerFocusHalo(enabled = previousTransportEnabled)
+                            .playerFocusHalo(enabled = previousTransportEnabled, shape = previousShape)
                             .focusable(enabled = previousTransportEnabled),
-                        shape = CircleShape,
+                        shape = previousShape,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = SurfaceLadder.card(MaterialTheme.colorScheme),
                             contentColor = MaterialTheme.colorScheme.onSurface
@@ -4144,8 +4152,10 @@ private fun TransportControls(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .clip(CircleShape)
+                                .clip(previousShape)
                                 .combinedClickable(
+                                    interactionSource = previousInteractionSource,
+                                    indication = null,
                                     enabled = previousTransportEnabled,
                                     onClick = previousTransportTapAction,
                                     onLongClick = onForcePreviousTrack
@@ -4154,9 +4164,20 @@ private fun TransportControls(
                     }
                 }
 
+                val playPauseInteractionSource = remember { MutableInteractionSource() }
+                val isPlayPausePressed by playPauseInteractionSource.collectIsPressedAsState()
+                val playPauseShape = rememberMorphingCornerShape(
+                    targetCorner = when {
+                        isPlayPausePressed -> 18.dp
+                        isPlaying -> 24.dp
+                        else -> playButtonSize / 2
+                    },
+                    label = "playerPlayPauseShape"
+                )
                 FilledIconButton(
                     onClick = onPlayPause,
                     enabled = (hasTrack || canResumeStoppedTrack) && !controlsBusy,
+                    interactionSource = playPauseInteractionSource,
                     modifier = Modifier
                         .size(playButtonSize)
                         .focusRequester(playPauseFocusRequester)
@@ -4177,9 +4198,12 @@ private fun TransportControls(
                             ) ?: playPauseFocusRequester
                             down = playPauseFocusRequester
                         }
-                        .playerFocusHalo(enabled = (hasTrack || canResumeStoppedTrack) && !controlsBusy)
+                        .playerFocusHalo(
+                            enabled = (hasTrack || canResumeStoppedTrack) && !controlsBusy,
+                            shape = playPauseShape
+                        )
                         .focusable(enabled = (hasTrack || canResumeStoppedTrack) && !controlsBusy),
-                    shape = CircleShape,
+                    shape = playPauseShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -4207,6 +4231,12 @@ private fun TransportControls(
                 }
 
 
+                val nextInteractionSource = remember { MutableInteractionSource() }
+                val isNextPressed by nextInteractionSource.collectIsPressedAsState()
+                val nextShape = rememberMorphingCornerShape(
+                    targetCorner = if (isNextPressed) 16.dp else sideButtonSize / 2,
+                    label = "playerNextShape"
+                )
                 Box(
                     modifier = Modifier.size(sideButtonSize),
                     contentAlignment = Alignment.Center
@@ -4214,6 +4244,7 @@ private fun TransportControls(
                     FilledTonalIconButton(
                         onClick = nextTransportTapAction,
                         enabled = nextTransportEnabled,
+                        interactionSource = nextInteractionSource,
                         modifier = Modifier
                             .focusRequester(nextTrackFocusRequester)
                             .matchParentSize()
@@ -4241,9 +4272,9 @@ private fun TransportControls(
                                 ) ?: nextTrackFocusRequester
                                 down = nextTrackFocusRequester
                             }
-                            .playerFocusHalo(enabled = nextTransportEnabled)
+                            .playerFocusHalo(enabled = nextTransportEnabled, shape = nextShape)
                             .focusable(enabled = nextTransportEnabled),
-                        shape = CircleShape,
+                        shape = nextShape,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = SurfaceLadder.card(MaterialTheme.colorScheme),
                             contentColor = MaterialTheme.colorScheme.onSurface
@@ -4267,8 +4298,10 @@ private fun TransportControls(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .clip(CircleShape)
+                                .clip(nextShape)
                                 .combinedClickable(
+                                    interactionSource = nextInteractionSource,
+                                    indication = null,
                                     enabled = nextTransportEnabled,
                                     onClick = nextTransportTapAction,
                                     onLongClick = onNextTrack

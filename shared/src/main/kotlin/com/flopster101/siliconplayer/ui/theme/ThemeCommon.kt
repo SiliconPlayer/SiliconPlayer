@@ -1,6 +1,9 @@
 package com.flopster101.siliconplayer.ui.theme
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -8,7 +11,10 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 
 val IconDarkColorScheme = darkColorScheme(
     primary = Color(0xFFBAC4FF),
@@ -93,4 +99,17 @@ fun SiliconPlayerBaseTheme(
         shapes = SiliconPlayerShapes,
         content = content
     )
+}
+
+@Composable
+fun rememberMorphingCornerShape(
+    targetCorner: Dp,
+    label: String = "morphingCorner"
+): Shape {
+    val corner by animateDpAsState(
+        targetValue = targetCorner,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+        label = label
+    )
+    return RoundedCornerShape(corner)
 }
