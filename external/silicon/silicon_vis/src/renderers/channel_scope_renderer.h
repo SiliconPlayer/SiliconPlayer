@@ -109,15 +109,18 @@ private:
     void drawVuBars();
     void drawText();
 
+    struct NoteSegment {
+        std::string text;
+        bool held = false;
+    };
     struct TextFields {
         std::string channel;
-        std::string note;
+        std::vector<NoteSegment> noteSegments;
         std::string volume;
         std::string effectPrimary;
         std::string effectSecondary;
         std::string chip;
         std::string identifier;
-        bool noteHeld = false;
         bool volumeHeld = false;
         bool effectPrimaryHeld = false;
         bool effectSecondaryHeld = false;
@@ -128,8 +131,13 @@ private:
         std::chrono::steady_clock::time_point holdUntil{};
         bool holding = false;
     };
+    struct ChordSlot {
+        int32_t note = -1; // encoded key+1
+        bool active = false;
+        std::chrono::steady_clock::time_point decayUntil{};
+    };
     struct HeldSlots {
-        HeldSlot note;
+        std::vector<ChordSlot> chordSlots;
         HeldSlot volume;
         HeldSlot effectPrimary;
         HeldSlot effectSecondary;

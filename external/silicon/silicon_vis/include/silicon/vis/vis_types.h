@@ -79,6 +79,8 @@ typedef struct SiliconVisChannelTextState {
     int32_t instrumentIndex;
     int32_t sampleIndex;
     uint32_t flags;
+    // Additional simultaneously sounding notes (key+1), ascending pitch.
+    int32_t extraNotes[8];
 } SiliconVisChannelTextState;
 
 typedef struct SiliconVisTextPalette {

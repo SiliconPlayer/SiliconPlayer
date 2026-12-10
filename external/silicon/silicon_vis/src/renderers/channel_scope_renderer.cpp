@@ -714,10 +714,64 @@ ChannelScopeRenderer::TextFields ChannelScopeRenderer::buildTextFields(
         if (fields.chip == fields.channel) fields.chip.clear();
     }
     if (showNote_) {
-        const bool off = !state || state->note <= 0;
-        std::string text = formatNoteName(state ? state->note : -1, noteFormat_);
-        if (text.empty()) text = "--";
-        fields.note = applyHold(held.note, text, off, now, fields.noteHeld);
+        int32_t active[9];
+        int activeCount = 0;
+        if (state) {
+            if (state->note > 0) active[activeCount++] = state->note;
+            for (const int32_t extra : state->extraNotes) {
+                if (extra > 0 && extra != state->note) active[activeCount++] = extra;
+            }
+        }
+        std::sort(active, active + activeCount);
+        activeCount = static_cast<int>(std::unique(active, active + activeCount) - active);
+
+        // Slots persist after release (dimmed) until reused or expired.
+        auto& slots = held.chordSlots;
+        const auto expiry = now + std::chrono::milliseconds(heldTextTimeoutMs_);
+        for (auto& slot : slots) {
+            const bool sounding = std::binary_search(
+                active, active + activeCount, slot.note);
+            if (sounding != slot.active) {
+                slot.active = sounding;
+                if (!sounding) {
+                    slot.decayUntil = expiry;
+                }
+            }
+        }
+        slots.erase(
+            std::remove_if(slots.begin(), slots.end(), [&](const ChordSlot& slot) {
+                return !slot.active &&
+                    (heldTextTimeoutMs_ <= 0 || now >= slot.decayUntil);
+            }),
+            slots.end());
+        for (int i = 0; i < activeCount; ++i) {
+            const int32_t note = active[i];
+            const bool present = std::any_of(slots.begin(), slots.end(),
+                [&](const ChordSlot& slot) { return slot.note == note; });
+            if (present) continue;
+            ChordSlot* reuse = nullptr;
+            for (auto& slot : slots) {
+                if (!slot.active) {
+                    reuse = &slot;
+                    break;
+                }
+            }
+            if (reuse != nullptr) {
+                reuse->note = note;
+                reuse->active = true;
+            } else {
+                slots.push_back({note, true, {}});
+            }
+        }
+        std::sort(slots.begin(), slots.end(),
+            [](const ChordSlot& a, const ChordSlot& b) { return a.note < b.note; });
+        for (const auto& slot : slots) {
+            fields.noteSegments.push_back(
+                {formatNoteName(slot.note, noteFormat_), !slot.active});
+        }
+        if (fields.noteSegments.empty()) {
+            fields.noteSegments.push_back({"--", false});
+        }
     }
     if (showVolume_) {
         const bool off = !state || state->volume < 0;
@@ -875,13 +929,50 @@ void ChannelScopeRenderer::buildTextGeometry() {
             }
 
             // 2. Note (centered in its slot)
-            if (!fields.note.empty()) {
-                float lead = (noteSlotW - fontAtlas_.measureTextWidth(fields.note, scale)) * 0.5f;
+            if (!fields.noteSegments.empty()) {
+                // Chords outgrow the fixed slot; widen, then drop trailing
+                // segments (active notes keep full opacity, decaying dim).
+                const float spaceW = fontAtlas_.measureTextWidth(" ", scale);
+                auto segmentsWidth = [&](const std::vector<NoteSegment>& segments) {
+                    float width = 0.0f;
+                    for (size_t i = 0; i < segments.size(); ++i) {
+                        if (i > 0) width += spaceW;
+                        width += fontAtlas_.measureTextWidth(segments[i].text, scale);
+                    }
+                    return width;
+                };
+                std::vector<NoteSegment> segments = fields.noteSegments;
+                float avail = maxRight - cursorX;
+                float textW = segmentsWidth(segments);
+                bool dropped = false;
+                while (segments.size() > 1 && textW > avail) {
+                    segments.pop_back();
+                    dropped = true;
+                    textW = segmentsWidth(segments);
+                }
+                if (dropped && avail > 0.0f) {
+                    const float ellipsisW = fontAtlas_.measureTextWidth("\xE2\x80\xA6", scale);
+                    if (textW + spaceW + ellipsisW <= avail) {
+                        segments.push_back({"\xE2\x80\xA6", false});
+                        textW = segmentsWidth(segments);
+                    }
+                }
+                if (textW > avail && segments.size() == 1) {
+                    segments[0].text = truncateToWidth(fontAtlas_, segments[0].text, avail, scale);
+                    textW = segmentsWidth(segments);
+                }
+                float slotW = std::max(noteSlotW, textW);
+                float lead = (slotW - textW) * 0.5f;
                 drawSeparator(lead);
-                if (cursorX + noteSlotW <= maxRight) {
-                    gl::Color4f c = textColor(palette_.noteArgb, fields.noteHeld);
-                    textBatcher_.addText(fontAtlas_, fields.note, cursorX + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(fields.noteHeld), shadowOffset, maxRight - cursorX);
-                    cursorX += noteSlotW + itemSpacing;
+                if (!segments.empty() && !segments[0].text.empty() && cursorX + slotW <= maxRight) {
+                    float segX = cursorX + lead;
+                    for (size_t i = 0; i < segments.size(); ++i) {
+                        if (segments[i].text.empty()) continue;
+                        if (i > 0) segX += spaceW;
+                        gl::Color4f c = textColor(palette_.noteArgb, segments[i].held);
+                        segX += textBatcher_.addText(fontAtlas_, segments[i].text, segX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(segments[i].held), shadowOffset, maxRight - segX);
+                    }
+                    cursorX += slotW + itemSpacing;
                     hasPrev = true;
                     prevTrail = lead;
                 }
