@@ -638,9 +638,19 @@ build_fluidsynth() {
     if [ "$FORCE_CLEAN" -ne 1 ] && [ -f "$INSTALL_DIR/lib/libfluidsynth.so" ]; then return 0; fi
     echo "Building fluidsynth for host..."
     rm -rf "$BUILD_DIR" && mkdir -p "$BUILD_DIR"
+    # Same feature set as the Android build: defaults pull in glib/jack/pipewire/
+    # SDL3/readline/libgomp, which must never be a NEEDED of a shipped library.
+    # libsndfile comes from furnace's vendored build (SF3 samples).
     cmake $CMAKE_COMMON_FLAGS -S "$PROJECT_PATH" -B "$BUILD_DIR" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$CFLAGS" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-        -DBUILD_SHARED_LIBS=ON -Denable-pulseaudio=OFF -Denable-alsa=OFF -Denable-systemd=OFF \
+        -DBUILD_SHARED_LIBS=ON -Dosal=cpp11 \
+        -Denable-alsa=OFF -Denable-aufile=OFF -Denable-dbus=OFF -Denable-ipv6=OFF \
+        -Denable-jack=OFF -Denable-ladspa=OFF -Denable-libinstpatch=OFF \
+        -Denable-libsndfile=ON -Denable-pipewire=OFF -Denable-pulseaudio=OFF \
+        -Denable-midishare=OFF -Denable-network=OFF -Denable-oss=OFF -Denable-readline=OFF \
+        -Denable-sdl3=OFF -Denable-systemd=OFF -Denable-threads=ON -Denable-openmp=OFF \
+        -Denable-native-dls=OFF -Denable-limiter=OFF \
+        -DCMAKE_PREFIX_PATH="$INSTALL_DIR" \
         -DCMAKE_INSTALL_PREFIX="$INSTALL_DIR"
     cmake --build "$BUILD_DIR" -j"$NPROC"
     cmake --install "$BUILD_DIR"
