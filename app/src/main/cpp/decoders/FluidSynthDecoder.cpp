@@ -197,6 +197,8 @@ bool FluidSynthDecoder::open(const char* path) {
         return false;
     }
     fluid_synth_system_reset(synth);
+    // system_reset alone leaves the old voices sounding; this lands the kill.
+    fluid_synth_all_sounds_off(synth, -1);
     fluid_synth_set_gain(synth, static_cast<float>(kDefaultGain * gainPercent / 100.0));
     fluid_synth_reverb_on(synth, -1, reverb ? 1 : 0);
     fluid_synth_chorus_on(synth, -1, chorus ? 1 : 0);
