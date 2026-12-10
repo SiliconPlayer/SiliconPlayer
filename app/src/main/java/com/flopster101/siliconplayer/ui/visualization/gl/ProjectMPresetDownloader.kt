@@ -3,16 +3,11 @@ package com.flopster101.siliconplayer.ui.visualization.gl
 import android.content.Context
 import android.content.SharedPreferences
 import com.flopster101.siliconplayer.AppPreferenceKeys
-import java.io.BufferedInputStream
+import com.flopster101.siliconplayer.downloads.downloadFileTo
+import com.flopster101.siliconplayer.downloads.extractZipTo
 import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
 
 data class ProjectMPack(
     val id: String,
@@ -90,100 +85,32 @@ object ProjectMPresetDownloader {
         pack: ProjectMPack,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        var conn: HttpURLConnection? = null
+        val dir = downloadedDir(context, pack.id)
+        val tmpZip = File(context.cacheDir, "${pack.id}.zip.tmp")
+        val tmpDir = File(context.cacheDir, "${pack.id}.extract.tmp")
         try {
-            val dir = downloadedDir(context, pack.id)
-            val tmpZip = File(context.cacheDir, "${pack.id}.zip.tmp")
-            val tmpDir = File(context.cacheDir, "${pack.id}.extract.tmp")
             if (tmpDir.exists()) tmpDir.deleteRecursively()
             tmpDir.mkdirs()
-            if (tmpZip.exists()) tmpZip.delete()
+            val fetched = downloadFileTo(pack.url, tmpZip) { progress ->
+                onProgress(progress.downloadedBytes, progress.totalBytes)
+            }
+            if (fetched.isFailure) return@withContext Result.failure(fetched.exceptionOrNull()!!)
 
-            val url = URL(pack.url)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 60000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "SiliconPlayer")
-            }
-            conn.connect()
-            if (conn.responseCode !in 200..299) {
-                return@withContext Result.failure(RuntimeException("HTTP ${conn.responseCode}"))
-            }
-            val total = conn.contentLengthLong.takeIf { it > 0 }
-            var downloaded = 0L
-            conn.inputStream.use { input ->
-                BufferedInputStream(input).use { bin ->
-                    FileOutputStream(tmpZip).use { out ->
-                        val buf = ByteArray(8192)
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val n = bin.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            downloaded += n
-                            onProgress(downloaded, total)
-                        }
-                    }
-                }
-            }
-            conn.disconnect()
-            conn = null
-
-            // Extract zip, stripping top-level folder
-            coroutineContext.ensureActive()
-            ZipInputStream(BufferedInputStream(tmpZip.inputStream())).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    coroutineContext.ensureActive()
-                    val name = entry.name
-                    // Strip top-level dir (e.g., presets-milkdrop-original-master/)
-                    val stripped = name.substringAfter('/', missingDelimiterValue = "")
-                    if (stripped.isEmpty()) {
-                        // Top-level dir entry
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                        continue
-                    }
-                    val outFile = File(tmpDir, stripped)
-                    if (entry.isDirectory) {
-                        outFile.mkdirs()
-                    } else {
-                        outFile.parentFile?.mkdirs()
-                        FileOutputStream(outFile).use { out ->
-                            val buf = ByteArray(8192)
-                            while (true) {
-                                coroutineContext.ensureActive()
-                                val n = zis.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                            }
-                        }
-                    }
-                    zis.closeEntry()
-                    entry = zis.nextEntry
-                }
-            }
+            extractZipTo(tmpZip, tmpDir)
             tmpZip.delete()
 
-            // Move to final dir
             if (dir.exists()) dir.deleteRecursively()
             dir.parentFile?.mkdirs()
-            // Rename tmpDir to dir (fallback to copy if rename fails)
             if (!tmpDir.renameTo(dir)) {
                 dir.mkdirs()
                 tmpDir.copyRecursively(dir, overwrite = true)
                 tmpDir.deleteRecursively()
             }
             Result.success(dir)
-        } catch (e: Throwable) {
-            try { conn?.disconnect() } catch (_: Throwable) {}
-            // Clean partial files on cancel
-            if (e is kotlinx.coroutines.CancellationException) {
-                try { File(context.cacheDir, "${pack.id}.zip.tmp").delete() } catch (_: Throwable) {}
-                try { File(context.cacheDir, "${pack.id}.extract.tmp").deleteRecursively() } catch (_: Throwable) {}
-            }
-            Result.failure(e)
+        } catch (error: Throwable) {
+            runCatching { tmpZip.delete() }
+            runCatching { tmpDir.deleteRecursively() }
+            Result.failure(error)
         }
     }
 

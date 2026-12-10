@@ -29,6 +29,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPack
+import com.flopster101.siliconplayer.downloads.DownloadProgress
+import com.flopster101.siliconplayer.downloads.DownloadProgressDialog
+import com.flopster101.siliconplayer.downloads.DownloadPromptDialog
+import com.flopster101.siliconplayer.downloads.formatByteSize
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetDownloader
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets
 import kotlinx.coroutines.Dispatchers
@@ -43,16 +47,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024) return "$bytes B"
-    val kb = bytes / 1024.0
-    if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)
-    val mb = kb / 1024.0
-    if (mb < 1024) return String.format(Locale.US, "%.1f MB", mb)
-    val gb = mb / 1024.0
-    return String.format(Locale.US, "%.2f GB", gb)
-}
 
 @Composable
 internal fun VisualizationAdvancedProjectMRouteContent(
@@ -264,8 +258,8 @@ internal fun VisualizationAdvancedProjectMRouteContent(
                     Text(text = pack.label, style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(2.dp))
                     if (isDownloading) {
-                        val sizeLabel = downloadTotalBytes?.let { tot -> "${formatBytes(downloadProgressBytes)} / ${formatBytes(tot)}" } ?: formatBytes(downloadProgressBytes)
-                        val speedLabel = downloadSpeedBps?.let { "${formatBytes(it)}/s" } ?: ""
+                        val sizeLabel = downloadTotalBytes?.let { tot -> "${formatByteSize(downloadProgressBytes)} / ${formatByteSize(tot)}" } ?: formatByteSize(downloadProgressBytes)
+                        val speedLabel = downloadSpeedBps?.let { "${formatByteSize(it)}/s" } ?: ""
                         val percentLabel = downloadTotalBytes?.let { tot -> if (tot > 0) "${(downloadProgressBytes * 100 / tot).toInt()}%" else "" } ?: ""
                         val detail = listOf(sizeLabel, speedLabel, percentLabel).filter { it.isNotEmpty() }.joinToString(" • ")
                         Text(text = detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -534,58 +528,32 @@ internal fun VisualizationAdvancedProjectMRouteContent(
         )
     }
     if (showDownloadPrompt) {
-        AlertDialog(
-            onDismissRequest = { showDownloadPrompt = false },
-            title = { Text("Download MilkDrop presets?") },
-            text = {
-                Text("projectM ships with 37 test presets.\n\nDownload the original MilkDrop collection + textures (~80 MB) from GitHub into internal storage?\n\nYou can download more packs in settings.")
+        DownloadPromptDialog(
+            title = "Download MilkDrop presets?",
+            body = "projectM ships with 37 test presets.\n\nDownload the original MilkDrop " +
+                "collection + textures (~80 MB) from GitHub into internal storage?\n\n" +
+                "You can download more packs in settings.",
+            onConfirm = {
+                showDownloadPrompt = false
+                val pack = ProjectMPresetDownloader.PACKS.first { it.id == "downloaded_milkdrop_original" }
+                startDownload(pack, fromPrompt = true)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDownloadPrompt = false
-                    val pack = ProjectMPresetDownloader.PACKS.first { it.id == "downloaded_milkdrop_original" }
-                    startDownload(pack, fromPrompt = true)
-                }) { Text("Download") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    prefs.edit().putBoolean(ProjectMPresetDownloader.PREF_DOWNLOAD_PROMPT_DISMISSED, true).apply()
-                    showDownloadPrompt = false
-                }) { Text("Not now") }
+            onDismiss = {
+                prefs.edit().putBoolean(ProjectMPresetDownloader.PREF_DOWNLOAD_PROMPT_DISMISSED, true).apply()
+                showDownloadPrompt = false
             }
         )
     }
     if (showPromptProgress && downloadingId != null) {
         val title = ProjectMPresetDownloader.PACKS.firstOrNull { it.id == downloadingId }?.label ?: "Downloading"
-        val progressFraction = if (downloadTotalBytes != null && downloadTotalBytes!! > 0) downloadProgressBytes.toFloat() / downloadTotalBytes!!.toFloat() else null
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(title) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = if (downloadTotalBytes != null && downloadTotalBytes!! > 0) "Downloading…" else "Connecting…",
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                    if (progressFraction != null) {
-                        LinearProgressIndicator(progress = { progressFraction }, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    val sizeLabel = downloadTotalBytes?.let { tot -> "${formatBytes(downloadProgressBytes)} / ${formatBytes(tot)}" } ?: formatBytes(downloadProgressBytes)
-                    Text(text = sizeLabel, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    downloadTotalBytes?.let { tot ->
-                        if (tot > 0) Text(text = "${(downloadProgressBytes * 100 / tot).toInt()}%", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    }
-                    downloadSpeedBps?.takeIf { it > 0 }?.let { speed ->
-                        Text(text = "${formatBytes(speed)}/s", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { cancelDownload() }) { Text("Cancel") }
-            }
+        DownloadProgressDialog(
+            title = title,
+            progress = DownloadProgress(
+                downloadedBytes = downloadProgressBytes,
+                totalBytes = downloadTotalBytes
+            ),
+            speedBytesPerSecond = downloadSpeedBps,
+            onCancel = { cancelDownload() }
         )
     }
 }
