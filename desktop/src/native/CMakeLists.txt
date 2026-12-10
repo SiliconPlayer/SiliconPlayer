@@ -493,6 +493,7 @@ add_library(siliconplayer_fluidsynth_decoder SHARED
     "${APP_CPP_DIR}/decoders/FluidSynthDecoder.cpp"
     "${APP_CPP_DIR}/decoders/FluidSynthDecoderPlugin.cpp"
     "${APP_CPP_DIR}/decoders/MidiFileScan.cpp"
+    "${APP_CPP_DIR}/ChannelScopeSharedState.cpp"
 )
 target_include_directories(siliconplayer_fluidsynth_decoder PRIVATE
     ${COMMON_INCLUDES}

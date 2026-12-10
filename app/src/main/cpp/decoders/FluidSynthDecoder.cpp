@@ -17,12 +17,16 @@ namespace {
 constexpr int kMidiChannels = 16;
 constexpr int kDrumChannel = 9;
 constexpr size_t kMaxFileBytes = 32u * 1024u * 1024u;
-// FluidSynth's own default; the gain option is a multiplier of it.
-constexpr double kDefaultGain = 0.2;
+// Above FluidSynth's own 0.2 default; the gain option multiplies this.
+constexpr double kDefaultGain = 0.3;
 // Past the player's own 2s grace period, so only stuck voices are cut here.
 constexpr int64_t kTailLimitSeconds = 3;
 constexpr const char* kNoticeMissingSoundfont = "missing_soundfont";
 constexpr const char* kNoticeSoundfontFailed = "soundfont_failed";
+// Stems peak well under the mix; lift toward full height.
+constexpr float kFluidSynthScopeGain = 1.25f;
+// FluidSynth render block size; tapped writes never exceed it.
+constexpr int kScopeTapChunkFrames = 64;
 
 const char* const kGmProgramNames[128] = {
         "Acoustic Grand", "Bright Piano", "Electric Grand", "Honky-tonk",
@@ -140,6 +144,7 @@ bool buildSynth(int sampleRate, int polyphony, fluid_settings_t*& settingsOut,
     // Header-only sfload; samples arrive per preset (pinned ahead by the
     // decoder's worker, or on selection as a fallback).
     fluid_settings_setint(settingsOut, "synth.dynamic-sample-loading", 1);
+    fluid_settings_setint(settingsOut, "synth.channel-tap", 1);
     // Keep our mute/CC state across seeks; the player restarts the file anyway.
     fluid_settings_setint(settingsOut, "player.reset-synth", 0);
     // Sample timing keeps the sequencer on the render clock; "system" would
@@ -158,6 +163,7 @@ bool buildSynth(int sampleRate, int polyphony, fluid_settings_t*& settingsOut,
 
 FluidSynthDecoder::FluidSynthDecoder() {
     channelProgram.fill(-1);
+    channelScopeState = std::make_shared<ChannelScopeSharedState>();
 }
 
 FluidSynthDecoder::~FluidSynthDecoder() {
@@ -213,6 +219,9 @@ bool FluidSynthDecoder::open(const char* path) {
     fluid_synth_set_gain(synth, static_cast<float>(kDefaultGain * gainPercent / 100.0));
     fluid_synth_reverb_on(synth, -1, reverb ? 1 : 0);
     fluid_synth_chorus_on(synth, -1, chorus ? 1 : 0);
+    fluid_synth_set_channel_tap(synth, scopeCaptureEnabled ? 1 : 0);
+    scopeAligned = false;
+    resetChannelScopeLocked();
     if (loadedSoundfont.empty()) {
         startupNotice = soundfontPaths.empty() ? kNoticeMissingSoundfont
                                                : kNoticeSoundfontFailed;
@@ -426,7 +435,33 @@ int FluidSynthDecoder::read(float* buffer, int numFrames) {
     if (ended) return 0;
 
     applyPendingSeekLocked();
-    if (fluid_synth_write_float(synth, numFrames, buffer, 0, 2, buffer, 1, 2) != FLUID_OK) {
+    if (scopeCaptureEnabled) {
+        // Block-sized writes stay inside one mixer render.
+        if (!scopeAligned) {
+            alignScopeCursorLocked();
+        }
+        if (scopeAppendFlat.size() < static_cast<size_t>(kMidiChannels) * numFrames) {
+            scopeAppendFlat.resize(static_cast<size_t>(kMidiChannels) * numFrames);
+        }
+        scopePublishVu.assign(static_cast<size_t>(kMidiChannels), 0.0f);
+        int done = 0;
+        while (done < numFrames) {
+            const int chunk = std::min(numFrames - done, kScopeTapChunkFrames);
+            float* out = buffer + static_cast<size_t>(done) * 2;
+            if (fluid_synth_write_float(synth, chunk, out, 0, 2, out, 1, 2) != FLUID_OK) {
+                return 0;
+            }
+            appendScopeTapsLocked(chunk, done, numFrames);
+            done += chunk;
+        }
+        if (channelScopeState && numFrames > 0) {
+            const int appended = std::min(numFrames, ChannelScopeSharedState::kMaxSamples);
+            channelScopeState->publishAppend(
+                    scopeAppendFlat.data(), kMidiChannels, scopeWritePos, appended,
+                    scopePublishVu.data(), ++channelScopeSourceSerial);
+            scopeWritePos = (scopeWritePos + appended) % ChannelScopeSharedState::kMaxSamples;
+        }
+    } else if (fluid_synth_write_float(synth, numFrames, buffer, 0, 2, buffer, 1, 2) != FLUID_OK) {
         return 0;
     }
 
@@ -473,6 +508,7 @@ void FluidSynthDecoder::seek(double seconds) {
     if (scan.totalTicks > 0) ticks = std::min(ticks, scan.totalTicks);
     loopWrapPending = false;
     jumpToTicksLocked(static_cast<int>(std::max<int64_t>(0, ticks)));
+    resetChannelScopeLocked();
 }
 
 // The player only applies a queued seek on its next callback, and refuses a
@@ -688,6 +724,15 @@ void FluidSynthDecoder::setOption(const char* name, const char* value) {
         if (synth) fluid_synth_chorus_on(synth, -1, chorus ? 1 : 0);
         return;
     }
+    if (key == "visualization.channel_scope_active") {
+        const bool enabled = parseFlag(text, scopeCaptureEnabled);
+        if (scopeCaptureEnabled == enabled) return;
+        scopeCaptureEnabled = enabled;
+        scopeAligned = false;
+        if (synth) fluid_synth_set_channel_tap(synth, enabled ? 1 : 0);
+        resetChannelScopeLocked();
+        return;
+    }
     if (key == "fluidsynth.soundfonts") {
         soundfontPaths = splitLines(text);
         return;
@@ -702,6 +747,57 @@ int FluidSynthDecoder::getOptionApplyPolicy(const char* name) const {
         return OPTION_APPLY_LIVE;
     }
     return OPTION_APPLY_REQUIRES_PLAYBACK_RESTART;
+}
+
+std::shared_ptr<ChannelScopeSharedState> FluidSynthDecoder::getChannelScopeSharedState() const {
+    return channelScopeState;
+}
+
+void FluidSynthDecoder::resetChannelScopeLocked() {
+    scopeWritePos = 0;
+    if (channelScopeState) {
+        channelScopeState->clear();
+    }
+}
+
+void FluidSynthDecoder::alignScopeCursorLocked() {
+    const int cursor = fluid_synth_get_render_cursor(synth);
+    if (cursor >= 0) {
+        const int pad = (kScopeTapChunkFrames - cursor % kScopeTapChunkFrames) % kScopeTapChunkFrames;
+        if (pad > 0) {
+            float scratch[kScopeTapChunkFrames * 2];
+            fluid_synth_write_float(synth, pad, scratch, 0, 2, scratch, 1, 2);
+        }
+    }
+    scopeAligned = true;
+}
+
+void FluidSynthDecoder::appendScopeTapsLocked(int chunkFrames, int chunkOffset, int totalFrames) {
+    if (!synth || chunkFrames <= 0) {
+        return;
+    }
+    if (scopeTapScratch.size() < static_cast<size_t>(chunkFrames) * 2) {
+        scopeTapScratch.resize(static_cast<size_t>(chunkFrames) * 2);
+    }
+    float* tapL = scopeTapScratch.data();
+    float* tapR = tapL + chunkFrames;
+    for (int channel = 0; channel < kMidiChannels; ++channel) {
+        // Tap holds one render; copied frames sit at the chunk tail.
+        const int copied = fluid_synth_get_channel_tap(synth, channel, tapL, tapR, chunkFrames);
+        const int frames = copied > 0 ? copied : 0;
+        const int start = chunkFrames - frames;
+        float* dst = scopeAppendFlat.data() +
+                     static_cast<size_t>(channel) * totalFrames + chunkOffset;
+        float peak = scopePublishVu[static_cast<size_t>(channel)];
+        for (int i = 0; i < chunkFrames; ++i) {
+            const float v = i >= start
+                    ? std::clamp((tapL[i - start] + tapR[i - start]) * (0.5f * kFluidSynthScopeGain), -1.0f, 1.0f)
+                    : 0.0f;
+            dst[i] = v;
+            peak = std::max(peak, std::abs(v));
+        }
+        scopePublishVu[static_cast<size_t>(channel)] = peak;
+    }
 }
 
 std::vector<std::string> FluidSynthDecoder::getToggleChannelNames() {

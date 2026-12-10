@@ -691,6 +691,7 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}/libusb_gen)
             decoders/FluidSynthDecoder.cpp
             decoders/FluidSynthDecoderPlugin.cpp
             decoders/MidiFileScan.cpp
+            ChannelScopeSharedState.cpp
     )
     if (ANDROID)
         target_compile_options(

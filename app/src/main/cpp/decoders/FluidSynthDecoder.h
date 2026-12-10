@@ -2,11 +2,13 @@
 #define SILICONPLAYER_FLUIDSYNTHDECODER_H
 
 #include "AudioDecoder.h"
+#include "../ChannelScopeSharedState.h"
 #include "MidiFileScan.h"
 
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -65,6 +67,7 @@ public:
     bool getToggleChannelMuted(int channelIndex) const override;
     void clearToggleChannelMutes() override;
     std::string takeStartupNotice() override;
+    std::shared_ptr<ChannelScopeSharedState> getChannelScopeSharedState() const override;
 
     const char* getName() const override { return "FluidSynth"; }
 
@@ -80,6 +83,9 @@ private:
     int currentTicksLocked();
     void resetChannelStateLocked();
     void noteChannelEventLocked(fluid_midi_event_t* event);
+    void resetChannelScopeLocked();
+    void alignScopeCursorLocked();
+    void appendScopeTapsLocked(int chunkFrames, int chunkOffset, int totalFrames);
     static int dispatchMidiEvent(void* data, fluid_midi_event_t* event);
 
     mutable std::mutex mutex;
@@ -119,6 +125,15 @@ private:
     std::atomic<bool> pinStop { false };
     std::thread pinThread;
     std::set<std::pair<int, int>> pinnedPresets;
+
+    std::shared_ptr<ChannelScopeSharedState> channelScopeState;
+    bool scopeCaptureEnabled = false;
+    bool scopeAligned = false;
+    int scopeWritePos = 0;
+    std::vector<float> scopeAppendFlat;
+    std::vector<float> scopePublishVu;
+    std::vector<float> scopeTapScratch;
+    uint64_t channelScopeSourceSerial = 0;
 
     std::array<bool, 16> channelMuted {};
     std::array<bool, 16> channelSeen {};
