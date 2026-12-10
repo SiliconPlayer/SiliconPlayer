@@ -759,7 +759,40 @@ std::shared_ptr<ChannelScopeSharedState> FluidSynthDecoder::getChannelScopeShare
     return channelScopeState;
 }
 
+int FluidSynthDecoder::getChannelScopeTextCapabilities() const {
+    return kScopeTextNote;
+}
+
+std::vector<int32_t> FluidSynthDecoder::getChannelScopeChordNotes(int channel) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (channel < 0 || channel >= kMidiChannels) return {};
+    const auto& notes = channelNotes[static_cast<size_t>(channel)];
+    return std::vector<int32_t>(notes.begin(), notes.end());
+}
+
+std::vector<int32_t> FluidSynthDecoder::getChannelScopeTextState(int maxChannels) {
+    std::lock_guard<std::mutex> lock(mutex);
+    constexpr int kStride = 10;
+    const int channels = std::min(std::max(maxChannels, 1), kMidiChannels);
+    std::vector<int32_t> flat(static_cast<size_t>(channels * kStride), -1);
+    for (int channel = 0; channel < channels; ++channel) {
+        const size_t base = static_cast<size_t>(channel * kStride);
+        const auto& notes = channelNotes[static_cast<size_t>(channel)];
+        const int note = notes.empty() ? -1 : notes.back();
+        flat[base + 0] = channel;
+        // Slot 1 carries key+1; the renderer treats <= 0 as no note.
+        flat[base + 1] = note >= 0 ? note + 1 : -1;
+        flat[base + 3] = 0;
+        flat[base + 5] = 0;
+        flat[base + 9] = note >= 0 ? 1 : 0;
+    }
+    return flat;
+}
+
 void FluidSynthDecoder::resetChannelScopeLocked() {
+    for (auto& notes : channelNotes) {
+        notes.clear();
+    }
     scopeWritePos = 0;
     if (channelScopeState) {
         channelScopeState->clear();
@@ -886,5 +919,18 @@ void FluidSynthDecoder::noteChannelEventLocked(fluid_midi_event_t* event) {
     const int type = fluid_midi_event_get_type(event);
     if (type == 0xC0 /* PROGRAM_CHANGE */) {
         channelProgram[static_cast<size_t>(channel)] = fluid_midi_event_get_program(event);
+    } else if (type == 0x90 /* NOTE_ON */ || type == 0x80 /* NOTE_OFF */) {
+        const int key = fluid_midi_event_get_key(event);
+        auto& notes = channelNotes[static_cast<size_t>(channel)];
+        const auto it = std::find(notes.begin(), notes.end(), key);
+        if (it != notes.end()) {
+            notes.erase(it);
+        }
+        if (type == 0x90 && fluid_midi_event_get_velocity(event) > 0) {
+            notes.push_back(key);
+        }
+    } else if (type == 0xB0 /* CONTROL_CHANGE */ &&
+               fluid_midi_event_get_control(event) == 123) {
+        channelNotes[static_cast<size_t>(channel)].clear();
     }
 }

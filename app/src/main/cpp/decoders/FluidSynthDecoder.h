@@ -68,6 +68,9 @@ public:
     void clearToggleChannelMutes() override;
     std::string takeStartupNotice() override;
     std::shared_ptr<ChannelScopeSharedState> getChannelScopeSharedState() const override;
+    int getChannelScopeTextCapabilities() const override;
+    std::vector<int32_t> getChannelScopeTextState(int maxChannels) override;
+    std::vector<int32_t> getChannelScopeChordNotes(int channel) override;
 
     const char* getName() const override { return "FluidSynth"; }
 
@@ -138,6 +141,8 @@ private:
     std::array<bool, 16> channelMuted {};
     std::array<bool, 16> channelSeen {};
     std::array<int, 16> channelProgram {};
+    // Active keys per channel in onset order; back() is the shown note.
+    std::array<std::vector<int>, 16> channelNotes {};
 };
 
 #endif //SILICONPLAYER_FLUIDSYNTHDECODER_H
