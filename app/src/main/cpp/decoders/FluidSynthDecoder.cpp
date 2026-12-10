@@ -539,7 +539,12 @@ int FluidSynthDecoder::getChannelCount() {
 }
 
 int FluidSynthDecoder::getDisplayChannelCount() {
-    return 2;
+    std::lock_guard<std::mutex> lock(mutex);
+    int used = 0;
+    for (int channel = 0; channel < kMidiChannels; ++channel) {
+        if ((scan.channelMask & (1u << channel)) != 0) ++used;
+    }
+    return used > 0 ? used : 2;
 }
 
 std::string FluidSynthDecoder::getTitle() {
