@@ -14,6 +14,15 @@ struct MidiTempoChange {
     int32_t usecPerQuarter = 500000;
 };
 
+// One program change with the effective bank resolved at that point, so the
+// decoder can preload the preset's samples ahead of the change.
+struct MidiProgramChange {
+    int64_t tick = 0;
+    int channel = 0;
+    int bank = 0;
+    int program = 0;
+};
+
 struct MidiFileScan {
     bool valid = false;
     bool riff = false;      // RIFF RMID wrapper
@@ -25,6 +34,7 @@ struct MidiFileScan {
     int64_t totalTicks = 0;
     uint16_t channelMask = 0;
     std::vector<MidiTempoChange> tempo;
+    std::vector<MidiProgramChange> programChanges;
     std::string trackName;
     std::string copyright;
     // Tick of the first "loopstart"/"loopend" marker pair, or -1 when absent.

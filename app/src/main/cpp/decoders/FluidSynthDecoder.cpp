@@ -3,11 +3,13 @@
 #define SP_LOG_MODULE "FluidSynthDecoder"
 #include "../SiliconLog.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <sys/stat.h>
 
 #include <fluidsynth.h>
 
@@ -91,6 +93,60 @@ bool parseFlag(const std::string& value, bool fallback) {
     return std::atoi(value.c_str()) != 0;
 }
 
+struct FontStamp {
+    int64_t size = -1;
+    int64_t mtimeNs = -1;
+    bool valid = false;
+};
+
+FontStamp stampFontFile(const std::string& path) {
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) return {};
+    const int64_t mtimeNs = static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000LL +
+                            static_cast<int64_t>(st.st_mtim.tv_nsec);
+    return {static_cast<int64_t>(st.st_size), mtimeNs, true};
+}
+
+// One synth kept alive across decoder instances: the engine builds a fresh
+// decoder per track, but a 100 MB SoundFont header parse should not repeat.
+struct SynthCacheEntry {
+    fluid_settings_t* settings = nullptr;
+    fluid_synth_t* synth = nullptr;
+    int fontId = -1;
+    std::string fontPath;
+    FontStamp stamp;
+    int sampleRate = 0;
+    int polyphony = 0;
+    int refs = 0;
+};
+
+std::mutex g_synthCacheMutex;
+SynthCacheEntry g_synthCache;
+
+bool buildSynth(int sampleRate, int polyphony, fluid_settings_t*& settingsOut,
+                fluid_synth_t*& synthOut) {
+    settingsOut = new_fluid_settings();
+    if (!settingsOut) return false;
+    fluid_settings_setnum(settingsOut, "synth.sample-rate", sampleRate);
+    fluid_settings_setint(settingsOut, "synth.polyphony", polyphony);
+    fluid_settings_setint(settingsOut, "synth.threadsafe-api", 0);
+    // Header-only sfload; samples arrive per preset (pinned ahead by the
+    // decoder's worker, or on selection as a fallback).
+    fluid_settings_setint(settingsOut, "synth.dynamic-sample-loading", 1);
+    // Keep our mute/CC state across seeks; the player restarts the file anyway.
+    fluid_settings_setint(settingsOut, "player.reset-synth", 0);
+    // Sample timing keeps the sequencer on the render clock; "system" would
+    // advance on wall time and break pause and offline export.
+    fluid_settings_setstr(settingsOut, "player.timing-source", "sample");
+    synthOut = new_fluid_synth(settingsOut);
+    if (!synthOut) {
+        delete_fluid_settings(settingsOut);
+        settingsOut = nullptr;
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 FluidSynthDecoder::FluidSynthDecoder() {
@@ -135,37 +191,15 @@ bool FluidSynthDecoder::open(const char* path) {
                 scan.totalTicks, std::numeric_limits<int>::max()));
     }
 
-    settings = new_fluid_settings();
-    if (!settings) {
+    if (!obtainSynthLocked()) {
+        LOGE("fluid synth creation failed");
         closeLocked();
         return false;
     }
-    fluid_settings_setnum(settings, "synth.sample-rate", renderRate);
-    fluid_settings_setint(settings, "synth.polyphony", polyphony);
-    fluid_settings_setint(settings, "synth.reverb.active", reverb ? 1 : 0);
-    fluid_settings_setint(settings, "synth.chorus.active", chorus ? 1 : 0);
-    fluid_settings_setnum(settings, "synth.gain", kDefaultGain * gainPercent / 100.0);
-    fluid_settings_setint(settings, "synth.threadsafe-api", 0);
-    // Keep our mute/CC state across seeks; the player restarts the file anyway.
-    fluid_settings_setint(settings, "player.reset-synth", 0);
-    // Sample timing keeps the sequencer on the render clock; "system" would
-    // advance on wall time and break pause and offline export.
-    fluid_settings_setstr(settings, "player.timing-source", "sample");
-
-    synth = new_fluid_synth(settings);
-    if (!synth) {
-        LOGE("new_fluid_synth failed");
-        closeLocked();
-        return false;
-    }
-
-    for (const auto& soundfont : soundfontPaths) {
-        if (fluid_synth_sfload(synth, soundfont.c_str(), 1) >= 0) {
-            loadedSoundfont = soundfont;
-            break;
-        }
-        LOGE("SoundFont rejected: %s", soundfont.c_str());
-    }
+    fluid_synth_system_reset(synth);
+    fluid_synth_set_gain(synth, static_cast<float>(kDefaultGain * gainPercent / 100.0));
+    fluid_synth_reverb_on(synth, -1, reverb ? 1 : 0);
+    fluid_synth_chorus_on(synth, -1, chorus ? 1 : 0);
     if (loadedSoundfont.empty()) {
         startupNotice = soundfontPaths.empty() ? kNoticeMissingSoundfont
                                                : kNoticeSoundfontFailed;
@@ -199,6 +233,15 @@ bool FluidSynthDecoder::open(const char* path) {
     pendingSeekTicks = -1;
     seekQueued = false;
     loopWrapPending = false;
+    playheadTicks.store(0);
+    pinStop.store(false);
+    if (soundfontId >= 0 && !scan.programChanges.empty()) {
+        try {
+            pinThread = std::thread(&FluidSynthDecoder::pinWorkerMain, this);
+        } catch (...) {
+            pinThread = {};
+        }
+    }
     LOGD("Opened %s (format %d, %d ticks, %.2fs)",
          path, scan.format, static_cast<int>(scan.totalTicks), duration);
     return true;
@@ -210,19 +253,13 @@ void FluidSynthDecoder::close() {
 }
 
 void FluidSynthDecoder::closeLocked() {
+    stopPinWorkerLocked();
     if (player) {
         fluid_player_stop(player);
         delete_fluid_player(player);
         player = nullptr;
     }
-    if (synth) {
-        delete_fluid_synth(synth);
-        synth = nullptr;
-    }
-    if (settings) {
-        delete_fluid_settings(settings);
-        settings = nullptr;
-    }
+    releaseSynthLocked();
     scan = MidiFileScan{};
     duration = 0.0;
     ended = false;
@@ -234,6 +271,130 @@ void FluidSynthDecoder::closeLocked() {
     loadedSoundfont.clear();
     startupNotice.clear();
     resetChannelStateLocked();
+}
+
+bool FluidSynthDecoder::obtainSynthLocked() {
+    {
+        std::lock_guard<std::mutex> cacheLock(g_synthCacheMutex);
+        SynthCacheEntry& cache = g_synthCache;
+        if (cache.synth && cache.fontId >= 0 && cache.sampleRate == renderRate &&
+            cache.polyphony == polyphony) {
+            const FontStamp stamp = stampFontFile(cache.fontPath);
+            const std::string* firstExisting = nullptr;
+            for (const auto& path : soundfontPaths) {
+                if (stampFontFile(path).valid) {
+                    firstExisting = &path;
+                    break;
+                }
+            }
+            if (stamp.valid && stamp.size == cache.stamp.size &&
+                stamp.mtimeNs == cache.stamp.mtimeNs && firstExisting &&
+                *firstExisting == cache.fontPath) {
+                cache.refs++;
+                settings = cache.settings;
+                synth = cache.synth;
+                soundfontId = cache.fontId;
+                loadedSoundfont = cache.fontPath;
+                synthFromCache = true;
+                return true;
+            }
+        }
+    }
+
+    fluid_settings_t* newSettings = nullptr;
+    fluid_synth_t* newSynth = nullptr;
+    if (!buildSynth(renderRate, polyphony, newSettings, newSynth)) return false;
+
+    int newFontId = -1;
+    std::string chosen;
+    FontStamp chosenStamp;
+    for (const auto& soundfont : soundfontPaths) {
+        const int id = fluid_synth_sfload(newSynth, soundfont.c_str(), 1);
+        if (id >= 0) {
+            newFontId = id;
+            chosen = soundfont;
+            chosenStamp = stampFontFile(soundfont);
+            break;
+        }
+        LOGE("SoundFont rejected: %s", soundfont.c_str());
+    }
+
+    settings = newSettings;
+    synth = newSynth;
+    soundfontId = newFontId;
+    loadedSoundfont = chosen;
+
+    if (newFontId >= 0) {
+        std::lock_guard<std::mutex> cacheLock(g_synthCacheMutex);
+        SynthCacheEntry& cache = g_synthCache;
+        if (!cache.synth || cache.refs == 0) {
+            if (cache.synth) {
+                delete_fluid_synth(cache.synth);
+                delete_fluid_settings(cache.settings);
+            }
+            cache.settings = newSettings;
+            cache.synth = newSynth;
+            cache.fontId = newFontId;
+            cache.fontPath = chosen;
+            cache.stamp = chosenStamp;
+            cache.sampleRate = renderRate;
+            cache.polyphony = polyphony;
+            cache.refs = 1;
+            synthFromCache = true;
+            return true;
+        }
+    }
+    synthOwned = true;
+    return true;
+}
+
+void FluidSynthDecoder::releaseSynthLocked() {
+    stopPinWorkerLocked();
+    if (synth && soundfontId >= 0) {
+        for (const auto& [bank, program] : pinnedPresets) {
+            fluid_synth_unpin_preset(synth, soundfontId, bank, program);
+        }
+    }
+    pinnedPresets.clear();
+    if (synth && synthFromCache) {
+        std::lock_guard<std::mutex> cacheLock(g_synthCacheMutex);
+        if (g_synthCache.synth == synth && g_synthCache.refs > 0) {
+            g_synthCache.refs--;
+        }
+    } else if (synth && synthOwned) {
+        delete_fluid_synth(synth);
+        delete_fluid_settings(settings);
+    }
+    synth = nullptr;
+    settings = nullptr;
+    soundfontId = -1;
+    synthFromCache = false;
+    synthOwned = false;
+}
+
+void FluidSynthDecoder::stopPinWorkerLocked() {
+    pinStop.store(true);
+    if (pinThread.joinable()) pinThread.join();
+}
+
+void FluidSynthDecoder::pinWorkerMain() {
+    fluid_synth_t* const synthLocal = synth;
+    const int fontId = soundfontId;
+    if (!synthLocal || fontId < 0) return;
+    const int64_t lookaheadTicks = std::max<int64_t>(scan.secondsToTicks(2.0), 0);
+    constexpr size_t kMaxPinnedPresets = 256;
+    while (!pinStop.load()) {
+        const int64_t horizon = playheadTicks.load() + lookaheadTicks;
+        for (const auto& change : scan.programChanges) {
+            if (change.tick > horizon) break;
+            const auto key = std::make_pair(change.bank, change.program);
+            if (pinnedPresets.size() >= kMaxPinnedPresets || !pinnedPresets.insert(key).second) {
+                continue;
+            }
+            fluid_synth_pin_preset(synthLocal, fontId, change.bank, change.program);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
 }
 
 void FluidSynthDecoder::resetChannelStateLocked() {
@@ -262,6 +423,7 @@ int FluidSynthDecoder::read(float* buffer, int numFrames) {
     if (seekQueued && !seekLandedLocked(ticks, numFrames)) {
         applyPendingSeekLocked();
     }
+    playheadTicks.store(pendingSeekTicks >= 0 ? pendingSeekTicks : ticks);
     if (repeatMode == 2) {
         // Seek back before the player can report the file as finished, so the
         // loop window never falls through to the engine's end-of-track path.

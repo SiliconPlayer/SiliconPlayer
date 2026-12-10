@@ -101,6 +101,8 @@ void scanTrack(
         MidiFileScan& scan) {
     int64_t tick = 0;
     uint8_t runningStatus = 0;
+    uint8_t bankMsb[16] = {};
+    uint8_t bankLsb[16] = {};
     while (pos < end) {
         int32_t delta = 0;
         if (!readVarLen(bytes, end, pos, delta)) break;
@@ -121,6 +123,14 @@ void scanTrack(
             const uint8_t kind = status & 0xF0;
             const size_t payload = (kind == 0xC0 || kind == 0xD0) ? 1 : 2;
             if (pos + payload > end) break;
+            const int channel = status & 0x0F;
+            if (kind == 0xB0) {
+                if (bytes[pos] == 0) bankMsb[channel] = bytes[pos + 1];
+                else if (bytes[pos] == 32) bankLsb[channel] = bytes[pos + 1];
+            } else if (kind == 0xC0) {
+                scan.programChanges.push_back(
+                        {tick, channel, bankMsb[channel] * 128 + bankLsb[channel], bytes[pos]});
+            }
             pos += payload;
             continue;
         }
@@ -180,6 +190,10 @@ void MidiFileScan::finish() {
                                                     const MidiTempoChange& b) {
         return a.tick < b.tick;
     });
+    std::stable_sort(programChanges.begin(), programChanges.end(),
+                     [](const MidiProgramChange& a, const MidiProgramChange& b) {
+                         return a.tick < b.tick;
+                     });
     tempo.erase(std::remove_if(tempo.begin(), tempo.end(),
                                [](const MidiTempoChange& change) {
                                    return change.tick < 0 || change.usecPerQuarter <= 0;

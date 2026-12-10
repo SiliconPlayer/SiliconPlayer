@@ -5,9 +5,13 @@
 #include "MidiFileScan.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <set>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <fluidsynth/types.h>
@@ -66,6 +70,10 @@ public:
 
 private:
     void closeLocked();
+    bool obtainSynthLocked();
+    void releaseSynthLocked();
+    void stopPinWorkerLocked();
+    void pinWorkerMain();
     void applyPendingSeekLocked();
     bool seekLandedLocked(int ticks, int numFrames);
     void jumpToTicksLocked(int ticks);
@@ -101,6 +109,16 @@ private:
     bool chorus = true;
     std::vector<std::string> soundfontPaths;
     std::string loadedSoundfont;
+    int soundfontId = -1;
+    bool synthFromCache = false;
+    bool synthOwned = false;
+
+    // Worker pins presets ahead of their program change so dynamic sample
+    // loading never stalls a render block; playheadTicks is the driver.
+    std::atomic<int64_t> playheadTicks { 0 };
+    std::atomic<bool> pinStop { false };
+    std::thread pinThread;
+    std::set<std::pair<int, int>> pinnedPresets;
 
     std::array<bool, 16> channelMuted {};
     std::array<bool, 16> channelSeen {};
