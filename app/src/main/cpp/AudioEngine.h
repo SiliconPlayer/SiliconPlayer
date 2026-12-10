@@ -74,6 +74,9 @@ public:
     bool consumeNaturalEndEvent();
     bool consumeTransportErrorEvent();
     bool consumeDecoderFallbackEvent(std::string& unavailable, std::string& fallback);
+    // One-shot advisory from the decoder that just opened (see
+    // AudioDecoder::takeStartupNotice).
+    bool consumeDecoderNoticeEvent(std::string& kind, std::string& decoderName);
     std::string getTitle();
     std::string getArtist();
     std::string getComposer();
@@ -545,6 +548,12 @@ private:
     std::string fallbackDecoderName;
     void clearDecoderFallbackEvent();
     void noteDecoderFallback(const std::string& unavailable, const std::string& fallback);
+    void clearDecoderNoticeEvent();
+    void noteDecoderNotice(const std::string& kind, const std::string& decoderName);
+    std::mutex decoderNoticeMutex;
+    bool decoderNoticePending = false;
+    std::string decoderNoticeKind;
+    std::string decoderNoticeDecoderName;
     std::atomic<int64_t> transportStallStartNs { 0 };
     static constexpr int64_t kTransportStallTimeoutNs = 15'000'000'000;
     void clearTransportStallState() {

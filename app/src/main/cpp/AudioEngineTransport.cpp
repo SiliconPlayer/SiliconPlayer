@@ -476,6 +476,7 @@ void AudioEngine::setUrl(const char* url, const char* forcedDecoder) {
     const uint64_t myGeneration = loadGeneration.fetch_add(1, std::memory_order_relaxed) + 1;
     clearTransportStallState();
     clearDecoderFallbackEvent();
+    clearDecoderNoticeEvent();
     decoderOpenCount.fetch_add(1, std::memory_order_release);
     {
         std::lock_guard<std::mutex> abortLock(openAbortMutex);
@@ -650,6 +651,9 @@ void AudioEngine::setUrl(const char* url, const char* forcedDecoder) {
             for (const auto& [name, value] : optionsIt->second) {
                 decoder->setOption(name.c_str(), value.c_str());
             }
+        }
+        if (const std::string notice = decoder->takeStartupNotice(); !notice.empty()) {
+            noteDecoderNotice(notice, decoder->getName());
         }
         cachedDurationSeconds.store(decoder->getDuration());
         refreshMetadataCacheLocked();

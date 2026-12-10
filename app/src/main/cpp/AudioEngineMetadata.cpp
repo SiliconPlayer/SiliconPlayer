@@ -188,6 +188,36 @@ bool AudioEngine::consumeTransportErrorEvent() {
     return transportErrorPending.exchange(false);
 }
 
+void AudioEngine::clearDecoderNoticeEvent() {
+    std::lock_guard<std::mutex> lock(decoderNoticeMutex);
+    decoderNoticePending = false;
+    decoderNoticeKind.clear();
+    decoderNoticeDecoderName.clear();
+}
+
+void AudioEngine::noteDecoderNotice(const std::string& kind, const std::string& decoderName) {
+    if (kind.empty()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(decoderNoticeMutex);
+    decoderNoticePending = true;
+    decoderNoticeKind = kind;
+    decoderNoticeDecoderName = decoderName;
+}
+
+bool AudioEngine::consumeDecoderNoticeEvent(std::string& kind, std::string& decoderName) {
+    std::lock_guard<std::mutex> lock(decoderNoticeMutex);
+    if (!decoderNoticePending) {
+        return false;
+    }
+    decoderNoticePending = false;
+    kind = decoderNoticeKind;
+    decoderNoticeKind.clear();
+    decoderName = decoderNoticeDecoderName;
+    decoderNoticeDecoderName.clear();
+    return true;
+}
+
 void AudioEngine::clearDecoderFallbackEvent() {
     std::lock_guard<std::mutex> lock(decoderFallbackMutex);
     decoderFallbackPending = false;

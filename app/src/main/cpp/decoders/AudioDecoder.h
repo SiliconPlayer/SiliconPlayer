@@ -37,6 +37,9 @@ public:
     // Lets a stalled open fail fast when the engine moves on (stop or a
     // superseding load). Checked from blocking IO; default ignores it.
     virtual void setOpenAbortFlag(std::atomic<bool>* /*flag*/) {}
+    // One-shot advisory raised by open() and consumed by the engine after a
+    // successful load, e.g. a core that opened but cannot make sound yet.
+    virtual std::string takeStartupNotice() { return {}; }
 
     // Reads interleaved float samples into buffer. Returns number of frames read.
     // buffer size must be at least numFrames * getChannelCount()
