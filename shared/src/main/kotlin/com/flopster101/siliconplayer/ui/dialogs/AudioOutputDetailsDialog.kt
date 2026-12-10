@@ -309,7 +309,7 @@ internal fun AudioOutputDetailsDialog(
         if (channelCount > 0) parts.add("$channelCount ch")
         val cleanBitDepth = bitDepthLabel.trim().takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
         if (cleanBitDepth != null) {
-            parts.add(if (cleanBitDepth.contains("bit", ignoreCase = true)) cleanBitDepth else "$cleanBitDepth-bit")
+            parts.add(if (cleanBitDepth.all { it.isDigit() }) "$cleanBitDepth-bit" else cleanBitDepth)
         }
         if (hasNativeRate && trackBitrate > 0L) {
             val formattedBitrate = formatBitrateForInspector(trackBitrate, isTrackVbr)
