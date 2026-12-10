@@ -267,6 +267,8 @@ bool scanMidiFile(const std::vector<uint8_t>& input, MidiFileScan& out) {
         const int ticksPerFrame = division & 0xFF;
         if (fps <= 0 || ticksPerFrame <= 0) return false;
         out.smpte = true;
+        out.smpteFps = fps;
+        out.smpteTicksPerFrame = ticksPerFrame;
         out.smpteTickSeconds = 1.0 / (static_cast<double>(fps) * ticksPerFrame);
         out.division = fps * ticksPerFrame;
     } else {

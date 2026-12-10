@@ -606,6 +606,34 @@ std::string FluidSynthDecoder::getCoreStringInfo(const char* name) {
         const std::string container = scan.riff ? "RIFF RMID" : "Standard MIDI File";
         return container + " (format " + std::to_string(scan.format) + ")";
     }
+    if (std::strcmp(name, "divisionLabel") == 0) {
+        if (!scan.valid) return "";
+        if (scan.smpte) {
+            return std::to_string(scan.smpteFps) + " fps, " +
+                   std::to_string(scan.smpteTicksPerFrame) + " ticks/frame";
+        }
+        return std::to_string(scan.division) + " ppq";
+    }
+    if (std::strcmp(name, "channelsUsed") == 0) {
+        std::string used;
+        for (int channel = 0; channel < kMidiChannels; ++channel) {
+            if ((scan.channelMask & (1u << channel)) == 0) continue;
+            if (!used.empty()) used += ", ";
+            used += std::to_string(channel + 1);
+        }
+        return used;
+    }
+    if (std::strcmp(name, "loopInfo") == 0) {
+        if (!scan.valid || scan.loopStartTick < 0 ||
+            scan.loopEndTick <= scan.loopStartTick) {
+            return "";
+        }
+        char buffer[48];
+        std::snprintf(buffer, sizeof(buffer), "%.2fs - %.2fs",
+                      scan.ticksToSeconds(scan.loopStartTick),
+                      scan.ticksToSeconds(scan.loopEndTick));
+        return buffer;
+    }
     if (std::strcmp(name, "soundfont") == 0) {
         const size_t slash = loadedSoundfont.find_last_of('/');
         return slash == std::string::npos ? loadedSoundfont

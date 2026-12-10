@@ -142,6 +142,15 @@ internal data class NezplugppMetadata(
     val subtuneInfo: String = ""
 )
 
+internal data class FluidsynthMetadata(
+    val format: String = "",
+    val soundfont: String = "",
+    val division: String = "",
+    val channelsUsed: String = "",
+    val loopInfo: String = "",
+    val tracks: Int = 0
+)
+
 internal data class ViogsfMetadata(
     val gameName: String = "",
     val copyright: String = "",
@@ -320,7 +329,8 @@ internal data class TrackInfoLiveMetadata(
     val klystrack: KlystrackMetadata = KlystrackMetadata(),
     val dnfamitracker: DnfamitrackerMetadata = DnfamitrackerMetadata(),
     val furnace: FurnaceMetadata = FurnaceMetadata(),
-    val uade: UadeMetadata = UadeMetadata()
+    val uade: UadeMetadata = UadeMetadata(),
+    val fluidsynth: FluidsynthMetadata = FluidsynthMetadata()
 )
 
 //Detects polls that lost the decoder lock and came back entirely blank
@@ -573,6 +583,17 @@ private fun queryTrackInfoLiveMetadata(decoderName: String?): TrackInfoLiveMetad
                 format = NativeBridge.getNezplugppFormat(),
                 songVoices = NativeBridge.getNezplugppSongVoices(),
                 subtuneInfo = NativeBridge.getNezplugppSubtuneInfo()
+            )
+        )
+
+        decoderName.equals(DecoderNames.FLUID_SYNTH, ignoreCase = true) -> common.copy(
+            fluidsynth = FluidsynthMetadata(
+                format = NativeBridge.getFluidsynthFormat(),
+                soundfont = NativeBridge.getFluidsynthSoundfont(),
+                division = NativeBridge.getFluidsynthDivision(),
+                channelsUsed = NativeBridge.getFluidsynthChannelsUsed(),
+                loopInfo = NativeBridge.getFluidsynthLoopInfo(),
+                tracks = NativeBridge.getFluidsynthTracks()
             )
         )
 

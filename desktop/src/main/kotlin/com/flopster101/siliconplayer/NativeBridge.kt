@@ -329,6 +329,12 @@ object NativeBridge {
     external fun getNezplugppFormat(): String
     external fun getNezplugppSongVoices(): String
     external fun getNezplugppSubtuneInfo(): String
+    external fun getFluidsynthFormat(): String
+    external fun getFluidsynthSoundfont(): String
+    external fun getFluidsynthDivision(): String
+    external fun getFluidsynthChannelsUsed(): String
+    external fun getFluidsynthLoopInfo(): String
+    external fun getFluidsynthTracks(): Int
     external fun getSidFormatName(): String
     external fun getSidClockName(): String
     external fun getSidSpeedName(): String

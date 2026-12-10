@@ -196,6 +196,16 @@ internal fun TrackInfoCoreSections(
             if (metadata.nezplugpp.detail.isNotBlank()) TrackInfoDetailsRow("Detail", metadata.nezplugpp.detail)
         }
 
+        decoderName.equals(DecoderNames.FLUID_SYNTH, ignoreCase = true) -> {
+            TrackInfoSectionHeader(DecoderNames.FLUID_SYNTH)
+            if (metadata.fluidsynth.format.isNotBlank()) TrackInfoDetailsRow("Format", metadata.fluidsynth.format)
+            TrackInfoDetailsRow("SoundFont", metadata.fluidsynth.soundfont.ifBlank { "None loaded" })
+            if (metadata.fluidsynth.tracks > 0) TrackInfoDetailsRow("Tracks", metadata.fluidsynth.tracks.toString())
+            if (metadata.fluidsynth.channelsUsed.isNotBlank()) TrackInfoDetailsRow("Channels used", metadata.fluidsynth.channelsUsed)
+            if (metadata.fluidsynth.division.isNotBlank()) TrackInfoDetailsRow("Division", metadata.fluidsynth.division)
+            if (metadata.fluidsynth.loopInfo.isNotBlank()) TrackInfoDetailsRow("Loop", metadata.fluidsynth.loopInfo)
+        }
+
         decoderName.equals(DecoderNames.VIOGSF, ignoreCase = true) -> {
             TrackInfoSectionHeader(DecoderNames.VIOGSF)
             if (metadata.viogsf.gameName.isNotBlank()) TrackInfoDetailsRow("Game", metadata.viogsf.gameName)

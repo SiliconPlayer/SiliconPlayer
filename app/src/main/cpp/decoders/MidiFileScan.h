@@ -31,6 +31,8 @@ struct MidiFileScan {
     int division = 0;       // ticks per quarter, or fps * ticksPerFrame when smpte
     bool smpte = false;
     double smpteTickSeconds = 0.0;
+    int smpteFps = 0;
+    int smpteTicksPerFrame = 0;
     int64_t totalTicks = 0;
     uint16_t channelMask = 0;
     std::vector<MidiTempoChange> tempo;

@@ -240,6 +240,12 @@ public:
     std::string getNezplugppFormat();
     std::string getNezplugppSongVoices();
     std::string getNezplugppSubtuneInfo();
+    std::string getFluidsynthFormat();
+    std::string getFluidsynthSoundfont();
+    std::string getFluidsynthDivision();
+    std::string getFluidsynthChannelsUsed();
+    std::string getFluidsynthLoopInfo();
+    int getFluidsynthTracks();
     std::string getSidFormatName();
     std::string getSidClockName();
     std::string getSidSpeedName();

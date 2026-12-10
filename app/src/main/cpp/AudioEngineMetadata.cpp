@@ -698,6 +698,30 @@ std::string AudioEngine::getOpenMptSampleNames() {
     return getCachedCoreString("getOpenMptSampleNames", "sampleNames");
 }
 
+std::string AudioEngine::getFluidsynthFormat() {
+    return getCachedCoreString("getFluidsynthFormat", "formatName");
+}
+
+std::string AudioEngine::getFluidsynthSoundfont() {
+    return getCachedCoreString("getFluidsynthSoundfont", "soundfont");
+}
+
+std::string AudioEngine::getFluidsynthDivision() {
+    return getCachedCoreString("getFluidsynthDivision", "divisionLabel");
+}
+
+std::string AudioEngine::getFluidsynthChannelsUsed() {
+    return getCachedCoreString("getFluidsynthChannelsUsed", "channelsUsed");
+}
+
+std::string AudioEngine::getFluidsynthLoopInfo() {
+    return getCachedCoreString("getFluidsynthLoopInfo", "loopInfo");
+}
+
+int AudioEngine::getFluidsynthTracks() {
+    return getCachedCoreInt("getFluidsynthTracks", "tracks", 0);
+}
+
 std::string AudioEngine::getXmpInstrumentNames() {
     return getCachedCoreString("getXmpInstrumentNames", "instrumentNames");
 }
