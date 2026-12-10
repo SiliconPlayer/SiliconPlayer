@@ -820,6 +820,131 @@ build_vio2sf() {
 }
 
 # -----------------------------------------------------------------------------
+# Function: Build libsndfile (SF3 Vorbis samples)
+# -----------------------------------------------------------------------------
+# Furnace vendors libsndfile 1.2.2 and links it statically into libfurnace, so
+# nothing reaches the prebuilts. FluidSynth needs it as a shared library to
+# decode SF3 SoundFonts, with the vendored Ogg/Vorbis baked in.
+build_libsndfile() {
+    local ABI=$1
+    local VENDORED="$ABSOLUTE_PATH/furnace/extern"
+    local PROJECT_PATH="$VENDORED/libsndfile-modified"
+    local INSTALL_DIR="$ABSOLUTE_PATH/../app/src/main/cpp/prebuilt/$ABI"
+    local BUILD_ROOT="$ABSOLUTE_PATH/furnace/build_libsndfile_${ABI}"
+    local PREFIX="$BUILD_ROOT/prefix"
+
+    if [ ! -d "$PROJECT_PATH" ]; then
+        echo "libsndfile source not found at $PROJECT_PATH (skipping)."
+        return 0
+    fi
+    if [ ! -d "$VENDORED/libogg" ] || [ ! -d "$VENDORED/libvorbis" ]; then
+        echo "Vendored Ogg/Vorbis missing next to libsndfile (skipping)."
+        return 0
+    fi
+    if [ "$FORCE_CLEAN" -ne 1 ] && [ -f "$INSTALL_DIR/lib/libsndfile.so" ]; then
+        echo "libsndfile already built for $ABI -> skipping"
+        return 0
+    fi
+
+    echo "Building libsndfile for $ABI..."
+    rm -rf "$BUILD_ROOT"
+    mkdir -p "$PREFIX" "$INSTALL_DIR/lib" "$INSTALL_DIR/include"
+
+    # The toolchain pins find_* to the NDK sysroot; prefix-relative find_package
+    # calls for the vendored codecs need to see our scratch prefix too.
+    local TOOLCHAIN=(-DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+                     -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+                     -DANDROID_ABI="$ABI"
+                     -DANDROID_PLATFORM="android-$ANDROID_API"
+                     -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH
+                     -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH)
+
+    cmake -Wno-dev -S "$VENDORED/libogg" -B "$BUILD_ROOT/ogg" "${TOOLCHAIN[@]}" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DINSTALL_DOCS=OFF \
+        -DCMAKE_C_FLAGS="$DEP_OPT_FLAGS" -DCMAKE_C_FLAGS_RELEASE="$DEP_OPT_FLAGS -DNDEBUG" \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" || return 1
+    cmake --build "$BUILD_ROOT/ogg" -j"$NPROC" || return 1
+    cmake --install "$BUILD_ROOT/ogg" || return 1
+
+    cmake -Wno-dev -S "$VENDORED/libvorbis" -B "$BUILD_ROOT/vorbis" "${TOOLCHAIN[@]}" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
+        -DCMAKE_PREFIX_PATH="$PREFIX" -DOGG_ROOT="$PREFIX" \
+        -DCMAKE_C_FLAGS="$DEP_OPT_FLAGS" -DCMAKE_C_FLAGS_RELEASE="$DEP_OPT_FLAGS -DNDEBUG" \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" || return 1
+    cmake --build "$BUILD_ROOT/vorbis" -j"$NPROC" || return 1
+    # Furnace's vendored libvorbis comments out its .pc generation but still
+    # installs those files, so stage the artifacts by hand instead.
+    mkdir -p "$PREFIX/lib" "$PREFIX/include"
+    for archive in libvorbis libvorbisenc; do
+        local built
+        built="$(find "$BUILD_ROOT/vorbis" -name "${archive}.a" | head -n 1)"
+        if [ -z "$built" ]; then
+            echo "Error: ${archive}.a not found after build."
+            return 1
+        fi
+        cp "$built" "$PREFIX/lib/"
+    done
+    cp -r "$VENDORED/libvorbis/include/vorbis" "$PREFIX/include/" || return 1
+
+    # libsndfile ties FLAC/Vorbis/Opus to one flag, so all three vendored
+    # codecs are built (statically) to get SF3's Vorbis samples.
+    cmake -Wno-dev -S "$VENDORED/flac" -B "$BUILD_ROOT/flac" "${TOOLCHAIN[@]}" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DBUILD_CXXLIBS=OFF \
+        -DBUILD_PROGRAMS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_DOCS=OFF \
+        -DINSTALL_MANPAGES=OFF -DWITH_OGG=OFF \
+        -DCMAKE_C_FLAGS="$DEP_OPT_FLAGS" -DCMAKE_C_FLAGS_RELEASE="$DEP_OPT_FLAGS -DNDEBUG" \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" || return 1
+    cmake --build "$BUILD_ROOT/flac" -j"$NPROC" --target FLAC || return 1
+    cmake --install "$BUILD_ROOT/flac" || return 1
+
+    cmake -Wno-dev -S "$VENDORED/opus" -B "$BUILD_ROOT/opus" "${TOOLCHAIN[@]}" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_TESTING=OFF -DOPUS_BUILD_PROGRAMS=OFF \
+        -DOPUS_BUILD_SHARED_LIBRARY=OFF \
+        -DCMAKE_C_FLAGS="$DEP_OPT_FLAGS -DFLOAT_APPROX" \
+        -DCMAKE_C_FLAGS_RELEASE="$DEP_OPT_FLAGS -DFLOAT_APPROX -DNDEBUG" \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" || return 1
+    cmake --build "$BUILD_ROOT/opus" -j"$NPROC" || return 1
+    cmake --install "$BUILD_ROOT/opus" || return 1
+
+    cmake -Wno-dev -S "$PROJECT_PATH" -B "$BUILD_ROOT/sndfile" "${TOOLCHAIN[@]}" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DBUILD_PROGRAMS=OFF \
+        -DENABLE_EXTERNAL_LIBS=ON -DENABLE_MPEG=OFF \
+        -DCMAKE_DISABLE_FIND_PACKAGE_mp3lame=ON \
+        -DCMAKE_DISABLE_FIND_PACKAGE_mpg123=ON \
+        -DFLAC_ROOT="$PREFIX" \
+        -DFLAC_INCLUDE_DIR="$PREFIX/include" \
+        -DFLAC_LIBRARY="$PREFIX/lib/libFLAC.a" \
+        -DOPUS_INCLUDE_DIR="$PREFIX/include" \
+        -DOPUS_LIBRARY="$PREFIX/lib/libopus.a" \
+        -DCMAKE_PREFIX_PATH="$PREFIX" \
+        -DVorbis_ROOT="$PREFIX" \
+        -DVorbis_Vorbis_INCLUDE_DIR="$PREFIX/include" \
+        -DVorbis_Vorbis_LIBRARY="$PREFIX/lib/libvorbis.a" \
+        -DVorbis_Enc_INCLUDE_DIR="$PREFIX/include" \
+        -DVorbis_Enc_LIBRARY="$PREFIX/lib/libvorbisenc.a" \
+        -DOGG_INCLUDE_DIR="$PREFIX/include" \
+        -DOGG_LIBRARY="$PREFIX/lib/libogg.a" \
+        -DCMAKE_C_FLAGS="$DEP_OPT_FLAGS" -DCMAKE_C_FLAGS_RELEASE="$DEP_OPT_FLAGS -DNDEBUG" \
+        -DCMAKE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+        -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+        -DCMAKE_INSTALL_PREFIX="$INSTALL_DIR" || return 1
+    cmake --build "$BUILD_ROOT/sndfile" -j"$NPROC" || return 1
+    cmake --install "$BUILD_ROOT/sndfile" || return 1
+
+    if [ ! -f "$INSTALL_DIR/lib/libsndfile.so" ]; then
+        echo "Error: libsndfile.so not found after build."
+        return 1
+    fi
+    rm -rf "$PREFIX"
+    echo "libsndfile built for $ABI."
+}
+
+# -----------------------------------------------------------------------------
 # Function: Build FluidSynth
 # -----------------------------------------------------------------------------
 build_fluidsynth() {
@@ -860,7 +985,7 @@ build_fluidsynth() {
         -Denable-jack=OFF \
         -Denable-ladspa=OFF \
         -Denable-libinstpatch=OFF \
-        -Denable-libsndfile=OFF \
+        -Denable-libsndfile=ON \
         -Denable-midishare=OFF \
         -Denable-network=OFF \
         -Denable-oss=OFF \
@@ -876,6 +1001,8 @@ build_fluidsynth() {
         -Denable-openmp=OFF \
         -Denable-native-dls=OFF \
         -Denable-limiter=OFF \
+        -DCMAKE_PREFIX_PATH="$INSTALL_DIR" \
+        -DSndFile_DIR="$INSTALL_DIR/lib/cmake/SndFile" \
         -DCMAKE_INSTALL_PREFIX="$INSTALL_DIR"
 
     cmake --build "$BUILD_DIR" --target libfluidsynth -j"$NPROC"
@@ -3037,6 +3164,7 @@ clean_target_artifacts() {
             psflib)          PROJ="$ABSOLUTE_PATH/psflib" ;;
             vio2sf)          PROJ="$ABSOLUTE_PATH/2sf/vio2sf/src/vio2sf" ;;
             fluidsynth)      PROJ="$ABSOLUTE_PATH/fluidsynth"; CMAKE=1 ;;
+            libsndfile|sndfile) PROJ="$ABSOLUTE_PATH/furnace/extern/libsndfile-modified"; CMAKE=1 ;;
             sc68)            PROJ="$ABSOLUTE_PATH/sc68" ;;
             libbinio)        PROJ="$ABSOLUTE_PATH/libbinio"; CMAKE=1 ;;
             adplug)          PROJ="$ABSOLUTE_PATH/adplug"; CMAKE=1 ;;
@@ -3133,6 +3261,7 @@ clean_target_artifacts() {
                 psflib)    rm -f "$inst/lib/libpsflib.so" 2>/dev/null || true; rm -rf "$inst/include/psflib" 2>/dev/null || true ;;
                 vio2sf)    rm -f "$inst/lib/libvio2sf.so" 2>/dev/null || true; rm -rf "$inst/include/vio2sf" 2>/dev/null || true ;;
                 fluidsynth) rm -f "$inst/lib/libfluidsynth.so" 2>/dev/null || true; rm -rf "$inst/include/fluidsynth" 2>/dev/null || true ;;
+                libsndfile|sndfile) rm -f "$inst/lib/libsndfile.so"* 2>/dev/null || true; rm -f "$inst/include/sndfile.h" 2>/dev/null || true ;;
                 sc68)      rm -f "$inst/lib/libsc68.so" "$inst/lib/libfile68.so" "$inst/lib/libunice68.so" 2>/dev/null || true; rm -rf "$inst/include/sc68" "$inst/include/file68" "$inst/include/unice68" 2>/dev/null || true; rm -f "$inst/lib/.sc68_build_stamp" 2>/dev/null || true ;;
                 libbinio)  rm -f "$inst/lib/libbinio.so" 2>/dev/null || true; rm -rf "$inst/include/libbinio" 2>/dev/null || true ;;
                 adplug)    rm -f "$inst/lib/libadplug.so" 2>/dev/null || true; rm -rf "$inst/include/adplug" 2>/dev/null || true ;;
@@ -3346,6 +3475,10 @@ for ABI in "${ABIS[@]}"; do
 
     if target_has_lib "vio2sf"; then
         build_vio2sf "$ABI"
+    fi
+
+    if target_has_lib "libsndfile"; then
+        build_libsndfile "$ABI"
     fi
 
     if target_has_lib "fluidsynth"; then

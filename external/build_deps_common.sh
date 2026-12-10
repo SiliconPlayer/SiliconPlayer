@@ -26,6 +26,7 @@ ALL_DEPENDENCY_LIBS=(
     psflib
     vio2sf
     fluidsynth
+    libsndfile
     sc68
     libbinio
     adplug
@@ -347,6 +348,9 @@ normalize_lib_name() {
             ;;
         fluid|fluidsynth|libfluidsynth)
             echo "fluidsynth"
+            ;;
+        libsndfile|sndfile)
+            echo "libsndfile"
             ;;
         sc68|libsc68)
             echo "sc68"
