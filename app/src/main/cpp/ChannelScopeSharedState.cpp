@@ -139,25 +139,24 @@ void ChannelScopeSharedState::getProcessedSamples(
             outFlat.clear();
             return;
         }
-        const int windowSamples = std::min(requestedSamples, capacity);
-        const int maxDelay = std::max(0,
-                std::min(pubFilled, kMaxSamples) - windowSamples);
+        // Requested-length rows even in warm-up: flat size implies channels.
+        const int maxDelay = std::max(0, capacity - std::min(requestedSamples, capacity));
         const int clampedDelay = std::clamp(presentationDelayFrames, 0, maxDelay);
 
         // Anchor the window end on the modular write position, not the filled
         // count: once the ring saturates, capacity stops advancing while
         // pubWritePos keeps sliding with decodes. In the warm-up phase they
         // are equal, so one anchor covers both.
-        const int span = std::min(windowSamples,
+        const int span = std::min(requestedSamples,
                 std::max(0, capacity - clampedDelay));
-        const int copyStart = windowSamples - span;
+        const int copyStart = requestedSamples - span;
         const int endPos = ((pubWritePos - clampedDelay) % kMaxSamples + kMaxSamples) % kMaxSamples;
         const int idx0 = (endPos - span + kMaxSamples) % kMaxSamples;
         outFlat.assign(
-                static_cast<size_t>(availableChannels) * static_cast<size_t>(windowSamples), 0.0f);
+                static_cast<size_t>(availableChannels) * static_cast<size_t>(requestedSamples), 0.0f);
         for (int channel = 0; channel < availableChannels; ++channel) {
             const float* src = pubRaw.data() + static_cast<size_t>(channel) * static_cast<size_t>(kMaxSamples);
-            float* dst = outFlat.data() + static_cast<size_t>(channel) * static_cast<size_t>(windowSamples);
+            float* dst = outFlat.data() + static_cast<size_t>(channel) * static_cast<size_t>(requestedSamples);
             // Zeros prefix while history is shorter than the window.
             const int first = std::min(span, kMaxSamples - idx0);
             if (span > 0) {
