@@ -19,7 +19,7 @@ const val SCOPE_TEXT_BULLET_RADIUS_RATIO = 0.23f
 const val SCOPE_TEXT_BULLET_RAISE_RATIO = 0.25f
 
 // Wire format of the packed channel text states; mirrors NativeBridge on both platforms.
-internal const val CHANNEL_SCOPE_TEXT_STATE_STRIDE_SHARED = 10
+internal const val CHANNEL_SCOPE_TEXT_STATE_STRIDE_SHARED = 18
 
 fun parseChannelScopeTextStates(flat: IntArray): List<ChannelScopeChannelTextState> {
     val stride = CHANNEL_SCOPE_TEXT_STATE_STRIDE_SHARED
@@ -38,7 +38,10 @@ fun parseChannelScopeTextStates(flat: IntArray): List<ChannelScopeChannelTextSta
             effectSecondaryParam = flat.getOrElse(base + 6) { -1 },
             instrumentIndex = flat.getOrElse(base + 7) { -1 },
             sampleIndex = flat.getOrElse(base + 8) { -1 },
-            flags = flat.getOrElse(base + 9) { 0 }
+            flags = flat.getOrElse(base + 9) { 0 },
+            extraNotes = (10 until 18).mapNotNull { slot ->
+                flat.getOrElse(base + slot) { -1 }.takeIf { it > 0 }
+            }
         )
     }
 }

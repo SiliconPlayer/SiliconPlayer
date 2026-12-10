@@ -1244,7 +1244,26 @@ std::vector<int32_t> AudioEngine::getChannelScopeTextState(int maxChannels) {
     std::unique_lock<std::mutex> lock(decoderMutex, std::try_to_lock);
     if (!lock.owns_lock() || !decoder) return {};
     if (decoder->getChannelScopeTextCapabilities() == 0) return {};
-    return decoder->getChannelScopeTextState(maxChannels);
+    constexpr int kDecoderStride = 10;
+    constexpr int kExpandedStride = 18;
+    const std::vector<int32_t> flat = decoder->getChannelScopeTextState(maxChannels);
+    if (flat.empty() || flat.size() % kDecoderStride != 0) return flat;
+    const size_t channels = flat.size() / kDecoderStride;
+    std::vector<int32_t> expanded(channels * kExpandedStride, -1);
+    for (size_t channel = 0; channel < channels; ++channel) {
+        const int32_t* src = flat.data() + channel * kDecoderStride;
+        int32_t* dst = expanded.data() + channel * kExpandedStride;
+        std::copy_n(src, kDecoderStride, dst);
+        std::vector<int32_t> chord = decoder->getChannelScopeChordNotes(static_cast<int>(channel));
+        std::sort(chord.begin(), chord.end());
+        int extra = 0;
+        for (const int32_t key : chord) {
+            if (extra >= kExpandedStride - kDecoderStride || key == src[1] - 1) continue;
+            dst[kDecoderStride + extra] = key + 1;
+            ++extra;
+        }
+    }
+    return expanded;
 }
 
 std::vector<std::string> AudioEngine::getDecoderToggleChannelNames() {

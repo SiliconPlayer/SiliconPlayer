@@ -99,7 +99,9 @@ public:
     static constexpr const char* kFeatureChannelScope = "channel_scope";
     // Channel-scope text capability bits for getChannelScopeTextCapabilities().
     // Text slots: 0 channel, 1 note, 2 volume, 3/4 effect primary, 5/6 effect
-    // secondary, 7 instrument, 8 sample, 9 flags. VOLUME is the explicit volume
+    // secondary, 7 instrument, 8 sample, 9 flags, 10..17 extra chord notes
+    // (key+1, ascending, primary excluded; engine expands decoder stride 10).
+    // VOLUME is the explicit volume
     // command or column value written in the pattern row; live amplitude,
     // envelope output and meter levels are not volume.
     static constexpr int kScopeTextNote = 1 << 0;
@@ -115,6 +117,8 @@ public:
     // Flat per-channel state payload for channel-scope text overlays.
     // Stride/field semantics are defined on the app side.
     virtual std::vector<int32_t> getChannelScopeTextState(int /*maxChannels*/) { return {}; }
+    // All active MIDI keys on a channel, ascending; empty for monophonic cores.
+    virtual std::vector<int32_t> getChannelScopeChordNotes(int /*channel*/) { return {}; }
     // Decoder-specific toggleable channels (names may vary by loaded song/system).
     virtual std::vector<std::string> getToggleChannelNames() { return {}; }
     // Optional per-channel availability bitmap aligned with getToggleChannelNames().

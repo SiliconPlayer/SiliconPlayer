@@ -10,5 +10,6 @@ data class ChannelScopeChannelTextState(
     val effectSecondaryParam: Int,
     val instrumentIndex: Int,
     val sampleIndex: Int,
-    val flags: Int
+    val flags: Int,
+    val extraNotes: List<Int> = emptyList()
 )
