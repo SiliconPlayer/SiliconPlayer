@@ -386,7 +386,7 @@ private fun PickerSheetContent(
                         icon = Icons.Default.MonitorHeart,
                         isSelected = selectedMode == VisualizationMode.ChannelScope,
                         isEnabled = isChannelScopeAvailable,
-                        subtitle = if (isChannelScopeAvailable) "Tracker modules" else "Requires compatible decoder",
+                        subtitle = null,
                         onClick = {
                             if (isChannelScopeAvailable) {
                                 onSelectMode(VisualizationMode.ChannelScope)
@@ -394,21 +394,19 @@ private fun PickerSheetContent(
                         },
                         modifier = Modifier.weight(1f)
                     )
-                    if (isProjectMAvailable) {
-                        DialogSelectableCard(
-                            label = "projectM",
-                            icon = Icons.Default.AutoAwesome,
-                            isSelected = selectedMode == VisualizationMode.ProjectM,
-                            isEnabled = isProjectMAvailable,
-                            subtitle = "MilkDrop presets",
-                            onClick = {
-                                if (isProjectMAvailable) {
-                                    onSelectMode(VisualizationMode.ProjectM)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    DialogSelectableCard(
+                        label = "projectM",
+                        icon = Icons.Default.AutoAwesome,
+                        isSelected = selectedMode == VisualizationMode.ProjectM,
+                        isEnabled = isProjectMAvailable,
+                        subtitle = null,
+                        onClick = {
+                            if (isProjectMAvailable) {
+                                onSelectMode(VisualizationMode.ProjectM)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -419,7 +417,7 @@ private fun PickerSheetContent(
                         icon = Icons.Default.Star,
                         isSelected = selectedMode == VisualizationMode.Starfield,
                         isEnabled = availableModes.contains(VisualizationMode.Starfield),
-                        subtitle = "Hyperspace flight",
+                        subtitle = null,
                         onClick = {
                             if (availableModes.contains(VisualizationMode.Starfield)) {
                                 onSelectMode(VisualizationMode.Starfield)
