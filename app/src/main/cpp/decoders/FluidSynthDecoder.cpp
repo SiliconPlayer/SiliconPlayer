@@ -446,7 +446,13 @@ int FluidSynthDecoder::read(float* buffer, int numFrames) {
         scopePublishVu.assign(static_cast<size_t>(kMidiChannels), 0.0f);
         int done = 0;
         while (done < numFrames) {
-            const int chunk = std::min(numFrames - done, kScopeTapChunkFrames);
+            int chunk = std::min(numFrames - done, kScopeTapChunkFrames);
+            // The tap holds only the latest block; end chunks at its end.
+            const int cursor = fluid_synth_get_render_cursor(synth);
+            if (cursor >= 0) {
+                chunk = std::min(chunk,
+                        kScopeTapChunkFrames - cursor % kScopeTapChunkFrames);
+            }
             float* out = buffer + static_cast<size_t>(done) * 2;
             if (fluid_synth_write_float(synth, chunk, out, 0, 2, out, 1, 2) != FLUID_OK) {
                 return 0;
