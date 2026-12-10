@@ -10,7 +10,7 @@ package under `/usr/share/licenses/siliconplayer/`.
 | ID | SPDX | Version | Source |
 | --- | --- | --- | --- |
 | core.ffmpeg | LGPL-2.1-or-later | v0.6.1-f951aa9e | `external/ffmpeg` @ `f951aa9ef382` |
-| core.libopenmpt | BSD-3-Clause | libopenmpt-0.8.7-f9e080ab | `external/libopenmpt` @ `f9e080ab103d` |
+| core.libopenmpt | BSD-3-Clause | libopenmpt-0.8.7-86938ab8 | `external/libopenmpt` @ `86938ab84222` |
 | core.vgmplay | Mixed per-chip licenses, no single text upstream | 790683a6 | `external/libvgm` @ `790683a6b392` |
 | core.gme | LGPL-2.1-or-later | 0.6.5-8c21ab97 | `external/libgme` @ `8c21ab97094e` |
 | core.crsid | Upstream custom permissive notice | 1.58 | in-tree |
@@ -23,9 +23,9 @@ package under `/usr/share/licenses/siliconplayer/`.
 | core.adplug | LGPL-2.1-or-later | winamp-1.2-c15ede01 | `external/adplug` @ `c15ede01bdda` |
 | core.uade | Mixed, see composite notice | uade-3.05-3f1a5629 | `external/uade` @ `3f1a56294acf` |
 | core.hivelytracker | BSD-3-Clause | V1_9-1cdc602c | `external/hivelytracker` @ `1cdc602c3503` |
-| core.klystrack | MIT | v0.10.0-alpha4-b2f54be1 | `external/klystrack` @ `b2f54be1070e` |
+| core.klystrack | MIT | v0.10.0-alpha4-fc96d217 | `external/klystrack` @ `fc96d2178dce` |
 | core.furnace | GPL-2.0-or-later | v0.6pre18-ba46d842 | `external/furnace` @ `ba46d842807c` |
-| core.dnfamitracker | GPL-3.0-or-later | v0.3.15.1-0353843c | `external/dnfamitracker` @ `0353843cc6e7` |
+| core.dnfamitracker | GPL-3.0-or-later | v0.3.15.1-f5f8f028 | `external/dnfamitracker` @ `f5f8f028424e` |
 | lib.openmpt_dsp_effects | BSD-3-Clause | n/a | in-tree |
 | lib.psflib | MIT | 95509e0c | `external/psflib` @ `95509e0c6f13` |
 | lib.mbedtls | Apache-2.0 | yotta-2.3.2-068ff080 | `external/mbedtls` @ `068ff080b369` |
@@ -34,7 +34,7 @@ package under `/usr/share/licenses/siliconplayer/`.
 | lib.resid | GPL-2.0-or-later | 3bf8eff2 | `external/resid` @ `3bf8eff22bc8` |
 | lib.libbinio | LGPL-2.1-or-later | start-79d597dd | `external/libbinio` @ `79d597dde206` |
 | lib.miniaudio | Unlicense OR MIT-0 | 0.11.25-f9614af6 | `external/miniaudio` @ `f9614af67ef1` |
-| core.ayfly | GPL-2.0-or-later | 78161725 | `external/ayfly` @ `78161725b1a7` |
+| core.ayfly | GPL-2.0-or-later | 671f724d | `external/ayfly` @ `671f724d09e8` |
 | core.libxmp | MIT | xmp-4.0.6-4636feb0 | `external/libxmp` @ `4636feb01870` |
 | lib.smbj | Apache-2.0 | 0.14.0 | in-tree |
 | lib.smbj_rpc | BSD-3-Clause | 0.11.1.1 | in-tree |
@@ -43,17 +43,23 @@ package under `/usr/share/licenses/siliconplayer/`.
 | lib.fftw | GPL-2.0-or-later | 3.3.10 | `external/furnace` @ `ba46d842807c` |
 | lib.fmt | MIT | 10.1.0 | `external/furnace` @ `ba46d842807c` |
 | lib.libsndfile | LGPL-2.1-or-later | 1.2.2 | `external/furnace` @ `ba46d842807c` |
-| lib.dnfamitracker_nsfplay | Informal permissive notice (see readme.txt) | n/a | `external/dnfamitracker` @ `0353843cc6e7` |
-| lib.dnfamitracker_emu2413_emu2149 | MIT | n/a | `external/dnfamitracker` @ `0353843cc6e7` |
-| lib.dnfamitracker_mesen | GPL-3.0 | n/a | `external/dnfamitracker` @ `0353843cc6e7` |
-| lib.dnfamitracker_blip_buffer | LGPL-2.1 | n/a | `external/dnfamitracker` @ `0353843cc6e7` |
-| lib.dnfamitracker_nayuki_fft | MIT | n/a | `external/dnfamitracker` @ `0353843cc6e7` |
-| lib.dnfamitracker_json | MIT | 3.11.2 | `external/dnfamitracker` @ `0353843cc6e7` |
-| lib.dnfamitracker_libsamplerate | BSD-2-Clause | 0.2.2 | `external/dnfamitracker` @ `0353843cc6e7` |
+| lib.dnfamitracker_nsfplay | Informal permissive notice (see readme.txt) | n/a | `external/dnfamitracker` @ `f5f8f028424e` |
+| lib.dnfamitracker_emu2413_emu2149 | MIT | n/a | `external/dnfamitracker` @ `f5f8f028424e` |
+| lib.dnfamitracker_mesen | GPL-3.0 | n/a | `external/dnfamitracker` @ `f5f8f028424e` |
+| lib.dnfamitracker_blip_buffer | LGPL-2.1 | n/a | `external/dnfamitracker` @ `f5f8f028424e` |
+| lib.dnfamitracker_nayuki_fft | MIT | n/a | `external/dnfamitracker` @ `f5f8f028424e` |
+| lib.dnfamitracker_json | MIT | 3.11.2 | `external/dnfamitracker` @ `f5f8f028424e` |
+| lib.dnfamitracker_libsamplerate | BSD-2-Clause | 0.2.2 | `external/dnfamitracker` @ `f5f8f028424e` |
 | core.nezplugpp | Public Domain | n/a | external/nezplugpp |
 | core.ufmod | MIT | fddf70d8 | `external/ufmod_c` @ `fddf70d8d712` |
 | lib.roboto | Apache-2.0 | n/a | in-tree |
+| lib.mysofa | BSD-3-Clause | v1.3.5-6cc5b15a | `external/libmysofa` @ `6cc5b15a73e9` |
+| lib.spatialaudio | LGPL-2.1-or-later | 0.4.1-d149ed97 | `external/libspatialaudio` @ `d149ed9744fd` |
+| lib.steamaudio | Apache-2.0 | v4.8.1-0da18255 | `external/steam-audio` @ `0da18255cca5` |
+| lib.pffft | BSD-3-Clause | v1.3.0-e0bf595c | `external/pffft` @ `e0bf595c98de` |
+| lib.chipgoodizer | MIT | v0.2.1-90f85b00 | `external/chipgoodizer` @ `90f85b003861` |
 | app.siliconplayer | GPL-3.0 | n/a | in-tree |
+| core.fluidsynth | LGPL-2.1-or-later | v2.6.3-cd8b576a | `external/fluidsynth` @ `cd8b576ae6d3` |
 
 **core.vgmplay**: No single license text upstream; per-chip sources carry their own notices.
 
@@ -90,5 +96,11 @@ package under `/usr/share/licenses/siliconplayer/`.
 **lib.dnfamitracker_json**: MIT (SPDX-License-Identifier in Source/json/json.hpp); the 900KB header cannot ride into the license viewer.
 
 **lib.roboto**: Bundled Roboto Medium; VU meter typeface on Android and desktop.
+
+**lib.spatialaudio**: Shared build so the LGPL grant stays relinkable; used by the spatializer backend.
+
+**lib.pffft**: FFT backend statically linked into the Steam Audio core.
+
+**lib.chipgoodizer**: 2-bus mastering effect for chiptune and tracker mixes.
 
 **app.siliconplayer**: Silicon Player application license.

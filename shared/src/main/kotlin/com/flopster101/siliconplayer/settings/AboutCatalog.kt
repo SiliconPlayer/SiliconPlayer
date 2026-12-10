@@ -160,6 +160,18 @@ internal object AboutCatalog {
             )
         ),
         AboutEntity(
+            id = "core.fluidsynth",
+            kind = AboutEntityKind.Core,
+            name = DecoderNames.FLUID_SYNTH,
+            description = "Software synthesizer based on the SoundFont 2 specifications.",
+            author = "Josh Green and FluidSynth contributors",
+            license = "LGPL-2.1-or-later",
+            links = listOf(
+                AboutEntityLink("Project", "https://www.fluidsynth.org/"),
+                AboutEntityLink("Source", "https://github.com/FluidSynth/fluidsynth")
+            )
+        ),
+        AboutEntity(
             id = "core.uade",
             kind = AboutEntityKind.Core,
             name = DecoderNames.UADE,
@@ -610,6 +622,7 @@ internal object AboutCatalog {
         DecoderNames.VIOGSF to "core.viogsf",
         DecoderNames.SC68 to "core.sc68",
         DecoderNames.AD_PLUG to "core.adplug",
+        DecoderNames.FLUID_SYNTH to "core.fluidsynth",
         DecoderNames.UADE to "core.uade",
         DecoderNames.HIVELY_TRACKER to "core.hivelytracker",
         DecoderNames.KLYSTRACK to "core.klystrack",

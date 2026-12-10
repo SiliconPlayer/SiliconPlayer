@@ -315,3 +315,8 @@ id = "app.siliconplayer"
 spdx = "GPL-3.0"
 license_dir = "."
 note = "Silicon Player application license."
+
+[[dep]]
+id = "core.fluidsynth"
+spdx = "LGPL-2.1-or-later"
+source = "external/fluidsynth"
