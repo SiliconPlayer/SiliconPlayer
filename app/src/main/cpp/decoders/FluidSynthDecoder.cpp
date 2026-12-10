@@ -199,6 +199,10 @@ bool FluidSynthDecoder::open(const char* path) {
     fluid_synth_system_reset(synth);
     // system_reset alone leaves the old voices sounding; this lands the kill.
     fluid_synth_all_sounds_off(synth, -1);
+    // Queued macros (kill, FX resets) execute during the next write; flush
+    // them into scratch so no previous-song block reaches the output.
+    float scratch[1024];
+    fluid_synth_write_float(synth, 512, scratch, 0, 2, scratch, 1, 2);
     fluid_synth_set_gain(synth, static_cast<float>(kDefaultGain * gainPercent / 100.0));
     fluid_synth_reverb_on(synth, -1, reverb ? 1 : 0);
     fluid_synth_chorus_on(synth, -1, chorus ? 1 : 0);
