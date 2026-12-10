@@ -1,0 +1,579 @@
+#include "FluidSynthDecoder.h"
+
+#define SP_LOG_MODULE "FluidSynthDecoder"
+#include "../SiliconLog.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <limits>
+
+#include <fluidsynth.h>
+
+namespace {
+constexpr int kMidiChannels = 16;
+constexpr int kDrumChannel = 9;
+constexpr size_t kMaxFileBytes = 32u * 1024u * 1024u;
+// FluidSynth's own default; the gain option is a multiplier of it.
+constexpr double kDefaultGain = 0.2;
+// Past the player's own 2s grace period, so only stuck voices are cut here.
+constexpr int64_t kTailLimitSeconds = 3;
+constexpr const char* kNoticeMissingSoundfont = "missing_soundfont";
+constexpr const char* kNoticeSoundfontFailed = "soundfont_failed";
+
+const char* const kGmProgramNames[128] = {
+        "Acoustic Grand", "Bright Piano", "Electric Grand", "Honky-tonk",
+        "Electric Piano 1", "Electric Piano 2", "Harpsichord", "Clavinet",
+        "Celesta", "Glockenspiel", "Music Box", "Vibraphone",
+        "Marimba", "Xylophone", "Tubular Bells", "Dulcimer",
+        "Drawbar Organ", "Percussive Organ", "Rock Organ", "Church Organ",
+        "Reed Organ", "Accordion", "Harmonica", "Tango Accordion",
+        "Nylon Guitar", "Steel Guitar", "Jazz Guitar", "Clean Guitar",
+        "Muted Guitar", "Overdriven Guitar", "Distortion Guitar", "Guitar Harmonics",
+        "Acoustic Bass", "Finger Bass", "Pick Bass", "Fretless Bass",
+        "Slap Bass 1", "Slap Bass 2", "Synth Bass 1", "Synth Bass 2",
+        "Violin", "Viola", "Cello", "Contrabass",
+        "Tremolo Strings", "Pizzicato Strings", "Orchestral Harp", "Timpani",
+        "String Ensemble 1", "String Ensemble 2", "Synth Strings 1", "Synth Strings 2",
+        "Choir Aahs", "Voice Oohs", "Synth Voice", "Orchestra Hit",
+        "Trumpet", "Trombone", "Tuba", "Muted Trumpet",
+        "French Horn", "Brass Section", "Synth Brass 1", "Synth Brass 2",
+        "Soprano Sax", "Alto Sax", "Tenor Sax", "Baritone Sax",
+        "Oboe", "English Horn", "Bassoon", "Clarinet",
+        "Piccolo", "Flute", "Recorder", "Pan Flute",
+        "Blown Bottle", "Shakuhachi", "Whistle", "Ocarina",
+        "Square Lead", "Saw Lead", "Calliope Lead", "Chiff Lead",
+        "Charang Lead", "Voice Lead", "Fifths Lead", "Bass + Lead",
+        "New Age Pad", "Warm Pad", "Polysynth Pad", "Choir Pad",
+        "Bowed Pad", "Metallic Pad", "Halo Pad", "Sweep Pad",
+        "Rain FX", "Soundtrack FX", "Crystal FX", "Atmosphere FX",
+        "Brightness FX", "Goblins FX", "Echoes FX", "Sci-Fi FX",
+        "Sitar", "Banjo", "Shamisen", "Koto",
+        "Kalimba", "Bag Pipe", "Fiddle", "Shanai",
+        "Tinkle Bell", "Agogo", "Steel Drums", "Woodblock",
+        "Taiko Drum", "Melodic Tom", "Synth Drum", "Reverse Cymbal",
+        "Fret Noise", "Breath Noise", "Seashore", "Bird Tweet",
+        "Telephone Ring", "Helicopter", "Applause", "Gunshot"
+};
+
+std::vector<std::string> splitLines(const std::string& text) {
+    std::vector<std::string> items;
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t next = text.find('\n', start);
+        const size_t end = next == std::string::npos ? text.size() : next;
+        if (end > start) items.push_back(text.substr(start, end - start));
+        if (next == std::string::npos) break;
+        start = next + 1;
+    }
+    return items;
+}
+
+bool readFileBytes(const char* path, std::vector<uint8_t>& out) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) return false;
+    const std::streamsize size = file.tellg();
+    if (size <= 0 || static_cast<uint64_t>(size) > kMaxFileBytes) return false;
+    file.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(size));
+    return static_cast<bool>(file.read(reinterpret_cast<char*>(out.data()), size));
+}
+
+int parseClampedInt(const std::string& value, int fallback, int min, int max) {
+    if (value.empty()) return fallback;
+    const int parsed = std::atoi(value.c_str());
+    return std::clamp(parsed, min, max);
+}
+
+bool parseFlag(const std::string& value, bool fallback) {
+    if (value.empty()) return fallback;
+    return std::atoi(value.c_str()) != 0;
+}
+
+} // namespace
+
+FluidSynthDecoder::FluidSynthDecoder() {
+    channelProgram.fill(-1);
+}
+
+FluidSynthDecoder::~FluidSynthDecoder() {
+    close();
+}
+
+bool FluidSynthDecoder::open(const char* path) {
+    std::lock_guard<std::mutex> lock(mutex);
+    closeLocked();
+    if (!path) return false;
+
+    std::vector<uint8_t> bytes;
+    if (!readFileBytes(path, bytes)) {
+        LOGE("Cannot read %s", path);
+        return false;
+    }
+    if (!scanMidiFile(bytes, scan)) {
+        LOGE("Not a Standard MIDI File: %s", path);
+        return false;
+    }
+
+    duration = scan.ticksToSeconds(scan.totalTicks);
+    // FluidSynth itself clips synth.sample-rate to 96 kHz.
+    renderRate = std::clamp(requestedSampleRateHz > 0 ? requestedSampleRateHz : 48000,
+                            8000, 96000);
+    loopStartTicks = 0;
+    loopEndTicks = static_cast<int>(std::min<int64_t>(
+            scan.totalTicks, std::numeric_limits<int>::max()));
+    if (scan.loopStartTick >= 0) {
+        loopStartTicks = static_cast<int>(std::clamp<int64_t>(scan.loopStartTick, 0, scan.totalTicks));
+    }
+    if (scan.loopEndTick > 0) {
+        loopEndTicks = static_cast<int>(std::clamp<int64_t>(scan.loopEndTick, 0, scan.totalTicks));
+    }
+    if (loopEndTicks <= loopStartTicks) {
+        loopStartTicks = 0;
+        loopEndTicks = static_cast<int>(std::min<int64_t>(
+                scan.totalTicks, std::numeric_limits<int>::max()));
+    }
+
+    settings = new_fluid_settings();
+    if (!settings) {
+        closeLocked();
+        return false;
+    }
+    fluid_settings_setnum(settings, "synth.sample-rate", renderRate);
+    fluid_settings_setint(settings, "synth.polyphony", polyphony);
+    fluid_settings_setint(settings, "synth.reverb.active", reverb ? 1 : 0);
+    fluid_settings_setint(settings, "synth.chorus.active", chorus ? 1 : 0);
+    fluid_settings_setnum(settings, "synth.gain", kDefaultGain * gainPercent / 100.0);
+    fluid_settings_setint(settings, "synth.threadsafe-api", 0);
+    // Keep our mute/CC state across seeks; the player restarts the file anyway.
+    fluid_settings_setint(settings, "player.reset-synth", 0);
+    // Sample timing keeps the sequencer on the render clock; "system" would
+    // advance on wall time and break pause and offline export.
+    fluid_settings_setstr(settings, "player.timing-source", "sample");
+
+    synth = new_fluid_synth(settings);
+    if (!synth) {
+        LOGE("new_fluid_synth failed");
+        closeLocked();
+        return false;
+    }
+
+    for (const auto& soundfont : soundfontPaths) {
+        if (fluid_synth_sfload(synth, soundfont.c_str(), 1) >= 0) {
+            loadedSoundfont = soundfont;
+            break;
+        }
+        LOGE("SoundFont rejected: %s", soundfont.c_str());
+    }
+    if (loadedSoundfont.empty()) {
+        startupNotice = soundfontPaths.empty() ? kNoticeMissingSoundfont
+                                               : kNoticeSoundfontFailed;
+        LOGW("No SoundFont loaded (%zu configured)", soundfontPaths.size());
+    } else {
+        const size_t slash = loadedSoundfont.find_last_of('/');
+        LOGD("Loaded SoundFont %s",
+             slash == std::string::npos ? loadedSoundfont.c_str()
+                                        : loadedSoundfont.c_str() + slash + 1);
+    }
+
+    player = new_fluid_player(synth);
+    if (!player) {
+        closeLocked();
+        return false;
+    }
+    fluid_player_set_playback_callback(player, &FluidSynthDecoder::dispatchMidiEvent, this);
+    // Always a single pass: the player can only loop the whole playlist from
+    // tick 0, and repeat-at-loop-point has to honour the marker window. The
+    // engine owns track repeat, this core owns the loop window.
+    fluid_player_set_loop(player, 0);
+    if (fluid_player_add_mem(player, bytes.data(), bytes.size()) != FLUID_OK ||
+        fluid_player_play(player) != FLUID_OK) {
+        LOGE("fluid_player rejected %s", path);
+        closeLocked();
+        return false;
+    }
+
+    resetChannelStateLocked();
+    ended = false;
+    pendingSeekTicks = -1;
+    seekQueued = false;
+    loopWrapPending = false;
+    LOGD("Opened %s (format %d, %d ticks, %.2fs)",
+         path, scan.format, static_cast<int>(scan.totalTicks), duration);
+    return true;
+}
+
+void FluidSynthDecoder::close() {
+    std::lock_guard<std::mutex> lock(mutex);
+    closeLocked();
+}
+
+void FluidSynthDecoder::closeLocked() {
+    if (player) {
+        fluid_player_stop(player);
+        delete_fluid_player(player);
+        player = nullptr;
+    }
+    if (synth) {
+        delete_fluid_synth(synth);
+        synth = nullptr;
+    }
+    if (settings) {
+        delete_fluid_settings(settings);
+        settings = nullptr;
+    }
+    scan = MidiFileScan{};
+    duration = 0.0;
+    ended = false;
+    pendingSeekTicks = -1;
+    seekQueued = false;
+    loopStartTicks = 0;
+    loopEndTicks = 0;
+    loopWrapPending = false;
+    loadedSoundfont.clear();
+    startupNotice.clear();
+    resetChannelStateLocked();
+}
+
+void FluidSynthDecoder::resetChannelStateLocked() {
+    channelSeen.fill(false);
+    for (int channel = 0; channel < kMidiChannels; ++channel) {
+        channelProgram[static_cast<size_t>(channel)] = -1;
+        if ((scan.channelMask & (1u << channel)) != 0) {
+            channelSeen[static_cast<size_t>(channel)] = true;
+        }
+    }
+}
+
+int FluidSynthDecoder::read(float* buffer, int numFrames) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!synth || !player || !buffer || numFrames <= 0) return 0;
+    if (ended) return 0;
+
+    applyPendingSeekLocked();
+    if (fluid_synth_write_float(synth, numFrames, buffer, 0, 2, buffer, 1, 2) != FLUID_OK) {
+        return 0;
+    }
+
+    const int ticks = std::max(0, fluid_player_get_current_tick(player));
+    // A queued seek only moves the sequencer during this call, so the target
+    // keeps standing in for the position until the player catches up.
+    if (seekQueued && !seekLandedLocked(ticks, numFrames)) {
+        applyPendingSeekLocked();
+    }
+    if (repeatMode == 2) {
+        // Seek back before the player can report the file as finished, so the
+        // loop window never falls through to the engine's end-of-track path.
+        if (loopEndTicks > 0 && ticks >= loopEndTicks) {
+            if (!loopWrapPending) {
+                loopWrapPending = true;
+                notifyLoopPointWrap();
+            }
+            jumpToTicksLocked(loopStartTicks);
+        } else if (loopWrapPending) {
+            loopWrapPending = false;
+        }
+        return numFrames;
+    }
+
+    // The player keeps reporting PLAYING through its reverb tail and stops
+    // only once no voice is active; a leaky SoundFont voice never dies and
+    // would hold the track open. Past the tail bound, stop regardless.
+    if (fluid_player_get_status(player) == FLUID_PLAYER_DONE) {
+        ended = fluid_synth_get_active_voice_count(synth) == 0;
+    } else if (duration > 0.0 &&
+               scan.ticksToSeconds(ticks) > duration + static_cast<double>(kTailLimitSeconds)) {
+        ended = true;
+    }
+    return numFrames;
+}
+
+void FluidSynthDecoder::seek(double seconds) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!player) return;
+    const double upper = duration > 0.0 ? duration : seconds;
+    const double target = std::clamp(seconds, 0.0, upper);
+    int64_t ticks = scan.secondsToTicks(target);
+    if (scan.totalTicks > 0) ticks = std::min(ticks, scan.totalTicks);
+    loopWrapPending = false;
+    jumpToTicksLocked(static_cast<int>(std::max<int64_t>(0, ticks)));
+}
+
+// The player only applies a queued seek on its next callback, and refuses a
+// second one while the first is still in flight, so callers just keep it
+// pending until it lands.
+void FluidSynthDecoder::jumpToTicksLocked(int ticks) {
+    if (!player) return;
+    if (fluid_player_get_status(player) == FLUID_PLAYER_DONE) {
+        // Seeks are dropped while done; play() re-arms the player and the
+        // queued position is applied by the reload callback.
+        ended = false;
+        fluid_player_play(player);
+    }
+    pendingSeekTicks = std::max(0, ticks);
+    seekQueued = false;
+    applyPendingSeekLocked();
+}
+
+void FluidSynthDecoder::applyPendingSeekLocked() {
+    if (!player || pendingSeekTicks < 0 || seekQueued) return;
+    seekQueued = fluid_player_seek(player, pendingSeekTicks) == FLUID_OK;
+}
+
+// The player drops the ticket once the seek is queued, so "accepted" is not
+// "done": the tick only moves on the next render call. Until it does, the
+// requested tick stays the reported position, otherwise a seek would report
+// the old spot and the timeline would crawl towards the new one.
+bool FluidSynthDecoder::seekLandedLocked(int ticks, int numFrames) {
+    if (!seekQueued) return true;
+    const double blockSeconds = renderRate > 0
+            ? static_cast<double>(numFrames) / static_cast<double>(renderRate)
+            : 0.0;
+    const double tolerance = std::max(0.05, blockSeconds * 2.0);
+    const double target = scan.ticksToSeconds(pendingSeekTicks);
+    const double current = scan.ticksToSeconds(ticks);
+    if (std::abs(current - target) > tolerance) {
+        return false;
+    }
+    pendingSeekTicks = -1;
+    seekQueued = false;
+    return true;
+}
+
+double FluidSynthDecoder::getDuration() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return duration;
+}
+
+int FluidSynthDecoder::getSampleRate() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return renderRate;
+}
+
+int FluidSynthDecoder::getBitDepth() {
+    return 0;
+}
+
+std::string FluidSynthDecoder::getBitDepthLabel() {
+    return "Synthesized";
+}
+
+int FluidSynthDecoder::getChannelCount() {
+    return 2;
+}
+
+int FluidSynthDecoder::getDisplayChannelCount() {
+    return 2;
+}
+
+std::string FluidSynthDecoder::getTitle() {
+    // Track names are instrument labels in practice ("Kick"); the app falls
+    // back to the filename, which is what these files are named after.
+    return "";
+}
+
+std::string FluidSynthDecoder::getArtist() {
+    return "";
+}
+
+std::string FluidSynthDecoder::getCopyright() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return scan.copyright;
+}
+
+void FluidSynthDecoder::setOutputSampleRate(int sampleRate) {
+    std::lock_guard<std::mutex> lock(mutex);
+    // Applied when the synth is created: fluidsynth dropped live sample-rate
+    // changes and only accepts 8-96 kHz at construction.
+    requestedSampleRateHz = sampleRate > 0 ? std::clamp(sampleRate, 8000, 96000) : 0;
+}
+
+void FluidSynthDecoder::setRepeatMode(int mode) {
+    std::lock_guard<std::mutex> lock(mutex);
+    repeatMode = mode;
+    loopWrapPending = false;
+    if (mode == 2 && ended) {
+        // Turning loop-point repeat on after the file ran out has to restart
+        // it, otherwise reads would keep returning nothing.
+        ended = false;
+        jumpToTicksLocked(loopStartTicks);
+    }
+}
+
+double FluidSynthDecoder::getPlaybackPositionSeconds() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!scan.valid) return 0.0;
+    const double position = scan.ticksToSeconds(currentTicksLocked());
+    return duration > 0.0 ? std::min(position, duration) : position;
+}
+
+int FluidSynthDecoder::currentTicksLocked() {
+    if (!player) return 0;
+    // A queued seek is the truth until the player switches over, otherwise the
+    // bar would report the old spot for the block the seek is waiting on.
+    if (pendingSeekTicks >= 0) return pendingSeekTicks;
+    return std::max(0, fluid_player_get_current_tick(player));
+}
+
+std::string FluidSynthDecoder::getFormatLabel() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!scan.valid) return "";
+    const std::string container = scan.riff ? "RIFF RMID" : "Standard MIDI File";
+    return container + " (format " + std::to_string(scan.format) + ")";
+}
+
+std::string FluidSynthDecoder::getCoreStringInfo(const char* name) {
+    if (!name) return "";
+    std::lock_guard<std::mutex> lock(mutex);
+    if (std::strcmp(name, "formatName") == 0) {
+        if (!scan.valid) return "";
+        const std::string container = scan.riff ? "RIFF RMID" : "Standard MIDI File";
+        return container + " (format " + std::to_string(scan.format) + ")";
+    }
+    if (std::strcmp(name, "soundfont") == 0) {
+        const size_t slash = loadedSoundfont.find_last_of('/');
+        return slash == std::string::npos ? loadedSoundfont
+                                          : loadedSoundfont.substr(slash + 1);
+    }
+    return "";
+}
+
+int FluidSynthDecoder::getCoreIntInfo(const char* name, int fallback) {
+    if (!name) return fallback;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (std::strcmp(name, "format") == 0) return scan.format;
+    if (std::strcmp(name, "tracks") == 0) return scan.trackCount;
+    if (std::strcmp(name, "division") == 0) return scan.division;
+    if (std::strcmp(name, "channels") == 0) {
+        int used = 0;
+        for (int channel = 0; channel < kMidiChannels; ++channel) {
+            if ((scan.channelMask & (1u << channel)) != 0) ++used;
+        }
+        return used;
+    }
+    if (std::strcmp(name, "polyphony") == 0) return polyphony;
+    return fallback;
+}
+
+void FluidSynthDecoder::setOption(const char* name, const char* value) {
+    if (!name) return;
+    const std::string key(name);
+    const std::string text(value ? value : "");
+    std::lock_guard<std::mutex> lock(mutex);
+    if (key == "fluidsynth.gain") {
+        gainPercent = parseClampedInt(text, 100, 0, 400);
+        if (synth) fluid_synth_set_gain(synth, static_cast<float>(kDefaultGain * gainPercent / 100.0));
+        return;
+    }
+    if (key == "fluidsynth.polyphony") {
+        polyphony = parseClampedInt(text, 64, 8, 512);
+        return;
+    }
+    if (key == "fluidsynth.reverb") {
+        reverb = parseFlag(text, true);
+        if (synth) fluid_synth_reverb_on(synth, -1, reverb ? 1 : 0);
+        return;
+    }
+    if (key == "fluidsynth.chorus") {
+        chorus = parseFlag(text, true);
+        if (synth) fluid_synth_chorus_on(synth, -1, chorus ? 1 : 0);
+        return;
+    }
+    if (key == "fluidsynth.soundfonts") {
+        soundfontPaths = splitLines(text);
+        return;
+    }
+}
+
+int FluidSynthDecoder::getOptionApplyPolicy(const char* name) const {
+    if (name == nullptr) return OPTION_APPLY_LIVE;
+    const std::string key(name);
+    if (key == "fluidsynth.gain" || key == "fluidsynth.reverb" ||
+        key == "fluidsynth.chorus") {
+        return OPTION_APPLY_LIVE;
+    }
+    return OPTION_APPLY_REQUIRES_PLAYBACK_RESTART;
+}
+
+std::vector<std::string> FluidSynthDecoder::getToggleChannelNames() {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::vector<std::string> names;
+    names.reserve(kMidiChannels);
+    for (int channel = 0; channel < kMidiChannels; ++channel) {
+        std::string name = "Ch " + std::to_string(channel + 1);
+        if (channel == kDrumChannel) {
+            name += " Drums";
+        } else {
+            const int program = channelProgram[static_cast<size_t>(channel)];
+            if (program >= 0 && program < 128) {
+                name += " ";
+                name += kGmProgramNames[program];
+            }
+        }
+        names.push_back(std::move(name));
+    }
+    return names;
+}
+
+std::vector<uint8_t> FluidSynthDecoder::getToggleChannelAvailability() {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::vector<uint8_t> availability(kMidiChannels, 0);
+    for (int channel = 0; channel < kMidiChannels; ++channel) {
+        const bool used = channelSeen[static_cast<size_t>(channel)] ||
+                          (scan.channelMask & (1u << channel)) != 0;
+        availability[static_cast<size_t>(channel)] = used ? 1 : 0;
+    }
+    return availability;
+}
+
+void FluidSynthDecoder::setToggleChannelMuted(int channelIndex, bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (channelIndex < 0 || channelIndex >= kMidiChannels) return;
+    channelMuted[static_cast<size_t>(channelIndex)] = enabled;
+    if (enabled && synth) {
+        fluid_synth_cc(synth, channelIndex, 120 /* ALL_SOUND_OFF */, 0);
+    }
+}
+
+bool FluidSynthDecoder::getToggleChannelMuted(int channelIndex) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (channelIndex < 0 || channelIndex >= kMidiChannels) return false;
+    return channelMuted[static_cast<size_t>(channelIndex)];
+}
+
+void FluidSynthDecoder::clearToggleChannelMutes() {
+    std::lock_guard<std::mutex> lock(mutex);
+    channelMuted.fill(false);
+}
+
+std::string FluidSynthDecoder::takeStartupNotice() {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::string notice;
+    notice.swap(startupNotice);
+    return notice;
+}
+
+int FluidSynthDecoder::dispatchMidiEvent(void* data, fluid_midi_event_t* event) {
+    auto* self = static_cast<FluidSynthDecoder*>(data);
+    if (!self || !event || !self->synth) return FLUID_OK;
+    self->noteChannelEventLocked(event);
+    const int channel = fluid_midi_event_get_channel(event);
+    if (channel >= 0 && channel < kMidiChannels &&
+        self->channelMuted[static_cast<size_t>(channel)]) {
+        return FLUID_OK;
+    }
+    return fluid_synth_handle_midi_event(self->synth, event);
+}
+
+// Runs on the render thread from inside read(), so the lock is already held
+// there; channel bookkeeping is only for names and availability.
+void FluidSynthDecoder::noteChannelEventLocked(fluid_midi_event_t* event) {
+    const int channel = fluid_midi_event_get_channel(event);
+    if (channel < 0 || channel >= kMidiChannels) return;
+    channelSeen[static_cast<size_t>(channel)] = true;
+    const int type = fluid_midi_event_get_type(event);
+    if (type == 0xC0 /* PROGRAM_CHANGE */) {
+        channelProgram[static_cast<size_t>(channel)] = fluid_midi_event_get_program(event);
+    }
+}

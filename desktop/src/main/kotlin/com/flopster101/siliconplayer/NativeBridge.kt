@@ -174,6 +174,7 @@ object NativeBridge {
     external fun consumeNaturalEndEventImpl(): Boolean
     external fun consumeTransportErrorEventImpl(): Boolean
     external fun consumeDecoderFallbackEventImpl(): Array<String>?
+    external fun consumeDecoderNoticeEventImpl(): Array<String>?
     external fun isEnginePlayingImpl(): Boolean
     external fun isSeekInProgressImpl(): Boolean
     external fun releaseCurrentDecoderNative()
@@ -547,6 +548,13 @@ object NativeBridge {
 
     @JvmStatic
     fun consumeNaturalEndEvent(): Boolean = consumeNaturalEndEventImpl()
+
+    @JvmStatic
+    fun consumeDecoderNoticeEvent(): Pair<String, String>? {
+        val event = consumeDecoderNoticeEventImpl() ?: return null
+        if (event.size < 2) return null
+        return event[0] to event[1]
+    }
 
     @JvmStatic
     fun consumeDecoderFallbackEvent(): Pair<String, String>? {

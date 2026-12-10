@@ -485,6 +485,24 @@ target_link_libraries(siliconplayer_adplug_decoder PRIVATE
     m
 )
 
+# 12b. FluidSynth Decoder
+add_library(libfluidsynth_prebuilt SHARED IMPORTED)
+set_target_properties(libfluidsynth_prebuilt PROPERTIES IMPORTED_LOCATION "${PREBUILT_DIR}/lib/libfluidsynth.so")
+
+add_library(siliconplayer_fluidsynth_decoder SHARED
+    "${APP_CPP_DIR}/decoders/FluidSynthDecoder.cpp"
+    "${APP_CPP_DIR}/decoders/FluidSynthDecoderPlugin.cpp"
+    "${APP_CPP_DIR}/decoders/MidiFileScan.cpp"
+)
+target_include_directories(siliconplayer_fluidsynth_decoder PRIVATE
+    ${COMMON_INCLUDES}
+    "${PREBUILT_DIR}/include"
+)
+target_link_libraries(siliconplayer_fluidsynth_decoder PRIVATE
+    libfluidsynth_prebuilt
+    m
+)
+
 # 13. LazyUSF2 Decoder
 add_library(liblazyusf2_prebuilt STATIC IMPORTED)
 set_target_properties(liblazyusf2_prebuilt PROPERTIES IMPORTED_LOCATION "${PREBUILT_DIR}/lib/liblazyusf2.a")

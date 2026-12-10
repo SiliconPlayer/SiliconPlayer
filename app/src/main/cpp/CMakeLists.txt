@@ -246,6 +246,10 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}/libusb_gen)
     add_library(libunice68 SHARED IMPORTED)
     set_target_properties(libunice68 PROPERTIES IMPORTED_LOCATION "${PREBUILT_DIR}/lib/libunice68.so")
 
+    # Import FluidSynth (Shared)
+    add_library(libfluidsynth SHARED IMPORTED)
+    set_target_properties(libfluidsynth PROPERTIES IMPORTED_LOCATION "${PREBUILT_DIR}/lib/libfluidsynth.so")
+
     # Import adplug stack (Shared)
     add_library(libadplug SHARED IMPORTED)
     set_target_properties(libadplug PROPERTIES IMPORTED_LOCATION "${PREBUILT_DIR}/lib/libadplug.so")
@@ -677,6 +681,39 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}/libusb_gen)
             siliconplayer_adplug_decoder
             libadplug
             libbinio
+            ${log-lib}
+            m
+    )
+
+    add_library(
+            siliconplayer_fluidsynth_decoder
+            SHARED
+            decoders/FluidSynthDecoder.cpp
+            decoders/FluidSynthDecoderPlugin.cpp
+            decoders/MidiFileScan.cpp
+    )
+    if (ANDROID)
+        target_compile_options(
+                siliconplayer_fluidsynth_decoder
+                PRIVATE
+                "-fvisibility=hidden"
+                "-fvisibility-inlines-hidden"
+        )
+        target_link_options(
+                siliconplayer_fluidsynth_decoder
+                PRIVATE
+                "-Wl,-z,max-page-size=16384"
+                "-Wl,-z,common-page-size=16384"
+        )
+    endif()
+    target_include_directories(
+            siliconplayer_fluidsynth_decoder
+            PRIVATE
+            "${PREBUILT_DIR}/include"
+    )
+    target_link_libraries(
+            siliconplayer_fluidsynth_decoder
+            libfluidsynth
             ${log-lib}
             m
     )

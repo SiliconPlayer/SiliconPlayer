@@ -478,6 +478,38 @@ namespace {
                 return DecoderPluginLoader::getInstance().createDecoder("libsiliconplayer_adplug_decoder.so");
             }, 13, std::move(adplugStaticInfo));
 
+            DecoderStaticInfo fluidSynthStaticInfo;
+            fluidSynthStaticInfo.hasPlaybackCapabilities = true;
+            fluidSynthStaticInfo.playbackCapabilities =
+                    AudioDecoder::PLAYBACK_CAP_SEEK |
+                    AudioDecoder::PLAYBACK_CAP_RELIABLE_DURATION |
+                    AudioDecoder::PLAYBACK_CAP_LIVE_REPEAT_MODE |
+                    AudioDecoder::PLAYBACK_CAP_CUSTOM_SAMPLE_RATE |
+                    AudioDecoder::PLAYBACK_CAP_DIRECT_SEEK;
+            fluidSynthStaticInfo.hasRepeatModeCapabilities = true;
+            fluidSynthStaticInfo.repeatModeCapabilities =
+                    AudioDecoder::REPEAT_CAP_TRACK |
+                    AudioDecoder::REPEAT_CAP_LOOP_POINT;
+            fluidSynthStaticInfo.hasTimelineMode = true;
+            fluidSynthStaticInfo.timelineMode = AudioDecoder::TimelineMode::Discontinuous;
+            fluidSynthStaticInfo.hasFixedSampleRateHz = true;
+            fluidSynthStaticInfo.fixedSampleRateHz = 0;
+            fluidSynthStaticInfo.optionApplyPolicy = [](const char* name) {
+                if (name == nullptr) {
+                    return AudioDecoder::OPTION_APPLY_LIVE;
+                }
+                if (std::strcmp(name, "fluidsynth.gain") == 0 ||
+                    std::strcmp(name, "fluidsynth.reverb") == 0 ||
+                    std::strcmp(name, "fluidsynth.chorus") == 0) {
+                    return AudioDecoder::OPTION_APPLY_LIVE;
+                }
+                return AudioDecoder::OPTION_APPLY_REQUIRES_PLAYBACK_RESTART;
+            };
+            // Above AdPlug, which keeps claiming mid as its data-free OPL fallback.
+            DecoderRegistry::getInstance().registerDecoder("FluidSynth", {"mid", "midi", "rmi", "kar"}, []() {
+                return DecoderPluginLoader::getInstance().createDecoder("libsiliconplayer_fluidsynth_decoder.so");
+            }, 12, std::move(fluidSynthStaticInfo));
+
             DecoderStaticInfo uadeStaticInfo;
             uadeStaticInfo.hasPlaybackCapabilities = true;
             uadeStaticInfo.playbackCapabilities =

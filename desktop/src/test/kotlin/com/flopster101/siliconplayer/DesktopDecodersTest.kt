@@ -30,7 +30,8 @@ class DesktopDecodersTest {
         "HivelyTracker",
         "klystrack-plus",
         "Furnace",
-        "libdnfamitracker"
+        "libdnfamitracker",
+        "FluidSynth"
     )
 
     @Test

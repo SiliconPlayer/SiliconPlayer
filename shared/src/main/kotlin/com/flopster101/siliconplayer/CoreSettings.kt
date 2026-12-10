@@ -58,6 +58,13 @@ object CorePreferenceKeys {
     const val SIDPLAYFP_RESIDFP_COMBINED_WAVEFORMS_STRENGTH = "sidplayfp_residfp_combined_waveforms_strength"
     const val LAZYUSF2_USE_HLE_AUDIO = "lazyusf2_use_hle_audio"
     const val LIBUPSE_REVERB = "libupse_reverb"
+    const val FLUIDSYNTH_GAIN_PERCENT = "fluidsynth_gain_percent"
+    const val FLUIDSYNTH_POLYPHONY = "fluidsynth_polyphony"
+    const val FLUIDSYNTH_REVERB = "fluidsynth_reverb"
+    const val FLUIDSYNTH_CHORUS = "fluidsynth_chorus"
+    const val FLUIDSYNTH_SOUNDFONTS = "fluidsynth_soundfonts"
+    const val FLUIDSYNTH_WARN_MISSING_SOUNDFONT = "fluidsynth_warn_missing_soundfont"
+    const val CORE_RATE_FLUIDSYNTH = "core_rate_fluidsynth"
     const val VIOGSF_INTERPOLATION = "viogsf_interpolation"
     const val VIOGSF_FILTERING = "viogsf_filtering"
     const val NEZPLUGPP_FILTER = "nezplugpp_filter"
@@ -181,6 +188,15 @@ object LazyUsf2Defaults {
 object AdPlugDefaults {
     const val coreSampleRateHz = 0
     const val oplEngine = 0
+}
+
+object FluidSynthDefaults {
+    const val gainPercent = FluidSynthConfig.defaultGainPercent
+    const val polyphony = FluidSynthConfig.defaultPolyphony
+    const val reverb = true
+    const val chorus = true
+    const val warnMissingSoundFont = true
+    const val coreSampleRateHz = 0
 }
 
 object UfmodDefaults {

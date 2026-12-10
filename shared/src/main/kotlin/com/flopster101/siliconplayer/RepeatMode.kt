@@ -55,11 +55,13 @@ data class RepeatCapabilities(
     val supportsLoopPointRepeat: Boolean
 )
 
+// Sequenced formats that can carry their own loop markers.
+private val loopPointExtensions = trackerModuleExtensions + setOf("mid", "midi", "rmi", "kar")
+
 fun repeatCapabilitiesForFile(file: File?): RepeatCapabilities {
     val extension = file?.extension?.lowercase().orEmpty()
-    val trackerFamily = extension in trackerModuleExtensions
     return RepeatCapabilities(
-        supportsLoopPointRepeat = trackerFamily
+        supportsLoopPointRepeat = extension in loopPointExtensions
     )
 }
 

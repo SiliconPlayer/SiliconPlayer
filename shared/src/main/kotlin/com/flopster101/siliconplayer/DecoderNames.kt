@@ -26,6 +26,7 @@ internal object DecoderNames {
     const val KLYSTRACK = "klystrack-plus"
     const val FURNACE = "Furnace"
     const val LIB_DN_FAMITRACKER = "libdnfamitracker"
+    const val FLUID_SYNTH = "FluidSynth"
 
     val trackedFileDecoders: Set<String> = setOf(
         LIB_OPEN_MPT,
@@ -41,7 +42,8 @@ internal object DecoderNames {
         HIVELY_TRACKER,
         KLYSTRACK,
         FURNACE,
-        LIB_DN_FAMITRACKER
+        LIB_DN_FAMITRACKER,
+        FLUID_SYNTH
     )
 
     val gameFileDecoders: Set<String> = setOf(
@@ -76,6 +78,7 @@ internal fun canonicalDecoderNameForAlias(coreName: String?): String? {
         "klystrack-plus", "klystrack", "kly", "kt" -> DecoderNames.KLYSTRACK
         "furnace", "fur", "dmf" -> DecoderNames.FURNACE
         "libdnfamitracker", "dnfamitracker", "famitracker", "dn-famitracker", "dnft" -> DecoderNames.LIB_DN_FAMITRACKER
+        "fluidsynth", "fluid", "midi" -> DecoderNames.FLUID_SYNTH
         "uade", "amiga" -> DecoderNames.UADE
         else -> null
     }
