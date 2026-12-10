@@ -62,6 +62,7 @@ import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.ArtworkSwipePreviewState
 import com.flopster101.siliconplayer.ChannelScopeVisibleElementId
+import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextColorMode
 import com.flopster101.siliconplayer.VisualizationMode
@@ -85,6 +86,7 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import com.flopster101.siliconplayer.ui.visualization.VisualizationDebugOverlay
 import com.flopster101.siliconplayer.ui.visualization.channel.GlChannelScopeTextPalette
+import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMaps
 import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMapsWhenReady
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconNativeGlDesktopVisualization
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconNativeGlFrame
@@ -238,6 +240,19 @@ internal fun AlbumArtPlaceholder(
         runCatching {
             loadChannelScopeNameMapsWhenReady(pluginNameForCoreName(decoderName), DesktopChannelScopeNameSource)
         }.getOrNull()?.let { scopeNameMaps = it }
+        // Program changes rename FluidSynth channels mid-song.
+        if (decoderName.equals(DecoderNames.FLUID_SYNTH, ignoreCase = true)) {
+            while (true) {
+                delay(500)
+                runCatching {
+                    loadChannelScopeNameMaps(pluginNameForCoreName(decoderName), DesktopChannelScopeNameSource)
+                }.getOrNull()?.let { maps ->
+                    if (maps.chipNamesByChannelIndex != scopeNameMaps.chipNamesByChannelIndex) {
+                        scopeNameMaps = scopeNameMaps.copy(chipNamesByChannelIndex = maps.chipNamesByChannelIndex)
+                    }
+                }
+            }
+        }
     }
     var hasStartedPlaybackForTrack by remember { mutableStateOf(false) }
     LaunchedEffect(isPlaying) {

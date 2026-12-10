@@ -106,6 +106,7 @@ import com.flopster101.siliconplayer.ui.visualization.VisualizationDebugOverlay
 import com.flopster101.siliconplayer.ui.visualization.artworkNeedsBlurFill
 import com.flopster101.siliconplayer.ui.visualization.basic.BasicVisualizationOverlay
 import com.flopster101.siliconplayer.ui.visualization.blurThumbPixels
+import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMaps
 import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMapsWhenReady
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import java.io.File
@@ -1579,6 +1580,19 @@ internal fun AlbumArtPlaceholder(
             visChannelScopeInstrumentNamesByIndex = nameMaps.instrumentNamesByIndex
             visChannelScopeSampleNamesByIndex = nameMaps.sampleNamesByIndex
             visChannelScopeChipNamesByChannelIndex = nameMaps.chipNamesByChannelIndex
+        }
+        // Program changes rename FluidSynth channels mid-song.
+        if (decoderName.equals(DecoderNames.FLUID_SYNTH, ignoreCase = true)) {
+            while (true) {
+                delay(500)
+                val maps = loadChannelScopeNameMaps(
+                    pluginNameForCoreName(decoderName),
+                    AndroidChannelScopeNameSource
+                )
+                if (maps.chipNamesByChannelIndex != visChannelScopeChipNamesByChannelIndex) {
+                    visChannelScopeChipNamesByChannelIndex = maps.chipNamesByChannelIndex
+                }
+            }
         }
     }
     LaunchedEffect(

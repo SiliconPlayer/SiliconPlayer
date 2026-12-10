@@ -805,14 +805,15 @@ std::vector<std::string> FluidSynthDecoder::getToggleChannelNames() {
     std::vector<std::string> names;
     names.reserve(kMidiChannels);
     for (int channel = 0; channel < kMidiChannels; ++channel) {
-        std::string name = "Ch " + std::to_string(channel + 1);
+        std::string name;
         if (channel == kDrumChannel) {
-            name += " Drums";
+            name = "Drums";
         } else {
             const int program = channelProgram[static_cast<size_t>(channel)];
             if (program >= 0 && program < 128) {
-                name += " ";
-                name += kGmProgramNames[program];
+                name = kGmProgramNames[program];
+            } else {
+                name = "Ch " + std::to_string(channel + 1);
             }
         }
         names.push_back(std::move(name));
