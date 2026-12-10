@@ -89,8 +89,15 @@ int parseClampedInt(const std::string& value, int fallback, int min, int max) {
 }
 
 bool parseFlag(const std::string& value, bool fallback) {
-    if (value.empty()) return fallback;
-    return std::atoi(value.c_str()) != 0;
+    if (value == "1" || value == "true" || value == "TRUE" || value == "True" ||
+        value == "yes" || value == "YES" || value == "on" || value == "ON") {
+        return true;
+    }
+    if (value == "0" || value == "false" || value == "FALSE" || value == "False" ||
+        value == "no" || value == "NO" || value == "off" || value == "OFF") {
+        return false;
+    }
+    return fallback;
 }
 
 struct FontStamp {
