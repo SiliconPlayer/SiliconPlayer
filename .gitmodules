@@ -28,7 +28,7 @@
 	ignore = dirty
 [submodule "external/fluidsynth"]
 	path = external/fluidsynth
-	url = https://github.com/FluidSynth/fluidsynth
+	url = https://github.com/SiliconPlayer/fluidsynth
 	ignore = dirty
 [submodule "external/libresidfp"]
 	path = external/libresidfp
