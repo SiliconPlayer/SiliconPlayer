@@ -9,7 +9,7 @@ internal object FluidSynthOptionKeys {
 }
 
 internal object FluidSynthConfig {
-    // 100% is FluidSynth's own default gain; the option scales it.
+    // 100% is the calibrated default gain; the option scales it.
     val gainPercentRange = 0..200
     val polyphonyRange = 16..256
     const val defaultGainPercent = 100

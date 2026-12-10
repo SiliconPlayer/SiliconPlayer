@@ -17,14 +17,14 @@ namespace {
 constexpr int kMidiChannels = 16;
 constexpr int kDrumChannel = 9;
 constexpr size_t kMaxFileBytes = 32u * 1024u * 1024u;
-// Above FluidSynth's own 0.2 default; the gain option multiplies this.
-constexpr double kDefaultGain = 0.3;
+// Calibrated to reference-player loudness; the gain option multiplies this.
+constexpr double kDefaultGain = 0.75;
 // Past the player's own 2s grace period, so only stuck voices are cut here.
 constexpr int64_t kTailLimitSeconds = 3;
 constexpr const char* kNoticeMissingSoundfont = "missing_soundfont";
 constexpr const char* kNoticeSoundfontFailed = "soundfont_failed";
 // Stems peak well under the mix; lift toward full height.
-constexpr float kFluidSynthScopeGain = 1.25f;
+constexpr float kFluidSynthScopeGain = 0.5f;
 // FluidSynth render block size; tapped writes never exceed it.
 constexpr int kScopeTapChunkFrames = 64;
 
