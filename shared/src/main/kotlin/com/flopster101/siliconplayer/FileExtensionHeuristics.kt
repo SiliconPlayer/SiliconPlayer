@@ -67,10 +67,14 @@ internal fun inferredDisplayTitleForName(name: String): String {
         val remainder = baseName.substring(firstDot + 1).trim()
         if (isLikelyExtensionToken(prefix) && remainder.isNotBlank() && !isLikelyExtensionToken(remainder)) {
             val remainderLastDot = remainder.lastIndexOf('.')
-            return if (remainderLastDot > 0) {
-                remainder.substring(0, remainderLastDot).ifBlank { remainder }
+            val remainderTitle = if (remainderLastDot > 0) {
+                remainder.substring(0, remainderLastDot)
             } else {
                 remainder
+            }
+            // Version tails are not titles.
+            if (remainderTitle.any { it.isLetter() }) {
+                return remainderTitle.ifBlank { remainder }
             }
         }
     }
