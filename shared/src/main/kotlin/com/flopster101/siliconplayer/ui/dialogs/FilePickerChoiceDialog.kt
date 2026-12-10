@@ -37,11 +37,15 @@ import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.adaptiveDialogModifier
 import com.flopster101.siliconplayer.adaptiveDialogProperties
 
+private const val DEFAULT_SYSTEM_PICKER_DESCRIPTION =
+    "Browse using Android's system document picker (SAF)"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FilePickerChoiceSheet(
     title: String = "Select File Picker",
     subtitle: String? = "Choose how to browse for files",
+    systemPickerDescription: String = DEFAULT_SYSTEM_PICKER_DESCRIPTION,
     onSelectSaf: () -> Unit,
     onSelectBuiltIn: () -> Unit,
     onDismiss: () -> Unit
@@ -53,6 +57,7 @@ internal fun FilePickerChoiceSheet(
         FilePickerChoiceContent(
             title = title,
             subtitle = subtitle,
+            systemPickerDescription = systemPickerDescription,
             onSelectSaf = onSelectSaf,
             onSelectBuiltIn = onSelectBuiltIn,
             onDismiss = onDismiss,
@@ -65,6 +70,7 @@ internal fun FilePickerChoiceSheet(
 internal fun FilePickerChoiceDialog(
     title: String = "Select File Picker",
     subtitle: String? = "Choose how to browse for files",
+    systemPickerDescription: String = DEFAULT_SYSTEM_PICKER_DESCRIPTION,
     onSelectSaf: () -> Unit,
     onSelectBuiltIn: () -> Unit,
     onDismiss: () -> Unit
@@ -80,6 +86,7 @@ internal fun FilePickerChoiceDialog(
             FilePickerChoiceContent(
                 title = title,
                 subtitle = subtitle,
+                systemPickerDescription = systemPickerDescription,
                 onSelectSaf = onSelectSaf,
                 onSelectBuiltIn = onSelectBuiltIn,
                 onDismiss = onDismiss,
@@ -93,6 +100,7 @@ internal fun FilePickerChoiceDialog(
 private fun FilePickerChoiceContent(
     title: String,
     subtitle: String?,
+    systemPickerDescription: String,
     onSelectSaf: () -> Unit,
     onSelectBuiltIn: () -> Unit,
     onDismiss: () -> Unit,
@@ -152,7 +160,7 @@ private fun FilePickerChoiceContent(
             )
             FilePickerOptionCard(
                 title = "System file picker",
-                description = "Browse using Android's system document picker (SAF)",
+                description = systemPickerDescription,
                 icon = Icons.Default.PhoneAndroid,
                 onClick = onSelectSaf
             )

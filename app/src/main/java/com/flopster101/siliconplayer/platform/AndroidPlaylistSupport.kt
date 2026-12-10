@@ -290,7 +290,7 @@ internal fun rememberAndroidPlaylistPlatformSupport(): PlaylistPlatformSupport {
 
 /** Suspends until the user picks a document, or resumes with `null` when the picker is dismissed. */
 @Composable
-private fun rememberUriDocumentPicker(): suspend (Array<String>) -> Uri? {
+internal fun rememberUriDocumentPicker(): suspend (Array<String>) -> Uri? {
     val pending = remember { AtomicReference<CancellableContinuation<Uri?>?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pending.getAndSet(null)?.takeIf { it.isActive }?.resume(uri)

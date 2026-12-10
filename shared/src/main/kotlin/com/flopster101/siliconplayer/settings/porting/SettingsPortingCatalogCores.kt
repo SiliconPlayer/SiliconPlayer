@@ -9,6 +9,7 @@ import com.flopster101.siliconplayer.CrsidDefaults
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.DnfamitrackerDefaults
 import com.flopster101.siliconplayer.FfmpegDefaults
+import com.flopster101.siliconplayer.FluidSynthDefaults
 import com.flopster101.siliconplayer.FurnaceDefaults
 import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.HivelyTrackerDefaults
@@ -237,6 +238,14 @@ private val KnownCoreSettings: Map<String, List<TypedPrefValue>> = mapOf(
     DecoderNames.LAZY_USF2 to listOf(
         intV(CorePreferenceKeys.CORE_RATE_LAZYUSF2, LazyUsf2Defaults.coreSampleRateHz, onlyWhenSet = true),
         boolV(CorePreferenceKeys.LAZYUSF2_USE_HLE_AUDIO, LazyUsf2Defaults.useHleAudio)
+    ),
+    DecoderNames.FLUID_SYNTH to listOf(
+        intV(CorePreferenceKeys.CORE_RATE_FLUIDSYNTH, FluidSynthDefaults.coreSampleRateHz, onlyWhenSet = true),
+        intV(CorePreferenceKeys.FLUIDSYNTH_GAIN_PERCENT, FluidSynthDefaults.gainPercent),
+        intV(CorePreferenceKeys.FLUIDSYNTH_POLYPHONY, FluidSynthDefaults.polyphony),
+        boolV(CorePreferenceKeys.FLUIDSYNTH_REVERB, FluidSynthDefaults.reverb),
+        boolV(CorePreferenceKeys.FLUIDSYNTH_CHORUS, FluidSynthDefaults.chorus),
+        stringV(CorePreferenceKeys.FLUIDSYNTH_SOUNDFONTS, "", onlyWhenSet = true)
     ),
     DecoderNames.AD_PLUG to listOf(
         intV(CorePreferenceKeys.CORE_RATE_ADPLUG, AdPlugDefaults.coreSampleRateHz, onlyWhenSet = true),

@@ -83,6 +83,7 @@ import com.flopster101.siliconplayer.SidPlayFpDefaults
 import com.flopster101.siliconplayer.SidPlayFpOptionKeys
 import com.flopster101.siliconplayer.UadeDefaults
 import com.flopster101.siliconplayer.UadeOptionKeys
+import com.flopster101.siliconplayer.FluidSynthDefaults
 import com.flopster101.siliconplayer.UfmodDefaults
 import com.flopster101.siliconplayer.Vio2sfDefaults
 import com.flopster101.siliconplayer.Vio2sfOptionKeys
@@ -240,6 +241,7 @@ internal fun rememberDesktopSettings(
             uadeSampleRateHz = prefs.getInt(CorePreferenceKeys.CORE_RATE_UADE, UadeDefaults.coreSampleRateHz),
             xmpSampleRateHz = prefs.getInt(CorePreferenceKeys.CORE_RATE_XMP, XmpDefaults.coreSampleRateHz),
             ufmodSampleRateHz = prefs.getInt(CorePreferenceKeys.CORE_RATE_UFMOD, UfmodDefaults.coreSampleRateHz),
+            fluidsynthSampleRateHz = prefs.getInt(CorePreferenceKeys.CORE_RATE_FLUIDSYNTH, FluidSynthDefaults.coreSampleRateHz),
             adPlugOplEngine = prefs.getInt(CorePreferenceKeys.ADPLUG_OPL_ENGINE, AdPlugDefaults.oplEngine),
             xmpInterpolation = prefs.getInt(CorePreferenceKeys.XMP_INTERPOLATION, XmpDefaults.interpolation),
             xmpStereoSeparationPercent = prefs.getInt(CorePreferenceKeys.XMP_STEREO_SEPARATION_PERCENT, XmpDefaults.stereoSeparationPercent),
@@ -561,6 +563,7 @@ internal fun rememberDesktopSettings(
             onOpenAbout = { openSettingsRoute(SettingsRoute.About) },
             pluginCoreActions = SettingsPluginCoreActions(
                 onOpenVgmPlayChipSettings = { openSettingsRoute(SettingsRoute.PluginVgmPlayChipSettings) },
+                onOpenSoundFonts = { openSettingsRoute(SettingsRoute.SoundFont) },
                 onPluginSelected = { pluginName ->
                     onSelectPluginName(pluginName)
                     openSettingsRoute(SettingsRoute.PluginDetail)
@@ -601,6 +604,7 @@ internal fun rememberDesktopSettings(
                 onUadeSampleRateChanged = { putInt(CorePreferenceKeys.CORE_RATE_UADE, it) },
                 onXmpSampleRateChanged = { putInt(CorePreferenceKeys.CORE_RATE_XMP, it) },
                 onUfmodSampleRateChanged = { putInt(CorePreferenceKeys.CORE_RATE_UFMOD, it) },
+                onFluidsynthSampleRateChanged = { putInt(CorePreferenceKeys.CORE_RATE_FLUIDSYNTH, it) },
                 onAdPlugOplEngineChanged = { putInt(CorePreferenceKeys.ADPLUG_OPL_ENGINE, it) },
                 onXmpInterpolationChanged = { putInt(CorePreferenceKeys.XMP_INTERPOLATION, it) },
                 onXmpStereoSeparationPercentChanged = { putInt(CorePreferenceKeys.XMP_STEREO_SEPARATION_PERCENT, it) },

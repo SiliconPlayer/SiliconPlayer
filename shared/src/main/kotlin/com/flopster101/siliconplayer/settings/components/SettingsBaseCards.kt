@@ -147,7 +147,7 @@ private class SettingsRowSequencer {
 private val LocalSettingsRowSequencer = compositionLocalOf<SettingsRowSequencer?> { null }
 private val SettingsOuterCorner = Radius.PanelSize
 private val SettingsInnerCorner = Radius.InnerSize
-private val SettingsInterRowSpacing = 2.dp
+internal val SettingsInterRowSpacing = 2.dp
 private val SettingsSectionLabelStartInset = 8.dp
 private val SettingsSectionTopSpacing = 20.dp
 private val SettingsSectionBottomSpacing = 8.dp

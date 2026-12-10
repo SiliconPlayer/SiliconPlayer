@@ -170,6 +170,7 @@ private fun buildSettingsPluginCoreStateFromStateHolders(
         uadeSampleRateHz = settingsStates.uadeCoreSampleRateHz.intValue,
         xmpSampleRateHz = settingsStates.xmpCoreSampleRateHz.intValue,
         ufmodSampleRateHz = settingsStates.ufmodCoreSampleRateHz.intValue,
+        fluidsynthSampleRateHz = settingsStates.fluidsynthCoreSampleRateHz.intValue,
         adPlugOplEngine = settingsStates.adPlugOplEngine.intValue,
         xmpInterpolation = settingsStates.xmpInterpolation.intValue,
         xmpStereoSeparationPercent = settingsStates.xmpStereoSeparationPercent.intValue,
@@ -253,6 +254,7 @@ private fun buildSettingsPluginCoreStateFromStateHolders(
 internal fun buildSettingsPluginCoreActionsFromStateHolders(
     settingsStates: AppNavigationSettingsStates,
     onOpenVgmPlayChipSettings: () -> Unit = {},
+    onOpenSoundFonts: () -> Unit = {},
     onPluginSelected: (String) -> Unit = {},
     onPluginEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
     onPluginPriorityChanged: (String, Int) -> Unit = { _, _ -> },
@@ -261,6 +263,7 @@ internal fun buildSettingsPluginCoreActionsFromStateHolders(
 ): SettingsPluginCoreActions {
     return SettingsPluginCoreActions(
         onOpenVgmPlayChipSettings = onOpenVgmPlayChipSettings,
+        onOpenSoundFonts = onOpenSoundFonts,
         onPluginSelected = onPluginSelected,
         onPluginEnabledChanged = onPluginEnabledChanged,
         onPluginPriorityChanged = onPluginPriorityChanged,
@@ -282,6 +285,7 @@ internal fun buildSettingsPluginCoreActionsFromStateHolders(
         onUadeSampleRateChanged = { settingsStates.uadeCoreSampleRateHz.intValue = it },
         onXmpSampleRateChanged = { settingsStates.xmpCoreSampleRateHz.intValue = it },
         onUfmodSampleRateChanged = { settingsStates.ufmodCoreSampleRateHz.intValue = it },
+        onFluidsynthSampleRateChanged = { settingsStates.fluidsynthCoreSampleRateHz.intValue = it },
         onAdPlugOplEngineChanged = { settingsStates.adPlugOplEngine.intValue = it },
         onXmpInterpolationChanged = { settingsStates.xmpInterpolation.intValue = it },
         onXmpStereoSeparationPercentChanged = { settingsStates.xmpStereoSeparationPercent.intValue = it },

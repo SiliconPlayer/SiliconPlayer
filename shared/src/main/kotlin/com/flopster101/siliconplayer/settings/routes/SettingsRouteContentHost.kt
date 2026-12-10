@@ -167,6 +167,10 @@ internal fun SettingsRouteContentHost(
                     )
                 }
 
+                SettingsRoute.SoundFont -> {
+                    SoundFontRouteContent()
+                }
+
                 SettingsRoute.PluginFfmpeg -> {
                     PluginSampleRateRouteContent(
                         state = PluginSampleRateRouteState(
@@ -764,6 +768,7 @@ internal fun settingsSecondaryTitle(route: SettingsRoute, selectedPluginName: St
         SettingsRoute.Root -> null
         SettingsRoute.AudioPlugins -> "Audio cores"
         SettingsRoute.PluginDetail -> selectedPluginName?.let { "$it core settings" } ?: "Core settings"
+        SettingsRoute.SoundFont -> "SoundFonts"
         SettingsRoute.PluginVgmPlayChipSettings -> "VGMPlay chip settings"
         SettingsRoute.PluginFfmpeg -> "FFmpeg core settings"
         SettingsRoute.PluginOpenMpt -> "OpenMPT core settings"

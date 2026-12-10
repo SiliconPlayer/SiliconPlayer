@@ -2,6 +2,7 @@ package com.flopster101.siliconplayer
 
 import com.flopster101.siliconplayer.platform.AppPreferences
 import com.flopster101.siliconplayer.platform.ToastHandler
+import com.flopster101.siliconplayer.soundfont.SoundFontStore
 import java.util.Locale
 
 // Shared core-option push table. Normalization mirrors Android AppNavigationCoreEffects;
@@ -99,6 +100,18 @@ internal fun pushCorePrefToNative(
             opt(DecoderNames.AYFLY, AyflyOptionKeys.INT_FREQ, prefs.getInt(key, 0).coerceIn(0, 1000).toString(), CoreOptionApplyPolicy.Live, "Interrupt frequency")
         CorePreferenceKeys.AYFLY_STEREO_SEPARATION_PERCENT ->
             opt(DecoderNames.AYFLY, AyflyOptionKeys.STEREO_SEPARATION, prefs.getInt(key, 67).coerceIn(0, 100).toString(), CoreOptionApplyPolicy.Live, "Stereo separation")
+        CorePreferenceKeys.CORE_RATE_FLUIDSYNTH ->
+            pushCoreRate(DecoderNames.FLUID_SYNTH, clampedRate(prefs.getInt(key, 0)))
+        CorePreferenceKeys.FLUIDSYNTH_GAIN_PERCENT ->
+            opt(DecoderNames.FLUID_SYNTH, FluidSynthOptionKeys.GAIN, prefs.getInt(key, FluidSynthDefaults.gainPercent).coerceIn(FluidSynthConfig.gainPercentRange.first, FluidSynthConfig.gainPercentRange.last).toString(), CoreOptionApplyPolicy.Live, "Master gain")
+        CorePreferenceKeys.FLUIDSYNTH_POLYPHONY ->
+            opt(DecoderNames.FLUID_SYNTH, FluidSynthOptionKeys.POLYPHONY, prefs.getInt(key, FluidSynthDefaults.polyphony).coerceIn(FluidSynthConfig.polyphonyRange.first, FluidSynthConfig.polyphonyRange.last).toString(), CoreOptionApplyPolicy.RequiresPlaybackRestart, "Polyphony")
+        CorePreferenceKeys.FLUIDSYNTH_REVERB ->
+            opt(DecoderNames.FLUID_SYNTH, FluidSynthOptionKeys.REVERB, prefs.getBoolean(key, FluidSynthDefaults.reverb).toString(), CoreOptionApplyPolicy.Live, "Reverb")
+        CorePreferenceKeys.FLUIDSYNTH_CHORUS ->
+            opt(DecoderNames.FLUID_SYNTH, FluidSynthOptionKeys.CHORUS, prefs.getBoolean(key, FluidSynthDefaults.chorus).toString(), CoreOptionApplyPolicy.Live, "Chorus")
+        CorePreferenceKeys.FLUIDSYNTH_SOUNDFONTS ->
+            opt(DecoderNames.FLUID_SYNTH, FluidSynthOptionKeys.SOUNDFONTS, SoundFontStore.activePathsValue(prefs), CoreOptionApplyPolicy.RequiresPlaybackRestart, "SoundFont")
         CorePreferenceKeys.ADPLUG_OPL_ENGINE ->
             opt(DecoderNames.AD_PLUG, AdPlugOptionKeys.OPL_ENGINE, prefs.getInt(key, 0).coerceIn(0, 3).toString(), CoreOptionApplyPolicy.RequiresPlaybackRestart, "Adlib core")
         CorePreferenceKeys.LAZYUSF2_USE_HLE_AUDIO ->

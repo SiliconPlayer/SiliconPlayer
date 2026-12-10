@@ -18,6 +18,8 @@ internal object DesktopPaths {
 
     fun configDir(): File = appDir("XDG_CONFIG_HOME", ".config")
 
+    fun dataDir(): File = appDir("XDG_DATA_HOME", ".local/share")
+
     /**
      * Points `java.util.prefs` at the config dir and moves pre-XDG state into place. Must run
      * before the first `Preferences` access; repeating it is harmless.

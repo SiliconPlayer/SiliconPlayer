@@ -22,6 +22,7 @@ internal data class SettingsPluginCoreState(
     val uadeSampleRateHz: Int,
     val xmpSampleRateHz: Int,
     val ufmodSampleRateHz: Int,
+    val fluidsynthSampleRateHz: Int,
     val adPlugOplEngine: Int,
     val xmpInterpolation: Int,
     val xmpStereoSeparationPercent: Int,
@@ -103,6 +104,7 @@ internal data class SettingsPluginCoreState(
 
 internal data class SettingsPluginCoreActions(
     val onOpenVgmPlayChipSettings: () -> Unit,
+    val onOpenSoundFonts: () -> Unit,
     val onPluginSelected: (String) -> Unit,
     val onPluginEnabledChanged: (String, Boolean) -> Unit,
     val onPluginPriorityChanged: (String, Int) -> Unit,
@@ -124,6 +126,7 @@ internal data class SettingsPluginCoreActions(
     val onUadeSampleRateChanged: (Int) -> Unit,
     val onXmpSampleRateChanged: (Int) -> Unit,
     val onUfmodSampleRateChanged: (Int) -> Unit,
+    val onFluidsynthSampleRateChanged: (Int) -> Unit,
     val onAdPlugOplEngineChanged: (Int) -> Unit,
     val onXmpInterpolationChanged: (Int) -> Unit,
     val onXmpStereoSeparationPercentChanged: (Int) -> Unit,

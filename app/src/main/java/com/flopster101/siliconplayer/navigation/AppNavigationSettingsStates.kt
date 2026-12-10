@@ -32,6 +32,7 @@ internal data class AppNavigationSettingsStates(
     val uadeCoreSampleRateHz: MutableIntState,
     val xmpCoreSampleRateHz: MutableIntState,
     val ufmodCoreSampleRateHz: MutableIntState,
+    val fluidsynthCoreSampleRateHz: MutableIntState,
     val adPlugOplEngine: MutableIntState,
     val xmpInterpolation: MutableIntState,
     val xmpStereoSeparationPercent: MutableIntState,
@@ -231,6 +232,11 @@ internal fun rememberAppNavigationSettingsStates(
     }
     val ufmodCoreSampleRateHz = remember {
         mutableIntStateOf(prefs.getInt(CorePreferenceKeys.CORE_RATE_UFMOD, UfmodDefaults.coreSampleRateHz))
+    }
+    val fluidsynthCoreSampleRateHz = remember {
+        mutableIntStateOf(
+            prefs.getInt(CorePreferenceKeys.CORE_RATE_FLUIDSYNTH, FluidSynthDefaults.coreSampleRateHz)
+        )
     }
     val xmpInterpolation = remember {
         mutableIntStateOf(prefs.getInt(CorePreferenceKeys.XMP_INTERPOLATION, XmpDefaults.interpolation))
@@ -721,6 +727,7 @@ internal fun rememberAppNavigationSettingsStates(
         uadeCoreSampleRateHz = uadeCoreSampleRateHz,
         xmpCoreSampleRateHz = xmpCoreSampleRateHz,
         ufmodCoreSampleRateHz = ufmodCoreSampleRateHz,
+        fluidsynthCoreSampleRateHz = fluidsynthCoreSampleRateHz,
         adPlugOplEngine = adPlugOplEngine,
         xmpInterpolation = xmpInterpolation,
         xmpStereoSeparationPercent = xmpStereoSeparationPercent,

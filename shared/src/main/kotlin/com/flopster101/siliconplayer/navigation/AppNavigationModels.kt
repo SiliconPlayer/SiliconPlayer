@@ -13,6 +13,7 @@ enum class SettingsRoute {
     AudioPlugins,
     PluginDetail,
     PluginVgmPlayChipSettings,
+    SoundFont,
     PluginFfmpeg,
     PluginOpenMpt,
     PluginVgmPlay,
@@ -56,6 +57,7 @@ internal fun settingsRouteOrder(route: SettingsRoute): Int = when (route) {
     SettingsRoute.AudioPlugins -> 1
     SettingsRoute.PluginDetail -> 2
     SettingsRoute.PluginVgmPlayChipSettings -> 3
+    SettingsRoute.SoundFont -> 3
     SettingsRoute.PluginFfmpeg -> 2
     SettingsRoute.PluginOpenMpt -> 2
     SettingsRoute.PluginVgmPlay -> 2

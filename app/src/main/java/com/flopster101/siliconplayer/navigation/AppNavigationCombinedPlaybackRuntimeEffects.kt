@@ -88,7 +88,8 @@ internal fun AppNavigationCombinedPlaybackRuntimeEffects(
     onArtworkBitmapChanged: (ImageBitmap?) -> Unit,
     onArtworkResolvedTrackKeyChanged: (String?) -> Unit,
     resetSubtuneUiState: () -> Unit,
-    onRememberBrowserLocationCleared: () -> Unit
+    onRememberBrowserLocationCleared: () -> Unit,
+    onDecoderNotice: (String, String) -> Unit = { _, _ -> }
 ) {
     AppNavigationPlaybackPollEffects(
         selectedFile = selectedFile,
@@ -153,6 +154,7 @@ internal fun AppNavigationCombinedPlaybackRuntimeEffects(
                 Toast.LENGTH_LONG
             ).show()
         },
+        onDecoderNotice = onDecoderNotice,
         isLocalPlayableFile = isLocalPlayableFile,
         onMetadataAlbumChanged = onMetadataAlbumChanged,
         metadataAlbumProvider = { metadataAlbum },

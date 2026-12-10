@@ -24,6 +24,7 @@ internal fun AppNavigationCoreEffects(
     uadeCoreSampleRateHz: Int,
     xmpCoreSampleRateHz: Int,
     ufmodCoreSampleRateHz: Int,
+    fluidsynthCoreSampleRateHz: Int,
     adPlugOplEngine: Int,
     xmpInterpolation: Int,
     xmpStereoSeparationPercent: Int,
@@ -179,6 +180,17 @@ internal fun AppNavigationCoreEffects(
         val normalized = if (xmpCoreSampleRateHz <= 0) 0 else xmpCoreSampleRateHz.coerceIn(8000, 192000)
         prefs.edit().putInt(CorePreferenceKeys.CORE_RATE_XMP, normalized).apply()
         NativeBridge.setCoreOutputSampleRate(DecoderNames.LIBXMP, normalized)
+    }
+
+    LaunchedEffect(fluidsynthCoreSampleRateHz) {
+        val normalized = if (fluidsynthCoreSampleRateHz <= 0) {
+            0
+        } else {
+            // FluidSynth only accepts 8-96 kHz when the synth is created.
+            fluidsynthCoreSampleRateHz.coerceIn(8000, 96000)
+        }
+        prefs.edit().putInt(CorePreferenceKeys.CORE_RATE_FLUIDSYNTH, normalized).apply()
+        NativeBridge.setCoreOutputSampleRate(DecoderNames.FLUID_SYNTH, normalized)
     }
 
     LaunchedEffect(ufmodCoreSampleRateHz) {
@@ -1207,6 +1219,7 @@ internal fun AppNavigationCoreEffectsFromSettingsStates(
         uadeCoreSampleRateHz = settingsStates.uadeCoreSampleRateHz.intValue,
         xmpCoreSampleRateHz = settingsStates.xmpCoreSampleRateHz.intValue,
         ufmodCoreSampleRateHz = settingsStates.ufmodCoreSampleRateHz.intValue,
+        fluidsynthCoreSampleRateHz = settingsStates.fluidsynthCoreSampleRateHz.intValue,
         adPlugOplEngine = settingsStates.adPlugOplEngine.intValue,
         xmpInterpolation = settingsStates.xmpInterpolation.intValue,
         xmpStereoSeparationPercent = settingsStates.xmpStereoSeparationPercent.intValue,

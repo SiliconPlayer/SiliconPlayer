@@ -560,6 +560,8 @@ fun ProvideAndroidPlatformAdapters(
         LocalSettingsPlatformContent provides settingsPlatformContent,
         LocalAppCacheDir provides context.cacheDir,
         LocalAppConfigDir provides context.filesDir,
+        LocalAppFilesDir provides context.filesDir,
+        LocalSoundFontPickerSupport provides rememberAndroidSoundFontPickerSupport(),
         LocalStorageLocationsProvider provides storageLocationsProvider,
         LocalFileExportHandler provides fileExportHandler,
         content = {

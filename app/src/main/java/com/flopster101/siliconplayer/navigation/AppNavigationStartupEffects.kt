@@ -80,6 +80,10 @@ internal fun AppNavigationStartupEffects(
         NativeBridge.setMultiChannelOutputMode(multiChannelOutputMode.nativeValue)
         applyEffectChainToNative(globalChain)
         applySpatializerConfigToNative(readSpatializerConfig(appPrefs))
+        // Android applies enumerated settings via LaunchedEffects, but cores
+        // whose options live only in the applier table (e.g. FluidSynth's
+        // SoundFonts) would otherwise cold-start with native defaults.
+        pushStoredCorePreferencesToNative(appPrefs)
 
         withContext(Dispatchers.IO) {
             loadPluginConfigurations(prefs)

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.flopster101.siliconplayer.IntChoice
 import com.flopster101.siliconplayer.pluginsettings.AdPlugSettings
+import com.flopster101.siliconplayer.pluginsettings.FluidSynthSettings
 import com.flopster101.siliconplayer.pluginsettings.AyflySettings
 import com.flopster101.siliconplayer.pluginsettings.CrsidSettings
 import com.flopster101.siliconplayer.pluginsettings.FfmpegSettings
@@ -61,6 +62,7 @@ internal data class PluginDetailRouteState(
     val uadeSampleRateHz: Int,
     val xmpSampleRateHz: Int,
     val ufmodSampleRateHz: Int,
+    val fluidsynthSampleRateHz: Int,
     val adPlugOplEngine: Int,
     val xmpInterpolation: Int,
     val xmpStereoSeparationPercent: Int,
@@ -158,6 +160,7 @@ internal data class PluginDetailRouteActions(
     val onUadeSampleRateChanged: (Int) -> Unit,
     val onXmpSampleRateChanged: (Int) -> Unit,
     val onUfmodSampleRateChanged: (Int) -> Unit,
+    val onFluidsynthSampleRateChanged: (Int) -> Unit,
     val onAdPlugOplEngineChanged: (Int) -> Unit,
     val onXmpInterpolationChanged: (Int) -> Unit,
     val onXmpStereoSeparationPercentChanged: (Int) -> Unit,
@@ -185,6 +188,7 @@ internal data class PluginDetailRouteActions(
     val onVgmPlayChipSampleModeChanged: (Int) -> Unit,
     val onVgmPlayChipSampleRateChanged: (Int) -> Unit,
     val onOpenVgmPlayChipSettings: () -> Unit,
+    val onOpenSoundFonts: () -> Unit,
     val onGmeTempoPercentChanged: (Int) -> Unit,
     val onGmeStereoSeparationPercentChanged: (Int) -> Unit,
     val onGmeEchoEnabledChanged: (Boolean) -> Unit,
@@ -334,6 +338,7 @@ internal fun PluginDetailRouteContent(
         DecoderNames.UADE -> state.uadeSampleRateHz
         DecoderNames.LIBXMP -> state.xmpSampleRateHz
         DecoderNames.UFMOD -> state.ufmodSampleRateHz
+        DecoderNames.FLUID_SYNTH -> state.fluidsynthSampleRateHz
         DecoderNames.AYFLY -> state.ayflyCoreSampleRateHz
         DecoderNames.SC68 -> state.sc68SamplingRateHz
         else -> fixedSampleRateHz
@@ -355,6 +360,7 @@ internal fun PluginDetailRouteContent(
         DecoderNames.SC68 -> actions.onSc68SamplingRateHzChanged
         DecoderNames.LIBXMP -> actions.onXmpSampleRateChanged
         DecoderNames.UFMOD -> actions.onUfmodSampleRateChanged
+        DecoderNames.FLUID_SYNTH -> actions.onFluidsynthSampleRateChanged
         DecoderNames.AYFLY -> actions.onAyflyCoreSampleRateHzChanged
         else -> null
     }
@@ -481,6 +487,10 @@ internal fun PluginDetailRouteContent(
         DecoderNames.LAZY_USF2 -> LazyUsf2Settings(
             useHleAudio = state.lazyUsf2UseHleAudio,
             onUseHleAudioChanged = actions.onLazyUsf2UseHleAudioChanged
+        )
+
+        DecoderNames.FLUID_SYNTH -> FluidSynthSettings(
+            onOpenSoundFonts = actions.onOpenSoundFonts
         )
 
         DecoderNames.AD_PLUG -> AdPlugSettings(

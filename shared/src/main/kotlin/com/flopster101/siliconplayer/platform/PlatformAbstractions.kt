@@ -321,10 +321,43 @@ val LocalAppCacheDir = staticCompositionLocalOf<java.io.File> {
     java.io.File(System.getProperty("java.io.tmpdir"), "siliconplayer_cache").also { it.mkdirs() }
 }
 
+// Persistent bulk app data (SoundFonts, preset packs); unlike the cache it is
+// never evicted. Mirrors LocalAppCacheDir.
+val LocalAppFilesDir = staticCompositionLocalOf<java.io.File> {
+    java.io.File(System.getProperty("java.io.tmpdir"), "siliconplayer_files").also { it.mkdirs() }
+}
+
 // Per-domain config files (recents, playlists, favorites, network,
 // credentials). Mirrors LocalAppCacheDir; both platforms must provide it.
 val LocalAppConfigDir = staticCompositionLocalOf<java.io.File> {
     java.io.File(System.getProperty("java.io.tmpdir"), "siliconplayer_config").also { it.mkdirs() }
+}
+
+/** Outcome of the platform SoundFont picker. */
+sealed interface SoundFontPickResult {
+    /** Filesystem path of the chosen SoundFont; it is used where it lives. */
+    data class Picked(val path: String) : SoundFontPickResult
+    data object Cancelled : SoundFontPickResult
+    /** The document has no filesystem path (cloud providers, virtual files). */
+    data object NoPath : SoundFontPickResult
+}
+
+/**
+ * Platform picker for SoundFont files. Only a path comes back: the library
+ * references the file where it lives instead of copying gigabytes into app
+ * storage, so removable media stays usable and removable.
+ */
+interface SoundFontPickerSupport {
+    /** Wording for the platform picker entry in the picker chooser. */
+    val systemPickerDescription: String
+    suspend fun pickSoundFont(): SoundFontPickResult
+}
+
+val LocalSoundFontPickerSupport = staticCompositionLocalOf<SoundFontPickerSupport> {
+    object : SoundFontPickerSupport {
+        override val systemPickerDescription: String = "Browse using the system file picker"
+        override suspend fun pickSoundFont(): SoundFontPickResult = SoundFontPickResult.Cancelled
+    }
 }
 
 /**

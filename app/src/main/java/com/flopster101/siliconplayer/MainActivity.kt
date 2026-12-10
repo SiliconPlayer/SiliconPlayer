@@ -2278,6 +2278,8 @@ private fun AppNavigation(
         onClearPendingPaths = { settingsStates.pendingCacheExportPaths.value = emptyList() }
     )
 
+    var decoderNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
+
     AppNavigationPendingOpenEffects(
         currentView = currentView,
         settingsRoute = settingsRoute,
@@ -2857,7 +2859,8 @@ private fun AppNavigation(
         onRememberBrowserLocationCleared = {
             lastBrowserLocationId = null
             lastBrowserDirectoryPath = null
-        }
+        },
+        onDecoderNotice = { kind, decoder -> decoderNotice = kind to decoder }
     )
 
     if (!storagePermissionState.hasPermission) {
@@ -2939,6 +2942,28 @@ private fun AppNavigation(
         setPlayerExpanded = { isPlayerExpanded = it }
     )
     val openSettingsRoute = settingsNavigationCoordinator.openSettingsRoute
+
+    AppNavigationDecoderNoticeEffects(
+        notice = decoderNotice,
+        onNoticeConsumed = { decoderNotice = null },
+        onOpenSoundFonts = { openSettingsRoute(SettingsRoute.SoundFont, false) },
+        onSoundFontReady = {
+            // The core only reads its SoundFont list on open, so the track has
+            // to be reopened for the freshly downloaded one to be heard. Start
+            // it over: everything played so far was silent.
+            val file = selectedFile
+            if (file != null && file.isFile &&
+                NativeBridge.getCurrentDecoderName() == DecoderNames.FLUID_SYNTH
+            ) {
+                val wasPlaying = isPlaying
+                appScope.launch(Dispatchers.IO) {
+                    NativeBridge.replaceCurrentAudio(file.absolutePath)
+                    NativeBridge.seekTo(0.0)
+                    if (wasPlaying) NativeBridge.startEngineWithPauseResumeFade()
+                }
+            }
+        }
+    )
     val popSettingsRoute = settingsNavigationCoordinator.popSettingsRoute
     val exitSettingsToReturnView = settingsNavigationCoordinator.exitSettingsToReturnView
     val openCurrentCoreSettings = settingsNavigationCoordinator.openCurrentCoreSettings
@@ -3586,6 +3611,9 @@ private fun AppNavigation(
         settingsStates = settingsStates,
         onOpenVgmPlayChipSettings = {
             openSettingsRoute(SettingsRoute.PluginVgmPlayChipSettings, false)
+        },
+        onOpenSoundFonts = {
+            openSettingsRoute(SettingsRoute.SoundFont, false)
         },
         onPluginSelected = { pluginName ->
             selectedPluginName = pluginName

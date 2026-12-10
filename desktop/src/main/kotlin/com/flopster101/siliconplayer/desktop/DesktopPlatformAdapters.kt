@@ -43,6 +43,7 @@ import com.flopster101.siliconplayer.platform.AudioRouteManager
 import com.flopster101.siliconplayer.platform.FileExportHandler
 import com.flopster101.siliconplayer.platform.LocalAppCacheDir
 import com.flopster101.siliconplayer.platform.LocalAppConfigDir
+import com.flopster101.siliconplayer.platform.LocalAppFilesDir
 import com.flopster101.siliconplayer.platform.LocalAppPreferences
 import com.flopster101.siliconplayer.platform.LocalAppVersionInfo
 import com.flopster101.siliconplayer.platform.LocalArtworkCacheSupport
@@ -61,6 +62,7 @@ import com.flopster101.siliconplayer.platform.LocalPreferencesProvider
 import com.flopster101.siliconplayer.platform.LocalProjectMOptionsProvider
 import com.flopster101.siliconplayer.platform.LocalRemoteSourceExportSupport
 import com.flopster101.siliconplayer.platform.LocalSettingsPlatformContent
+import com.flopster101.siliconplayer.platform.LocalSoundFontPickerSupport
 import com.flopster101.siliconplayer.platform.LocalToastHandler
 import com.flopster101.siliconplayer.platform.LocalTrackProbeSupport
 import com.flopster101.siliconplayer.platform.LocalWindowSizeInfo
@@ -730,6 +732,7 @@ fun ProvideDesktopPlatformAdapters(
 
     val cacheDir = remember { DesktopPaths.cacheDir() }
     val configDir = remember { DesktopPaths.configDir() }
+    val filesDir = remember { DesktopPaths.dataDir() }
     remember(configDir) {
         com.flopster101.siliconplayer.NetworkCredentialStore.configDirProvider = { configDir }
     }
@@ -839,6 +842,8 @@ fun ProvideDesktopPlatformAdapters(
         },
         LocalAppCacheDir provides cacheDir,
         LocalAppConfigDir provides configDir,
+        LocalAppFilesDir provides filesDir,
+        LocalSoundFontPickerSupport provides rememberDesktopSoundFontPickerSupport(),
         LocalArtworkCacheSupport provides artworkCacheSupport,
         LocalPlaylistPlatformSupport provides playlistPlatformSupport,
         LocalLibraryRepository provides libraryRepository,
