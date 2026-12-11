@@ -1191,7 +1191,7 @@ Java_com_flopster101_siliconplayer_ui_visualization_gl_SiliconVisNativeBridge_na
         );
         return;
     }
-    constexpr jsize kStride = 18;
+    constexpr jsize kStride = 28;
     const jsize length = env->GetArrayLength(flatStates);
     const jsize channelCount = length / kStride;
     if (channelCount <= 0) {
@@ -1220,6 +1220,10 @@ Java_com_flopster101_siliconplayer_ui_visualization_gl_SiliconVisNativeBridge_na
         state.flags = static_cast<uint32_t>(row[9]);
         for (int extra = 0; extra < 8; ++extra) {
             state.extraNotes[extra] = row[10 + extra];
+        }
+        for (int extra = 0; extra < 5; ++extra) {
+            state.extraEffectLetters[extra] = row[18 + extra * 2];
+            state.extraEffectParams[extra] = row[19 + extra * 2];
         }
     }
     silicon_vis_set_channel_scope_text_states(

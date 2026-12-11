@@ -1245,7 +1245,7 @@ std::vector<int32_t> AudioEngine::getChannelScopeTextState(int maxChannels) {
     if (!lock.owns_lock() || !decoder) return {};
     if (decoder->getChannelScopeTextCapabilities() == 0) return {};
     constexpr int kDecoderStride = 10;
-    constexpr int kExpandedStride = 18;
+    constexpr int kExpandedStride = 28;
     const std::vector<int32_t> flat = decoder->getChannelScopeTextState(maxChannels);
     if (flat.empty() || flat.size() % kDecoderStride != 0) return flat;
     const size_t channels = flat.size() / kDecoderStride;
@@ -1258,9 +1258,23 @@ std::vector<int32_t> AudioEngine::getChannelScopeTextState(int maxChannels) {
         std::sort(chord.begin(), chord.end());
         int extra = 0;
         for (const int32_t key : chord) {
-            if (extra >= kExpandedStride - kDecoderStride || key == src[1] - 1) continue;
+            if (extra >= 8 || key == src[1] - 1) continue;
             dst[kDecoderStride + extra] = key + 1;
             ++extra;
+        }
+        const auto effects =
+            decoder->getChannelScopeEffects(static_cast<int>(channel));
+        for (size_t i = 0; i < effects.size(); ++i) {
+            if (i == 0) {
+                dst[3] = effects[i].first;
+                dst[4] = effects[i].second;
+            } else if (i == 1) {
+                dst[5] = effects[i].first;
+                dst[6] = effects[i].second;
+            } else if (i < 7) {
+                dst[18 + (i - 2) * 2] = effects[i].first;
+                dst[19 + (i - 2) * 2] = effects[i].second;
+            }
         }
     }
     return expanded;

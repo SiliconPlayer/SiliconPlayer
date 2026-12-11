@@ -11,19 +11,22 @@ class ChannelScopeTextLayoutTest {
 
     @Test
     fun parsesPackedTextStates() {
-        val flat = IntArray(36) { -1 }
+        val flat = IntArray(56) { -1 }
         flat[0] = 3
         flat[1] = 61
         flat[2] = 100
         flat[10] = 65
         flat[11] = 69
-        flat[18] = 5
+        flat[18] = 82
+        flat[19] = 40
+        flat[28] = 5
         val parsed = parseChannelScopeTextStates(flat)
         assertEquals(2, parsed.size)
         assertEquals(3, parsed[0].channelIndex)
         assertEquals(61, parsed[0].note)
         assertEquals(100, parsed[0].volume)
         assertEquals(listOf(65, 69), parsed[0].extraNotes)
+        assertEquals(listOf(82 to 40), parsed[0].extraEffects)
         assertEquals(5, parsed[1].channelIndex)
     }
 

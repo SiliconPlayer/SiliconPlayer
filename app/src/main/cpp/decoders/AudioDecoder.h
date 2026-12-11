@@ -119,6 +119,8 @@ public:
     virtual std::vector<int32_t> getChannelScopeTextState(int /*maxChannels*/) { return {}; }
     // All active MIDI keys on a channel, ascending; empty for monophonic cores.
     virtual std::vector<int32_t> getChannelScopeChordNotes(int /*channel*/) { return {}; }
+    // (Letter ASCII, param) pairs in display order; empty keeps stride slots 3-6.
+    virtual std::vector<std::pair<int32_t, int32_t>> getChannelScopeEffects(int /*channel*/) { return {}; }
     // Decoder-specific toggleable channels (names may vary by loaded song/system).
     virtual std::vector<std::string> getToggleChannelNames() { return {}; }
     // Optional per-channel availability bitmap aligned with getToggleChannelNames().
