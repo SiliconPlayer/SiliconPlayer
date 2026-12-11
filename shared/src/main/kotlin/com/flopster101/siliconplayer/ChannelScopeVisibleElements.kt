@@ -49,6 +49,7 @@ private fun channelScopeDecoderNameForCoreId(coreId: String): String? {
         "uade" -> DecoderNames.UADE
         "libupse" -> DecoderNames.LIB_UPSE
         "viogsf" -> DecoderNames.VIOGSF
+        "fluidsynth" -> DecoderNames.FLUID_SYNTH
         else -> null
     }
 }
@@ -226,6 +227,21 @@ private fun channelScopeVisibleElementOptionCatalog(): List<ChannelScopeVisibleE
             coreId = "dnfamitracker",
             coreLabel = "Dn-FamiTracker",
             elementId = ChannelScopeVisibleElementId.Sample
+        ),
+        ChannelScopeVisibleElementOption(
+            coreId = "fluidsynth",
+            coreLabel = "FluidSynth",
+            elementId = ChannelScopeVisibleElementId.Volume
+        ),
+        ChannelScopeVisibleElementOption(
+            coreId = "fluidsynth",
+            coreLabel = "FluidSynth",
+            elementId = ChannelScopeVisibleElementId.EffectPrimary
+        ),
+        ChannelScopeVisibleElementOption(
+            coreId = "fluidsynth",
+            coreLabel = "FluidSynth",
+            elementId = ChannelScopeVisibleElementId.EffectSecondary
         )
     )
 }
@@ -294,6 +310,7 @@ internal fun channelScopeCoreIdForDecoderName(decoderName: String?): String? {
         DecoderNames.UADE -> "uade"
         DecoderNames.LIB_UPSE -> "libupse"
         DecoderNames.VIOGSF -> "viogsf"
+        DecoderNames.FLUID_SYNTH -> "fluidsynth"
         else -> null
     }
 }
