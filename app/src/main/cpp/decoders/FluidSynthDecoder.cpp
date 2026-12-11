@@ -760,7 +760,9 @@ std::shared_ptr<ChannelScopeSharedState> FluidSynthDecoder::getChannelScopeShare
 }
 
 int FluidSynthDecoder::getChannelScopeTextCapabilities() const {
-    return kScopeTextNote;
+    return AudioDecoder::kScopeTextNote |
+           AudioDecoder::kScopeTextVolume |
+           AudioDecoder::kScopeTextEffects;
 }
 
 std::vector<int32_t> FluidSynthDecoder::getChannelScopeChordNotes(int channel) {
@@ -768,6 +770,33 @@ std::vector<int32_t> FluidSynthDecoder::getChannelScopeChordNotes(int channel) {
     if (channel < 0 || channel >= kMidiChannels) return {};
     const auto& notes = channelNotes[static_cast<size_t>(channel)];
     return std::vector<int32_t>(notes.begin(), notes.end());
+}
+
+std::vector<std::pair<int32_t, int32_t>> FluidSynthDecoder::getChannelScopeEffects(int channel) {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::vector<std::pair<int32_t, int32_t>> effects;
+    if (!synth || channel < 0 || channel >= kMidiChannels) return effects;
+    int value = -1;
+    if (fluid_synth_get_cc(synth, channel, 91, &value) == FLUID_OK && value > 0) {
+        effects.emplace_back('R', value);
+    }
+    value = -1;
+    if (fluid_synth_get_cc(synth, channel, 93, &value) == FLUID_OK && value > 0) {
+        effects.emplace_back('C', value);
+    }
+    value = -1;
+    if (fluid_synth_get_pitch_bend(synth, channel, &value) == FLUID_OK && value != 8192) {
+        effects.emplace_back('B', value / 64);
+    }
+    value = -1;
+    if (fluid_synth_get_cc(synth, channel, 10, &value) == FLUID_OK && value != 64) {
+        effects.emplace_back('P', value);
+    }
+    value = -1;
+    if (fluid_synth_get_cc(synth, channel, 1, &value) == FLUID_OK && value > 0) {
+        effects.emplace_back('M', value);
+    }
+    return effects;
 }
 
 std::vector<int32_t> FluidSynthDecoder::getChannelScopeTextState(int maxChannels) {
@@ -779,11 +808,18 @@ std::vector<int32_t> FluidSynthDecoder::getChannelScopeTextState(int maxChannels
         const size_t base = static_cast<size_t>(channel * kStride);
         const auto& notes = channelNotes[static_cast<size_t>(channel)];
         const int note = notes.empty() ? -1 : notes.back();
+        int volume = -1;
+        if (synth) {
+            int ccVolume = -1;
+            if (fluid_synth_get_cc(synth, channel, 7, &ccVolume) == FLUID_OK &&
+                ccVolume != 100) {
+                volume = ccVolume;
+            }
+        }
         flat[base + 0] = channel;
         // Slot 1 carries key+1; the renderer treats <= 0 as no note.
         flat[base + 1] = note >= 0 ? note + 1 : -1;
-        flat[base + 3] = 0;
-        flat[base + 5] = 0;
+        flat[base + 2] = volume;
         flat[base + 9] = note >= 0 ? 1 : 0;
     }
     return flat;

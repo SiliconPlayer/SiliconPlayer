@@ -71,6 +71,7 @@ public:
     int getChannelScopeTextCapabilities() const override;
     std::vector<int32_t> getChannelScopeTextState(int maxChannels) override;
     std::vector<int32_t> getChannelScopeChordNotes(int channel) override;
+    std::vector<std::pair<int32_t, int32_t>> getChannelScopeEffects(int channel) override;
 
     const char* getName() const override { return "FluidSynth"; }
 
