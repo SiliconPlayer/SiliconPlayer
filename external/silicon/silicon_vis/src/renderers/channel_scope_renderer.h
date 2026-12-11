@@ -109,21 +109,18 @@ private:
     void drawVuBars();
     void drawText();
 
-    struct NoteSegment {
+    struct TextSegment {
         std::string text;
         bool held = false;
     };
     struct TextFields {
         std::string channel;
-        std::vector<NoteSegment> noteSegments;
+        std::vector<TextSegment> noteSegments;
+        std::vector<TextSegment> effectSegments;
         std::string volume;
-        std::string effectPrimary;
-        std::string effectSecondary;
         std::string chip;
         std::string identifier;
         bool volumeHeld = false;
-        bool effectPrimaryHeld = false;
-        bool effectSecondaryHeld = false;
     };
 
     struct HeldSlot {
@@ -136,11 +133,16 @@ private:
         bool active = false;
         std::chrono::steady_clock::time_point decayUntil{};
     };
+    struct EffectSlot {
+        int32_t letter = 0;
+        int32_t param = -1;
+        bool active = false;
+        std::chrono::steady_clock::time_point decayUntil{};
+    };
     struct HeldSlots {
         std::vector<ChordSlot> chordSlots;
+        std::vector<EffectSlot> effectSlots;
         HeldSlot volume;
-        HeldSlot effectPrimary;
-        HeldSlot effectSecondary;
     };
 
     static std::vector<std::string> splitNewlineSeparated(const char* text);
