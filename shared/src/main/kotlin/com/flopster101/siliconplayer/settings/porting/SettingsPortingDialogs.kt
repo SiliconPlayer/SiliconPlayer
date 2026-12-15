@@ -257,8 +257,8 @@ private fun PortingTreeDialog(
         confirmButton = {
             Row {
                 TextButton(onClick = onShare, enabled = !busy) { Text("Share") }
-                TextButton(onClick = onExport, enabled = !busy) { Text("Export…") }
-                TextButton(onClick = onImport, enabled = !busy) { Text("Import…") }
+                TextButton(onClick = onExport, enabled = !busy) { Text("Export") }
+                TextButton(onClick = onImport, enabled = !busy) { Text("Import") }
             }
         }
     )
