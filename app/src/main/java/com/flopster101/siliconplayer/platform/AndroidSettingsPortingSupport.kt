@@ -91,7 +91,7 @@ private fun toast(context: Context, message: String) {
 /** Suspends until the user picks a settings file, or resumes with `null` when dismissed. */
 @Composable
 private fun rememberOpenPortingSourcePicker(): suspend (Array<String>) -> Uri? {
-    val pending = AtomicReference<kotlinx.coroutines.CancellableContinuation<Uri?>?>(null)
+    val pending = remember { AtomicReference<kotlinx.coroutines.CancellableContinuation<Uri?>?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pending.getAndSet(null)?.takeIf { it.isActive }?.resume(uri)
     }
@@ -109,7 +109,7 @@ private fun rememberOpenPortingSourcePicker(): suspend (Array<String>) -> Uri? {
 /** Suspends until the user picks an export destination, or `null` when dismissed. */
 @Composable
 private fun rememberCreatePortingTargetPicker(): suspend (String) -> Uri? {
-    val pending = AtomicReference<kotlinx.coroutines.CancellableContinuation<Uri?>?>(null)
+    val pending = remember { AtomicReference<kotlinx.coroutines.CancellableContinuation<Uri?>?>(null) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(PORTING_MIME_TYPE)
     ) { uri ->

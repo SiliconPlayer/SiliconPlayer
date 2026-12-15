@@ -42,6 +42,7 @@ import com.flopster101.siliconplayer.isWatchDevice
 import com.flopster101.siliconplayer.platform.AppPreferences
 import com.flopster101.siliconplayer.platform.LocalAppVersionInfo
 import com.flopster101.siliconplayer.platform.LocalAppPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal val LocalPortingFileIo = androidx.compose.runtime.staticCompositionLocalOf<PortingFileIo> {
@@ -80,6 +81,21 @@ internal fun SettingsPortingDialogHost(
             .toSet()
     )
 
+    fun launchPortingAction(failurePrefix: String, action: suspend () -> Unit) {
+        busy = true
+        scope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                io.toast("$failurePrefix: ${e.message}")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun toggleEntry(id: String) {
         val holder = allEntries(catalog).firstOrNull { it.entry.id == id } ?: return
         val targets = listOf(holder) + descendants(holder)
@@ -98,62 +114,50 @@ internal fun SettingsPortingDialogHost(
             busy = busy,
             onDismiss = onDismiss,
             onShare = {
-                busy = true
-                scope.launch {
-                    runCatching {
-                        val result = SettingsPortingEngine.buildExport(prefs, catalog, selectedIds())
-                        if (result is ExportResult.Ok) {
-                            io.shareExport(
-                                PortingShareRequest(
-                                    bytes = result.text.encodeToByteArray(),
-                                    fileName = defaultPortingFileName(PortingVersionProvider.appVersion)
-                                )
+                launchPortingAction("Export failed") {
+                    val result = SettingsPortingEngine.buildExport(prefs, catalog, selectedIds())
+                    if (result is ExportResult.Ok) {
+                        io.shareExport(
+                            PortingShareRequest(
+                                bytes = result.text.encodeToByteArray(),
+                                fileName = defaultPortingFileName(PortingVersionProvider.appVersion)
                             )
-                            io.toast("Shared ${result.keyCount} values")
-                        } else if (result is ExportResult.Failed) {
-                            io.toast(result.message)
-                        }
-                    }.onFailure { io.toast("Export failed: ${it.message}") }
-                    busy = false
+                        )
+                        io.toast("Shared ${result.keyCount} values")
+                    } else if (result is ExportResult.Failed) {
+                        io.toast(result.message)
+                    }
                 }
             },
             onExport = {
-                busy = true
-                scope.launch {
-                    runCatching {
-                        val result = SettingsPortingEngine.buildExport(prefs, catalog, selectedIds())
-                        if (result is ExportResult.Ok) {
-                            val target = io
-                                .pickExportTarget(defaultPortingFileName(PortingVersionProvider.appVersion))
-                            if (target != null) {
-                                io.writeTarget(target, result.text.encodeToByteArray())
-                                io.toast("Exported ${result.keyCount} values")
-                            }
-                        } else if (result is ExportResult.Failed) {
-                            io.toast(result.message)
+                launchPortingAction("Export failed") {
+                    val result = SettingsPortingEngine.buildExport(prefs, catalog, selectedIds())
+                    if (result is ExportResult.Ok) {
+                        val target = io
+                            .pickExportTarget(defaultPortingFileName(PortingVersionProvider.appVersion))
+                        if (target != null) {
+                            io.writeTarget(target, result.text.encodeToByteArray())
+                            io.toast("Exported ${result.keyCount} values")
                         }
-                    }.onFailure { io.toast("Export failed: ${it.message}") }
-                    busy = false
+                    } else if (result is ExportResult.Failed) {
+                        io.toast(result.message)
+                    }
                 }
             },
             onImport = {
-                busy = true
-                scope.launch {
-                    runCatching {
-                        val source = io.pickImportSource() ?: return@runCatching
-                        val text = source.bytes.decodeToString()
-                        val preview = SettingsPortingEngine.prepareImport(
-                            prefs, catalog, text, PortingPlatformInfo.current
-                        ) as? ImportPreview.Ok
-                        if (preview == null) {
-                            io.toast("Cannot read that settings file")
-                        } else {
-                            importPreview = preview
-                            importText = text
-                            mode = PortingMode.Confirm
-                        }
-                    }.onFailure { io.toast("Import failed: ${it.message}") }
-                    busy = false
+                launchPortingAction("Import failed") {
+                    val source = io.pickImportSource() ?: return@launchPortingAction
+                    val text = source.bytes.decodeToString()
+                    val preview = SettingsPortingEngine.prepareImport(
+                        prefs, catalog, text, PortingPlatformInfo.current
+                    ) as? ImportPreview.Ok
+                    if (preview == null) {
+                        io.toast("Cannot read that settings file")
+                    } else {
+                        importPreview = preview
+                        importText = text
+                        mode = PortingMode.Confirm
+                    }
                 }
             }
         )
@@ -168,23 +172,19 @@ internal fun SettingsPortingDialogHost(
             },
             onConfirm = {
                 val preview = importPreview as ImportPreview.Ok
-                busy = true
-                scope.launch {
-                    runCatching {
-                        val skipped = SettingsPortingEngine.applyImport(
-                            prefs, catalog, importText, selectedIds(), PortingPlatformInfo.current
-                        )
-                        pushDecoderStateToEngine(prefs)
-                        persistDecoderStateAfterImport(prefs)
-                        io.toast(
-                            if (skipped.isEmpty()) "Imported"
-                            else "Imported with ${skipped.size} value(s) skipped"
-                        )
-                        mode = PortingMode.Tree
-                        importPreview = null
-                        importText = ""
-                    }.onFailure { io.toast("Import failed: ${it.message}") }
-                    busy = false
+                launchPortingAction("Import failed") {
+                    val skipped = SettingsPortingEngine.applyImport(
+                        prefs, catalog, importText, selectedIds(), PortingPlatformInfo.current
+                    )
+                    pushDecoderStateToEngine(prefs)
+                    persistDecoderStateAfterImport(prefs)
+                    io.toast(
+                        if (skipped.isEmpty()) "Imported"
+                        else "Imported with ${skipped.size} value(s) skipped"
+                    )
+                    mode = PortingMode.Tree
+                    importPreview = null
+                    importText = ""
                 }
             }
         )
