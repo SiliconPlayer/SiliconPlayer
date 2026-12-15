@@ -98,6 +98,7 @@ internal object SettingsPortingEngine {
                 return@iterateEntries
             }
             val knownKey = located.second.keys.firstOrNull { it.key == key }
+                ?: located.second.dynamicKey?.invoke(key)
             if (knownKey == null) {
                 skipped += ImportSkippedItem(located.first.label, located.second.label, located.first.id, entryId, key, "This version has no such key")
                 return@iterateEntries
@@ -139,6 +140,7 @@ internal object SettingsPortingEngine {
             if (entryId !in selection.selectedEntryIds) return@iterateEntries
             val located = sectionByEntry[entryId] ?: return@iterateEntries
             val knownKey = located.second.keys.firstOrNull { it.key == key }
+                ?: located.second.dynamicKey?.invoke(key)
             if (knownKey == null) {
                 if (raw is SettingsPortingJson.RawValue.Known) {
                     skipped += ImportSkippedItem(located.first.label, located.second.label, located.first.id, entryId, key, "This version has no such key")

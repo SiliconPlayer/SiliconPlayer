@@ -2,6 +2,8 @@ package com.flopster101.siliconplayer.settings.porting
 
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.ChannelScopeVisibleElementId
+import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.PlaylistSortMode
@@ -298,6 +300,11 @@ internal fun buildSettingsPortingCatalog(prefs: AppPreferences): List<PortingSec
             keys,
             isKeyImportable = { _, _, _, platform ->
                 isDecoderSupportedOnPortingPlatform(name, platform)
+            },
+            dynamicKey = if (name.equals(DecoderNames.VGM_PLAY, ignoreCase = true)) {
+                ::vgmChipCoreDynamicKey
+            } else {
+                null
             }
         )
     }
@@ -327,7 +334,8 @@ internal fun buildSettingsPortingCatalog(prefs: AppPreferences): List<PortingSec
                     perCoreVolumePortingEntries(decoders)
                         .filterIsInstance<PortingNode.EntryHolder>()
                         .first()
-                        .entry.keys
+                        .entry.keys,
+                dynamicKey = ::audioEffectsDynamicKey
             ),
             holder(
                 "audio.effects.perSong",
@@ -409,6 +417,7 @@ internal fun buildSettingsPortingCatalog(prefs: AppPreferences): List<PortingSec
             vizSettingKeys() + perCoreVizTextVisibilityEntries(prefs)
                 .filterIsInstance<PortingNode.EntryHolder>()
                 .flatMap { it.entry.keys },
+            dynamicKey = ::channelScopeVisibleDynamicKey,
             children = visualizationSettings.children
         )
     )
@@ -514,8 +523,9 @@ private const val CHANNEL_SCOPE_TEXT_VISIBLE_PREFIX = "visualization_channel_sco
 
 internal fun perCoreVizTextVisibilityEntries(prefs: AppPreferences): List<PortingNode> {
     val nodes = mutableListOf<PortingNode>()
-    prefs.allKeys().filter { it.startsWith(CHANNEL_SCOPE_TEXT_VISIBLE_PREFIX) }
-        .groupBy { it.removePrefix(CHANNEL_SCOPE_TEXT_VISIBLE_PREFIX).substringBefore('_') }
+    prefs.allKeys()
+        .mapNotNull { key -> channelScopeVisibleTokenOf(key)?.let { token -> token to key } }
+        .groupBy({ it.first }, { it.second })
         .forEach { (coreToken, keys) ->
             nodes.add(
                 holder(
@@ -528,6 +538,24 @@ internal fun perCoreVizTextVisibilityEntries(prefs: AppPreferences): List<Portin
         }
     return nodes
 }
+
+private val CHANNEL_SCOPE_ELEMENT_TOKENS = ChannelScopeVisibleElementId.entries.map { it.storageId }
+
+private fun channelScopeVisibleTokenOf(key: String): String? {
+    if (!key.startsWith(CHANNEL_SCOPE_TEXT_VISIBLE_PREFIX)) return null
+    val suffix = CHANNEL_SCOPE_ELEMENT_TOKENS.firstOrNull { key.endsWith("_$it") } ?: return null
+    return key.removePrefix(CHANNEL_SCOPE_TEXT_VISIBLE_PREFIX)
+        .removeSuffix("_$suffix")
+        .takeIf { it.isNotEmpty() }
+}
+
+internal fun channelScopeVisibleDynamicKey(key: String): TypedPrefValue? {
+    if (channelScopeVisibleTokenOf(key) == null) return null
+    return boolV(key, false)
+}
+
+private fun audioEffectsDynamicKey(key: String): TypedPrefValue? =
+    dspCoreDynamicKey(key) ?: effectChainCoreDynamicKey(key) ?: pluginVolumeDynamicKey(key)
 
 internal fun sanitizeDecoderId(name: String): String = buildString {
     name.forEach { c -> if (c.isLetterOrDigit()) append(c.lowercaseChar()) }

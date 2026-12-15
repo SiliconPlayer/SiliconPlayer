@@ -72,7 +72,7 @@ internal object SettingsPortingJson {
             PrefType.Long -> if (slot.opt("v") is Long) slot.getLong("v") else return RawValue.Malformed("not a long")
             PrefType.Float -> {
                 val raw = slot.opt("v")
-                if (raw is Double || raw is Int || raw is Long) raw.toFloat()
+                if (raw is Number) raw.toFloat()
                 else return RawValue.Malformed("not a float")
             }
             PrefType.Boolean -> if (slot.opt("v") is Boolean) slot.getBoolean("v") else return RawValue.Malformed("not a boolean")

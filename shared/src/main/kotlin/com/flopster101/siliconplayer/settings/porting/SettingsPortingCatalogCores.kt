@@ -45,9 +45,10 @@ internal fun holder(
     keys: List<TypedPrefValue>,
     defaultSelected: Boolean = true,
     isKeyImportable: (String, PrefType, Any?, PortingPlatformFamily) -> Boolean = { _, _, _, _ -> true },
+    dynamicKey: ((String) -> TypedPrefValue?)? = null,
     children: List<PortingNode.EntryHolder> = emptyList()
 ) = PortingNode.EntryHolder(
-    PortingEntry(id, label, defaultSelected, null, keys, isKeyImportable),
+    PortingEntry(id, label, defaultSelected, null, keys, isKeyImportable, dynamicKey),
     children
 )
 
@@ -127,22 +128,64 @@ internal fun perCoreEffectChainPortingKeys(
 
 internal fun perCoreDspPortingEntries(prefs: AppPreferences): List<PortingNode> {
     val nodes = mutableListOf<PortingNode>()
-    // Group per-core DSP tokens into one entry each with their keys.
     val byToken = linkedMapOf<String, MutableList<TypedPrefValue>>()
     for (key in prefs.allKeys()) {
-        if (!key.startsWith("audio_dsp_core_")) continue
-        val rest = key.removePrefix("audio_dsp_core_")
-        val end = rest.indexOf('_')
-        if (end <= 0) continue
-        val token = rest.substring(0, end)
-        val suffix = rest.substring(end + 1)
-        val typed = dspTypedValue(key, suffix) ?: continue
+        val typed = dspCoreDynamicKey(key) ?: continue
+        val token = dspCoreTokenOf(key) ?: continue
         byToken.getOrPut(token) { mutableListOf() }.add(typed)
     }
     byToken.forEach { (token, keys) ->
         nodes.add(holder("audio.dsp.${sanitizeDecoderToken(token)}", token, keys))
     }
     return nodes
+}
+
+internal fun effectChainCoreDynamicKey(key: String): TypedPrefValue? {
+    if (!key.startsWith(AppPreferenceKeys.AUDIO_EFFECT_CHAIN_CORE_PREFIX)) return null
+    val token = key.removePrefix(AppPreferenceKeys.AUDIO_EFFECT_CHAIN_CORE_PREFIX)
+    if (token.isEmpty()) return null
+    return stringV(key, "", onlyWhenSet = true)
+}
+
+internal fun pluginVolumeDynamicKey(key: String): TypedPrefValue? {
+    if (!key.startsWith("decoder_") || !key.endsWith("_plugin_volume_db")) return null
+    val name = key.removePrefix("decoder_").removeSuffix("_plugin_volume_db")
+    if (name.isEmpty()) return null
+    return floatV(key, 0f, onlyWhenSet = true)
+}
+
+internal fun vgmChipCoreDynamicKey(key: String): TypedPrefValue? {
+    val prefix = CorePreferenceKeys.vgmPlayChipCoreKey("")
+    if (!key.startsWith(prefix)) return null
+    if (key.length <= prefix.length) return null
+    return intV(key, -1, onlyWhenSet = true)
+}
+
+private val DSP_CORE_BOOL_SUFFIXES = listOf(
+    "bass_enabled", "surround_enabled", "reverb_enabled", "bitcrush_enabled", "ignore_global"
+)
+private val DSP_CORE_INT_SUFFIXES = listOf(
+    "bass_depth", "bass_range", "surround_depth", "surround_delay_ms", "reverb_depth",
+    "reverb_preset", "bitcrush_bits"
+)
+private val DSP_CORE_SUFFIXES = DSP_CORE_INT_SUFFIXES + DSP_CORE_BOOL_SUFFIXES
+
+internal fun dspCoreDynamicKey(key: String): TypedPrefValue? {
+    if (!key.startsWith("audio_dsp_core_")) return null
+    val suffix = DSP_CORE_SUFFIXES.firstOrNull { key.endsWith("_$it") } ?: return null
+    val token = key.removePrefix("audio_dsp_core_").removeSuffix("_$suffix")
+    if (token.isEmpty()) return null
+    return if (suffix in DSP_CORE_BOOL_SUFFIXES) {
+        boolV(key, false, onlyWhenSet = true)
+    } else {
+        intV(key, 0, onlyWhenSet = true)
+    }
+}
+
+private fun dspCoreTokenOf(key: String): String? {
+    if (!key.startsWith("audio_dsp_core_")) return null
+    val suffix = DSP_CORE_SUFFIXES.firstOrNull { key.endsWith("_$it") } ?: return null
+    return key.removePrefix("audio_dsp_core_").removeSuffix("_$suffix").takeIf { it.isNotEmpty() }
 }
 
 internal fun perCoreVolumePortingEntries(decoders: List<String>): List<PortingNode> = listOf(
@@ -166,14 +209,6 @@ private fun dynamicKeysFor(decoder: String, prefs: AppPreferences): List<TypedPr
     return prefs.allKeys()
         .filter { it.startsWith("vgmplay_chip_core_") }
         .map { intV(it, -1, onlyWhenSet = true) }
-}
-
-private fun dspTypedValue(key: String, suffix: String): TypedPrefValue? = when (suffix) {
-    "bass_enabled", "surround_enabled", "reverb_enabled", "bitcrush_enabled", "ignore_global" ->
-        boolV(key, false, onlyWhenSet = true)
-    "bass_depth", "bass_range", "surround_depth", "surround_delay_ms", "reverb_depth",
-    "reverb_preset", "bitcrush_bits" -> intV(key, 0, onlyWhenSet = true)
-    else -> null
 }
 
 private val KnownCoreSettings: Map<String, List<TypedPrefValue>> = mapOf(

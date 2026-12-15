@@ -273,6 +273,52 @@ class DesktopAudioEffectsTest {
         assertEquals(customCore, readCoreEffectChain(dstPrefs, "cRSID"))
     }
 
+    // Per-core keys carry no fixed token list in the catalog; files exported
+    // from a configured install must still import into a clean store.
+    @Test
+    fun settingsPortingAcceptsDynamicCoreKeysOnCleanPrefs() {
+        val text = """
+            {
+              "format": "siliconplayer.settings",
+              "configVersion": 1,
+              "appVersion": "0.2.0",
+              "appPlatform": "android",
+              "generatedAt": 1,
+              "entries": {
+                "audio.effects.global": {
+                  "audio_dsp_core_legacycore_bass_enabled": {"t": "b", "v": true},
+                  "audio_dsp_core_legacycore_bass_depth": {"t": "i", "v": 7},
+                  "audio_effect_chain_core_legacycore": {"t": "s", "v": "{}"},
+                  "decoder_legacycore_plugin_volume_db": {"t": "f", "v": -2.5}
+                },
+                "core.settings.vgmplay": {
+                  "vgmplay_chip_core_LEGACY": {"t": "i", "v": 3}
+                },
+                "viz.shared": {
+                  "visualization_channel_scope_text_visible_legacycore_volume": {"t": "b", "v": true}
+                }
+              }
+            }
+        """.trimIndent()
+        val prefs = InMemoryAppPreferences()
+        val catalog = buildSettingsPortingCatalog(prefs)
+        val selection = PortingSelection(setOf(
+            "audio.effects.global",
+            "core.settings.vgmplay",
+            "viz.shared"
+        ))
+        val skipped = SettingsPortingEngine.applyImport(
+            prefs, catalog, text, selection, PortingPlatformFamily.Android
+        )
+        assertTrue("Expected no skipped keys, got ${skipped.map { it.key + " -> " + it.reason }}", skipped.isEmpty())
+        assertTrue(prefs.getBoolean("audio_dsp_core_legacycore_bass_enabled", false))
+        assertEquals(7, prefs.getInt("audio_dsp_core_legacycore_bass_depth", 0))
+        assertEquals("{}", prefs.getString("audio_effect_chain_core_legacycore", null))
+        assertEquals(-2.5f, prefs.getFloat("decoder_legacycore_plugin_volume_db", 0f), 0.0001f)
+        assertEquals(3, prefs.getInt("vgmplay_chip_core_LEGACY", 0))
+        assertTrue(prefs.getBoolean("visualization_channel_scope_text_visible_legacycore_volume", false))
+    }
+
     @Test
     fun songVolumeStoreRoundTripsAndPersists() {
         val dir = Files.createTempDirectory("siliconplayer-song-volumes-").toFile()

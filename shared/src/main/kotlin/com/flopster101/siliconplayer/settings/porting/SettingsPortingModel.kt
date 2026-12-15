@@ -63,7 +63,12 @@ internal class PortingEntry(
      * platform, decoder names absent from the registry, etc).
      * Returning false skips the key and reports it in the confirm dialog.
      */
-    val isKeyImportable: (key: String, type: PrefType, value: Any?, platform: PortingPlatformFamily) -> Boolean = { _, _, _, _ -> true }
+    val isKeyImportable: (key: String, type: PrefType, value: Any?, platform: PortingPlatformFamily) -> Boolean = { _, _, _, _ -> true },
+    /**
+     * Accepts keys whose token is not fixed in the catalog (per-core DSP,
+     * effect chains, plugin volume, VGMPlay chip cores, scope text visibility).
+     */
+    val dynamicKey: ((String) -> TypedPrefValue?)? = null
 )
 
 /** Non-selectable "(S)" grouping label. */
