@@ -5,6 +5,7 @@ import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.ui.theme.SurfaceLadder
 import com.flopster101.siliconplayer.ui.theme.rememberMorphingCornerShape
 import com.flopster101.siliconplayer.data.sha1Hex
+import com.flopster101.siliconplayer.migrateChannelScopeTextFontToScientifica
 import com.flopster101.siliconplayer.migrateVisualizationBackendsToVulkan
 import com.flopster101.siliconplayer.onGloballyPositionedDeferred
 import com.flopster101.siliconplayer.onSizeChangedDeferred
@@ -346,6 +347,7 @@ private fun rememberPlayerVisualizationPreferenceState(
     defaultVuRenderBackend: VisualizationRenderBackend
 ): PlayerVisualizationPreferenceState {
     migrateVisualizationBackendsToVulkan(prefs)
+    migrateChannelScopeTextFontToScientifica(prefs)
     val state = remember(prefs, defaultBarRenderBackend, defaultVuRenderBackend) {
         PlayerVisualizationPreferenceState(
             oscWindowMs = prefs.getInt(PREF_KEY_VIS_OSC_WINDOW_MS, 40).coerceIn(5, 200),

@@ -210,6 +210,8 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
             assets.directories.add("build/generated/projectmPresetsAssets/main")
             assets.directories.add("build/generated/licensesAssets/main")
             jniLibs.directories.add("build/generated/prebuiltNativeLibs/main")
+            // Single copy of the scope/VU fonts shared with desktop.
+            res.directories.add(rootProject.file("shared/src/main/res").absolutePath)
             java.directories.add("build/generated/source/aboutVersions/main")
             java.directories.add(rootProject.file("shared/src/main/kotlin").absolutePath)
         }

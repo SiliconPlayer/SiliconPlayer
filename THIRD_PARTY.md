@@ -53,6 +53,9 @@ package under `/usr/share/licenses/siliconplayer/`.
 | core.nezplugpp | Public Domain | n/a | external/nezplugpp |
 | core.ufmod | MIT | fddf70d8 | `external/ufmod_c` @ `fddf70d8d712` |
 | lib.roboto | Apache-2.0 | n/a | in-tree |
+| lib.tiny5mono | OFL-1.1 | V3.003 | in-tree |
+| lib.fairfax | OFL-1.1 | 2008-2020 | in-tree |
+| lib.scientifica | OFL-1.1 | 1.0.0 | in-tree |
 | lib.mysofa | BSD-3-Clause | v1.3.5-6cc5b15a | `external/libmysofa` @ `6cc5b15a73e9` |
 | lib.spatialaudio | LGPL-2.1-or-later | 0.4.1-d149ed97 | `external/libspatialaudio` @ `d149ed9744fd` |
 | lib.steamaudio | Apache-2.0 | v4.8.1-0da18255 | `external/steam-audio` @ `0da18255cca5` |
@@ -96,6 +99,12 @@ package under `/usr/share/licenses/siliconplayer/`.
 **lib.dnfamitracker_json**: MIT (SPDX-License-Identifier in Source/json/json.hpp); the 900KB header cannot ride into the license viewer.
 
 **lib.roboto**: Bundled Roboto Medium; VU meter typeface on Android and desktop.
+
+**lib.tiny5mono**: Bundled Tiny5 Mono / Tiny5 Code subsets.
+
+**lib.fairfax**: Bundled Fairfax subsets (Fairfax, SM, Hax, Serif).
+
+**lib.scientifica**: Bundled scientifica subsets.
 
 **lib.spatialaudio**: Shared build so the LGPL grant stays relinkable; used by the spatializer backend.
 

@@ -290,11 +290,19 @@ enum class VisualizationChannelScopeTextFont(
     RaccoonSerif("raccoon_serif", "Raccoon Serif"),
     RaccoonMono("raccoon_mono", "Raccoon Mono"),
     RetroCuteMono("retro_cute_mono", "Retro Pixel Cute Mono"),
-    RetroThick("retro_thick", "Retro Pixel Thick");
+    RetroThick("retro_thick", "Retro Pixel Thick"),
+    Tiny5Mono("tiny5_mono", "Tiny5 Mono"),
+    Tiny5Code("tiny5_code", "Tiny5 Code"),
+    Fairfax("fairfax", "Fairfax"),
+    FairfaxSm("fairfax_sm", "Fairfax SM"),
+    FairfaxHax("fairfax_hax", "Fairfax Hax"),
+    FairfaxSerif("fairfax_serif", "Fairfax Serif"),
+    Scientifica("scientifica", "scientifica"),
+    ScientificaBold("scientifica_bold", "scientifica Bold");
 
     companion object {
         fun fromStorage(value: String?): VisualizationChannelScopeTextFont {
-            return entries.firstOrNull { it.storageValue == value } ?: RetroCuteMono
+            return entries.firstOrNull { it.storageValue == value } ?: Scientifica
         }
     }
 }

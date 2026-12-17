@@ -45,7 +45,7 @@ class DesktopGlFontAtlasTest {
 
     @Test
     fun bundledVuFontResourceIsOnTheClasspath() {
-        val stream = DesktopGlFontAtlas::class.java.getResourceAsStream("/fonts/vumeters/roboto_medium.ttf")
+        val stream = DesktopGlFontAtlas::class.java.getResourceAsStream("/font/roboto_medium.ttf")
         assertTrue("roboto_medium.ttf missing from resources", stream != null)
         stream?.close()
     }
@@ -54,11 +54,19 @@ class DesktopGlFontAtlasTest {
     fun allScopeFontsKeepEveryGlyphOnAtlas() {
         val fonts = listOf(
             Pair(null, true),
-            Pair("/fonts/scope/raccoon_serif_base.ttf", true),
-            Pair("/fonts/scope/raccoon_serif_mono.ttf", true),
-            Pair("/fonts/scope/retro_pixel_cute_mono.ttf", true),
-            Pair("/fonts/scope/retro_pixel_thick.ttf", true),
-            Pair("/fonts/vumeters/roboto_medium.ttf", false)
+            Pair("/font/raccoon_serif_base.ttf", true),
+            Pair("/font/raccoon_serif_mono.ttf", true),
+            Pair("/font/retro_pixel_cute_mono.ttf", true),
+            Pair("/font/retro_pixel_thick.ttf", true),
+            Pair("/font/tiny5_mono.ttf", true),
+            Pair("/font/tiny5_code.ttf", true),
+            Pair("/font/fairfax.ttf", true),
+            Pair("/font/fairfax_sm.ttf", true),
+            Pair("/font/fairfax_hax.ttf", true),
+            Pair("/font/fairfax_serif.ttf", true),
+            Pair("/font/scientifica.ttf", true),
+            Pair("/font/scientifica_bold.ttf", true),
+            Pair("/font/roboto_medium.ttf", false)
         )
         for ((resourcePath, bold) in fonts) {
             val upload = DesktopGlFontAtlas.createAtlasUploadData(
@@ -85,15 +93,29 @@ class DesktopGlFontAtlasTest {
 
     @Test
     fun fallbackBulletIsCenteredWithNormalizedAdvance() {
-        // The bundled scope fonts lack U+2022, so the builder generates
-        // the dot; it must sit centered in a normalized advance with no
-        // ink spilling into neighboring cells.
+        // Fonts lacking U+2022 get a generated dot: generated invariants
+        // only. Fonts with a real bullet keep the has-ink check.
         val fonts = listOf(
             Pair(null, true),
-            Pair("/fonts/scope/raccoon_serif_base.ttf", true),
-            Pair("/fonts/scope/raccoon_serif_mono.ttf", true),
-            Pair("/fonts/scope/retro_pixel_cute_mono.ttf", true),
-            Pair("/fonts/scope/retro_pixel_thick.ttf", true)
+            Pair("/font/raccoon_serif_base.ttf", true),
+            Pair("/font/raccoon_serif_mono.ttf", true),
+            Pair("/font/retro_pixel_cute_mono.ttf", true),
+            Pair("/font/retro_pixel_thick.ttf", true),
+            Pair("/font/tiny5_mono.ttf", true),
+            Pair("/font/tiny5_code.ttf", true),
+            Pair("/font/fairfax.ttf", true),
+            Pair("/font/fairfax_sm.ttf", true),
+            Pair("/font/fairfax_hax.ttf", true),
+            Pair("/font/fairfax_serif.ttf", true),
+            Pair("/font/scientifica.ttf", true),
+            Pair("/font/scientifica_bold.ttf", true)
+        )
+        val generatedBulletFonts = setOf(
+            null,
+            "/font/raccoon_serif_base.ttf",
+            "/font/raccoon_serif_mono.ttf",
+            "/font/retro_pixel_cute_mono.ttf",
+            "/font/retro_pixel_thick.ttf"
         )
         for ((resourcePath, bold) in fonts) {
             val upload = DesktopGlFontAtlas.createAtlasUploadData(
@@ -116,11 +138,12 @@ class DesktopGlFontAtlasTest {
                 dup.float
                 if (code != 0x2022) continue
                 sawBullet = true
-                if (resourcePath != null) {
+                if (resourcePath != null && resourcePath in generatedBulletFonts) {
                     assertEquals(resourcePath, 32f * 0.375f, advance, 0.01f)
                 }
                 val bounds = inkBounds(upload, u0, v0, u1, v1)
                 assertTrue("$resourcePath bullet has no ink", bounds[4] > 0)
+                if (resourcePath !in generatedBulletFonts) continue
                 val slotLeft = u0 * upload.width
                 val slotRight = u1 * upload.width
                 val slotTop = v0 * upload.height

@@ -406,6 +406,40 @@ internal object AboutCatalog {
             )
         ),
         AboutEntity(
+            id = "lib.tiny5mono",
+            kind = AboutEntityKind.Library,
+            name = "Tiny5 Mono / Tiny5 Code",
+            description = "Compact 5-pixel variable font family inspired by 1980s-90s digital minimalism, with monospaced and proportional members.",
+            author = "Stefan Schmidt (Tiny5 Project)",
+            license = "SIL Open Font License 1.1",
+            links = listOf(
+                AboutEntityLink("Project", "https://github.com/Gissio/font_Tiny5Mono"),
+                AboutEntityLink("Source", "https://gissio.github.io/font_Tiny5Mono")
+            )
+        ),
+        AboutEntity(
+            id = "lib.fairfax",
+            kind = AboutEntityKind.Library,
+            name = "Fairfax",
+            description = "6x12 bitmap font family for terminals and editors, with wide Unicode and constructed-script coverage and several variants.",
+            author = "Kreative Software",
+            license = "SIL Open Font License 1.1",
+            links = listOf(
+                AboutEntityLink("Project", "https://www.kreativekorp.com/software/fonts/fairfax/")
+            )
+        ),
+        AboutEntity(
+            id = "lib.scientifica",
+            kind = AboutEntityKind.Library,
+            name = "scientifica",
+            description = "Tall, condensed bitmap font for terminals, largely based on creep with readability tweaks; most characters are 4px wide.",
+            author = "Akshay Oppiliappan",
+            license = "SIL Open Font License 1.1",
+            links = listOf(
+                AboutEntityLink("Source", "https://github.com/oppiliappan/scientifica")
+            )
+        ),
+        AboutEntity(
             id = "lib.smbj",
             kind = AboutEntityKind.Library,
             name = "SMBJ",

@@ -102,6 +102,8 @@ sourceSets.getByName("main") {
     java.srcDir(layout.buildDirectory.dir("generated/source/aboutVersions/main"))
     java.srcDir(generatedDesktopConfigDir)
     resources.srcDir(generatedLicenseAssetsDir)
+    // Single copy of the scope/VU fonts shared with Android.
+    resources.srcDir(rootProject.file("shared/src/main/res").absolutePath)
 }
 
 tasks.named("compileJava") {

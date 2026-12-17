@@ -283,6 +283,27 @@ spdx = "Apache-2.0"
 note = "Bundled Roboto Medium; VU meter typeface on Android and desktop."
 
 [[dep]]
+id = "lib.tiny5mono"
+spdx = "OFL-1.1"
+override = "V3.003"
+license_files = ["tools/licenses/fonts/Tiny5Mono-OFL.txt"]
+note = "Bundled Tiny5 Mono / Tiny5 Code subsets."
+
+[[dep]]
+id = "lib.fairfax"
+spdx = "OFL-1.1"
+override = "2008-2020"
+license_files = ["tools/licenses/fonts/Fairfax-OFL.txt"]
+note = "Bundled Fairfax subsets (Fairfax, SM, Hax, Serif)."
+
+[[dep]]
+id = "lib.scientifica"
+spdx = "OFL-1.1"
+override = "1.0.0"
+license_files = ["tools/licenses/fonts/scientifica-OFL.txt"]
+note = "Bundled scientifica subsets."
+
+[[dep]]
 id = "lib.mysofa"
 spdx = "BSD-3-Clause"
 source = "external/libmysofa"

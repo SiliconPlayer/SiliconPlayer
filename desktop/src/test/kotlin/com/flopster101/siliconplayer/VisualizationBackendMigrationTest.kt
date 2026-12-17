@@ -83,3 +83,34 @@ class VisualizationBackendMigrationTest {
         assertTrue(prefs.getBoolean("visualization_vulkan_backend_migration_done_v1", false))
     }
 }
+
+class ChannelScopeFontMigrationTest {
+
+    @Test
+    fun testMigratesOldDefaultAndAbsentOnce() {
+        val key = AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_FONT
+        var prefs = InMemoryPrefs()
+        migrateChannelScopeTextFontToScientifica(prefs)
+        assertEquals(VisualizationChannelScopeTextFont.Scientifica.storageValue, prefs.getString(key, null))
+
+        prefs = InMemoryPrefs()
+        prefs.edit().putString(key, VisualizationChannelScopeTextFont.RetroCuteMono.storageValue).apply()
+        migrateChannelScopeTextFontToScientifica(prefs)
+        assertEquals(VisualizationChannelScopeTextFont.Scientifica.storageValue, prefs.getString(key, null))
+
+        prefs.edit().putString(key, VisualizationChannelScopeTextFont.Fairfax.storageValue).apply()
+        migrateChannelScopeTextFontToScientifica(prefs)
+        assertEquals(VisualizationChannelScopeTextFont.Fairfax.storageValue, prefs.getString(key, null))
+        assertTrue(prefs.getBoolean("visualization_channel_scope_font_migration_done_v1", false))
+    }
+
+    @Test
+    fun testKeepsDeliberateNonDefaultChoice() {
+        val key = AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_FONT
+        val prefs = InMemoryPrefs()
+        prefs.edit().putString(key, VisualizationChannelScopeTextFont.RaccoonSerif.storageValue).apply()
+        migrateChannelScopeTextFontToScientifica(prefs)
+        assertEquals(VisualizationChannelScopeTextFont.RaccoonSerif.storageValue, prefs.getString(key, null))
+        assertTrue(prefs.getBoolean("visualization_channel_scope_font_migration_done_v1", false))
+    }
+}

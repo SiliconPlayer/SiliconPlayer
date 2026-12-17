@@ -1155,5 +1155,13 @@ internal fun resolveTypeface(context: Context, mode: Int, font: VisualizationCha
         VisualizationChannelScopeTextFont.RaccoonMono -> ResourcesCompat.getFont(context, R.font.raccoon_serif_mono) ?: Typeface.MONOSPACE
         VisualizationChannelScopeTextFont.RetroCuteMono -> ResourcesCompat.getFont(context, R.font.retro_pixel_cute_mono) ?: Typeface.MONOSPACE
         VisualizationChannelScopeTextFont.RetroThick -> ResourcesCompat.getFont(context, R.font.retro_pixel_thick) ?: Typeface.MONOSPACE
+        VisualizationChannelScopeTextFont.Tiny5Mono -> ResourcesCompat.getFont(context, R.font.tiny5_mono) ?: Typeface.MONOSPACE
+        VisualizationChannelScopeTextFont.Tiny5Code -> ResourcesCompat.getFont(context, R.font.tiny5_code) ?: Typeface.MONOSPACE
+        VisualizationChannelScopeTextFont.Fairfax -> ResourcesCompat.getFont(context, R.font.fairfax) ?: Typeface.MONOSPACE
+        VisualizationChannelScopeTextFont.FairfaxSm -> ResourcesCompat.getFont(context, R.font.fairfax_sm) ?: Typeface.MONOSPACE
+        VisualizationChannelScopeTextFont.FairfaxHax -> ResourcesCompat.getFont(context, R.font.fairfax_hax) ?: Typeface.MONOSPACE
+        VisualizationChannelScopeTextFont.FairfaxSerif -> ResourcesCompat.getFont(context, R.font.fairfax_serif) ?: Typeface.MONOSPACE
+        VisualizationChannelScopeTextFont.Scientifica -> ResourcesCompat.getFont(context, R.font.scientifica) ?: Typeface.MONOSPACE
+        VisualizationChannelScopeTextFont.ScientificaBold -> ResourcesCompat.getFont(context, R.font.scientifica_bold) ?: Typeface.MONOSPACE
     }
 }

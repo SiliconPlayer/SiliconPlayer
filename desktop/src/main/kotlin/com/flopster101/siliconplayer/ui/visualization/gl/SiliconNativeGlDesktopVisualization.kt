@@ -203,10 +203,18 @@ private class SiliconNativeDesktopRenderThread(
     private fun scopeFontResourcePath(font: VisualizationChannelScopeTextFont): String? {
         return when (font) {
             VisualizationChannelScopeTextFont.System -> null
-            VisualizationChannelScopeTextFont.RaccoonSerif -> "/fonts/scope/raccoon_serif_base.ttf"
-            VisualizationChannelScopeTextFont.RaccoonMono -> "/fonts/scope/raccoon_serif_mono.ttf"
-            VisualizationChannelScopeTextFont.RetroCuteMono -> "/fonts/scope/retro_pixel_cute_mono.ttf"
-            VisualizationChannelScopeTextFont.RetroThick -> "/fonts/scope/retro_pixel_thick.ttf"
+            VisualizationChannelScopeTextFont.RaccoonSerif -> "/font/raccoon_serif_base.ttf"
+            VisualizationChannelScopeTextFont.RaccoonMono -> "/font/raccoon_serif_mono.ttf"
+            VisualizationChannelScopeTextFont.RetroCuteMono -> "/font/retro_pixel_cute_mono.ttf"
+            VisualizationChannelScopeTextFont.RetroThick -> "/font/retro_pixel_thick.ttf"
+            VisualizationChannelScopeTextFont.Tiny5Mono -> "/font/tiny5_mono.ttf"
+            VisualizationChannelScopeTextFont.Tiny5Code -> "/font/tiny5_code.ttf"
+            VisualizationChannelScopeTextFont.Fairfax -> "/font/fairfax.ttf"
+            VisualizationChannelScopeTextFont.FairfaxSm -> "/font/fairfax_sm.ttf"
+            VisualizationChannelScopeTextFont.FairfaxHax -> "/font/fairfax_hax.ttf"
+            VisualizationChannelScopeTextFont.FairfaxSerif -> "/font/fairfax_serif.ttf"
+            VisualizationChannelScopeTextFont.Scientifica -> "/font/scientifica.ttf"
+            VisualizationChannelScopeTextFont.ScientificaBold -> "/font/scientifica_bold.ttf"
         }
     }
 
@@ -468,7 +476,7 @@ private class SiliconNativeDesktopRenderThread(
                             val uploadData = if (frame.mode == 3) {
                                 DesktopGlFontAtlas.createAtlasUploadData(
                                     fontName = Font.SANS_SERIF,
-                                    fontResourcePath = "/fonts/vumeters/roboto_medium.ttf",
+                                    fontResourcePath = "/font/roboto_medium.ttf",
                                     baseFontSizePx = 32f,
                                     bold = false
                                 )
