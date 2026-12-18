@@ -210,6 +210,7 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
             assets.directories.add("build/generated/projectmPresetsAssets/main")
             assets.directories.add("build/generated/licensesAssets/main")
             jniLibs.directories.add("build/generated/prebuiltNativeLibs/main")
+            jniLibs.directories.add("build/generated/rustNativeLibs/main")
             // Single copy of the scope/VU fonts shared with desktop.
             res.directories.add(rootProject.file("shared/src/main/res").absolutePath)
             java.directories.add("build/generated/source/aboutVersions/main")
@@ -394,6 +395,30 @@ register16kAlignTaskForVariant("debug")
 register16kAlignTaskForVariant("optimizedDebug")
 
 val enableX86 = parseBooleanGradleProperty(providers.gradleProperty("enableX86").orNull)
+val rustNativeAbis = buildList {
+    add("arm64-v8a")
+    add("armeabi-v7a")
+    add("x86_64")
+    if (enableX86) add("x86")
+}
+val buildRustCoreAndroid = tasks.register<Exec>("buildRustCoreAndroid") {
+    group = "build setup"
+    description = "Build the Rust silicon_core library for each configured Android ABI."
+    val script = rootProject.file("rust/build.sh")
+    val outputDir = layout.buildDirectory.dir("generated/rustNativeLibs/main")
+    val abis = rustNativeAbis.joinToString(",")
+    inputs.dir(rootProject.file("rust/crates"))
+    inputs.file(rootProject.file("rust/Cargo.toml"))
+    inputs.file(rootProject.file("rust/Cargo.lock"))
+    inputs.file(rootProject.file("rust-toolchain.toml"))
+    inputs.file(script)
+    inputs.property("rustAbis", abis)
+    outputs.dir(outputDir)
+    workingDir = rootProject.projectDir
+    environment("RUST_ABIS", abis)
+    commandLine(script.absolutePath, "android", outputDir.get().asFile.absolutePath)
+}
+
 val uadeRuntimeAssetAbis = buildList {
     add("arm64-v8a")
     add("armeabi-v7a")
@@ -513,4 +538,5 @@ tasks.named("preBuild").configure {
     dependsOn(syncUadeRuntimeAssets)
     dependsOn(syncProjectMPresetAssets)
     dependsOn(syncPrebuiltNativeLibs)
+    dependsOn(buildRustCoreAndroid)
 }

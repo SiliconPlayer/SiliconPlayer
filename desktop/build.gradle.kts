@@ -150,6 +150,22 @@ compose.desktop {
 
 val nativeBuildDir = layout.buildDirectory.dir("native")
 
+val rustNativeDir = layout.buildDirectory.dir("rustNative")
+val buildRustCoreHost by tasks.registering(Exec::class) {
+    group = "build setup"
+    description = "Build the Rust silicon_core library for the desktop host."
+    val script = rootProject.file("rust/build.sh")
+    val outDir = rustNativeDir.get().asFile
+    inputs.dir(rootProject.file("rust/crates"))
+    inputs.file(rootProject.file("rust/Cargo.toml"))
+    inputs.file(rootProject.file("rust/Cargo.lock"))
+    inputs.file(rootProject.file("rust-toolchain.toml"))
+    inputs.file(script)
+    outputs.dir(outDir)
+    workingDir = rootProject.projectDir
+    commandLine(script.absolutePath, "host", outDir.absolutePath)
+}
+
 val configureDesktopNative by tasks.registering(Exec::class) {
     val srcDir = file("src/native")
     inputs.dir(srcDir)
@@ -187,7 +203,9 @@ val buildDesktopNative by tasks.registering(Exec::class) {
 fun registerDesktopNativesCopy(name: String, appDir: Provider<Directory>) {
     tasks.register<Copy>(name) {
         dependsOn(buildDesktopNative)
+        dependsOn(buildRustCoreHost)
         from(nativeBuildDir.get().asFile) { include("*.so") }
+        from(rustNativeDir.get().asFile) { include("libsilicon_core.so") }
         from(nativeBuildDir.get().asFile.resolve("silicon_vis")) { include("*.so") }
         from(file("prebuilt/x86_64/lib")) { include("*.so*") }
         from(file("prebuilt/x86_64/lib/uade")) { include("uadecore"); into("uade") }
@@ -225,8 +243,9 @@ afterEvaluate {
 
 fun configureNativePaths(task: JavaForkOptions) {
     val nativeDir = nativeBuildDir.get().asFile
+    val rustDir = rustNativeDir.get().asFile
     val prebuiltLibDir = file("prebuilt/x86_64/lib")
-    val combinedPath = "${nativeDir.absolutePath}:${prebuiltLibDir.absolutePath}"
+    val combinedPath = "${nativeDir.absolutePath}:${rustDir.absolutePath}:${prebuiltLibDir.absolutePath}"
     task.systemProperty("java.library.path", combinedPath)
     val currentLd = System.getenv("LD_LIBRARY_PATH") ?: ""
     task.environment(
@@ -237,6 +256,7 @@ fun configureNativePaths(task: JavaForkOptions) {
 
 tasks.withType<JavaExec>().configureEach {
     dependsOn(buildDesktopNative)
+    dependsOn(buildRustCoreHost)
     configureNativePaths(this)
     jvmArgs(portalParentWindowJvmArgs)
 }
@@ -302,6 +322,7 @@ val desktopNativeTest by tasks.registering(Exec::class) {
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildDesktopNative)
+    dependsOn(buildRustCoreHost)
     dependsOn(desktopNativeTest)
     configureNativePaths(this)
 }

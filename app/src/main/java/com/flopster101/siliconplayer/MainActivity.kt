@@ -342,6 +342,11 @@ class MainActivity : ComponentActivity() {
             com.flopster101.siliconplayer.ui.visualization.gl.GpuDeviceDetector.isXclipse()
         }.also { it.isDaemon = true; it.start() }
         NativeBridge.installContext(applicationContext)
+        runCatching {
+            com.flopster101.siliconplayer.SiliconCoreBridge.healthCheck()
+        }.onFailure { t ->
+            android.util.Log.e("SiliconCore", "Rust core health check failed", t)
+        }
         NetworkCredentialStore.preferencesProvider = {
             com.flopster101.siliconplayer.platform.AndroidPreferencesProvider(applicationContext)
                 .getPreferences(AppPreferenceKeys.PREFS_NAME)
