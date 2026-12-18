@@ -2,13 +2,21 @@
 //!
 //! Keep this crate a thin shim: all logic belongs in `silicon_core`.
 
-use jni::objects::JClass;
-use jni::sys::jstring;
+use jni::objects::{JClass, JString};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
+use silicon_core::config;
+use silicon_core::library::{self, json as library_json, LibraryDatabase, LibrarySourceEntity};
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
 use std::sync::OnceLock;
 
 static CACHED_JVM: OnceLock<JavaVM> = OnceLock::new();
+
+fn jstring_arg(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Option<String> {
+    env.get_string(value).ok().map(|s| s.into())
+}
 
 /// Called once from Kotlin (`SiliconCoreBridge.init`) to retain the JVM handle
 /// for future callbacks from Rust worker threads.
@@ -24,21 +32,415 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_nati
 
 #[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_coreVersion<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> jstring {
-    new_jstring(env, silicon_core::version())
+    new_jstring(&mut env, silicon_core::version())
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_healthCheck<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> jstring {
-    new_jstring(env, &silicon_core::health_check())
+    new_jstring(&mut env, &silicon_core::health_check())
 }
 
-fn new_jstring(env: JNIEnv<'_>, value: &str) -> jstring {
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_settingsLoad<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_dir: JString<'local>,
+) -> jstring {
+    let Some(dir) = jstring_arg(&mut env, &config_dir) else {
+        return new_jstring(&mut env, "{}");
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        match config::SettingsStore::load(Path::new(&dir)) {
+            Ok(store) => {
+                let mut map = serde_json::Map::new();
+                for key in store.all_keys() {
+                    if let Some(value) = store.value(&key) {
+                        map.insert(key, setting_to_json(&value));
+                    }
+                }
+                serde_json::Value::Object(map).to_string()
+            }
+            Err(_) => "{}".to_string(),
+        }
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+fn setting_to_json(value: &config::SettingValue) -> serde_json::Value {
+    match value {
+        config::SettingValue::String(s) => serde_json::Value::String(s.clone()),
+        config::SettingValue::Bool(b) => serde_json::Value::Bool(*b),
+        config::SettingValue::Int(i) => serde_json::Value::Number((*i).into()),
+        config::SettingValue::Float(f) => serde_json::Number::from_f64(*f)
+            .map(serde_json::Value::Number)
+            .unwrap_or(serde_json::Value::Null),
+        config::SettingValue::StringSet(set) => serde_json::Value::Array(
+            set.iter()
+                .cloned()
+                .map(serde_json::Value::String)
+                .collect(),
+        ),
+        config::SettingValue::Null => serde_json::Value::Null,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_settingsSave<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_dir: JString<'local>,
+    json_text: JString<'local>,
+) -> jboolean {
+    let (Some(dir), Some(text)) = (
+        jstring_arg(&mut env, &config_dir),
+        jstring_arg(&mut env, &json_text),
+    ) else {
+        return JNI_FALSE;
+    };
+    let ok = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return false;
+        };
+        let Some(object) = parsed.as_object() else {
+            return false;
+        };
+        let mut store = config::SettingsStore::new();
+        for (key, value) in object {
+            if let Some(converted) = json_to_setting(value) {
+                store.put(key, converted);
+            }
+        }
+        store.save(Path::new(&dir)).is_ok()
+    }))
+    .unwrap_or(false);
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+fn json_to_setting(value: &serde_json::Value) -> Option<config::SettingValue> {
+    match value {
+        serde_json::Value::String(s) => Some(config::SettingValue::String(s.clone())),
+        serde_json::Value::Bool(b) => Some(config::SettingValue::Bool(*b)),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(config::SettingValue::Int(i))
+            } else {
+                n.as_f64().map(config::SettingValue::Float)
+            }
+        }
+        serde_json::Value::Array(items) => {
+            let mut set = std::collections::BTreeSet::new();
+            for item in items {
+                let s = item.as_str()?;
+                set.insert(s.to_string());
+            }
+            Some(config::SettingValue::StringSet(set))
+        }
+        serde_json::Value::Null => Some(config::SettingValue::Null),
+        serde_json::Value::Object(_) => None,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_domainReadText<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_dir: JString<'local>,
+    file_name: JString<'local>,
+) -> jstring {
+    let (Some(dir), Some(name)) = (
+        jstring_arg(&mut env, &config_dir),
+        jstring_arg(&mut env, &file_name),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        config::read_domain_text(Path::new(&dir), &name).ok().flatten()
+    }))
+    .unwrap_or(None);
+    match result {
+        Some(text) => new_jstring(&mut env, &text),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_domainWriteText<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_dir: JString<'local>,
+    file_name: JString<'local>,
+    text: JString<'local>,
+) -> jboolean {
+    let (Some(dir), Some(name), Some(text)) = (
+        jstring_arg(&mut env, &config_dir),
+        jstring_arg(&mut env, &file_name),
+        jstring_arg(&mut env, &text),
+    ) else {
+        return JNI_FALSE;
+    };
+    let ok = catch_unwind(AssertUnwindSafe(|| {
+        config::write_domain_text(Path::new(&dir), &name, &text).is_ok()
+    }))
+    .unwrap_or(false);
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_domainDeleteFile<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_dir: JString<'local>,
+    file_name: JString<'local>,
+) -> jboolean {
+    let (Some(dir), Some(name)) = (
+        jstring_arg(&mut env, &config_dir),
+        jstring_arg(&mut env, &file_name),
+    ) else {
+        return JNI_FALSE;
+    };
+    let ok = catch_unwind(AssertUnwindSafe(|| {
+        config::delete_domain_file(Path::new(&dir), &name).is_ok()
+    }))
+    .unwrap_or(false);
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryOpen<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+) -> jboolean {
+    let Some(path) = jstring_arg(&mut env, &db_path) else {
+        return JNI_FALSE;
+    };
+    let ok = catch_unwind(AssertUnwindSafe(|| {
+        LibraryDatabase::open(Path::new(&path)).is_ok()
+    }))
+    .unwrap_or(false);
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+fn with_db<T>(
+    env: &mut JNIEnv<'_>,
+    db_path: &JString<'_>,
+    default: T,
+    f: impl FnOnce(LibraryDatabase) -> T,
+) -> T
+where
+    T: Clone,
+{
+    let Some(path) = jstring_arg(env, db_path) else {
+        return default;
+    };
+    let fallback = default.clone();
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(db) = LibraryDatabase::open(Path::new(&path)) else {
+            return fallback;
+        };
+        f(db)
+    }))
+    .unwrap_or(default)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryTrackCount<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+) -> jlong {
+    with_db(&mut env, &db_path, 0i64, |db| db.track_count().unwrap_or(0))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryTrackCountForSource<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    source_id: JString<'local>,
+) -> jlong {
+    let Some(source_id) = jstring_arg(&mut env, &source_id) else {
+        return 0;
+    };
+    with_db(&mut env, &db_path, 0i64, |db| {
+        db.track_count_for_source(&source_id).unwrap_or(0)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryEnabledTrackCount<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    dedupe: jboolean,
+) -> jlong {
+    let dedupe = dedupe == JNI_TRUE;
+    with_db(&mut env, &db_path, 0i64, |db| {
+        db.enabled_track_count(dedupe).unwrap_or(0)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryAllTracksJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    dedupe: jboolean,
+) -> jstring {
+    let dedupe = dedupe == JNI_TRUE;
+    let text = with_db(&mut env, &db_path, "[]".to_string(), |db| {
+        match db.all_tracks(dedupe) {
+            Ok(tracks) => library_json::tracks_to_json(&tracks),
+            Err(_) => "[]".to_string(),
+        }
+    });
+    new_jstring(&mut env, &text)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryAlbumRowsJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    dedupe: jboolean,
+) -> jstring {
+    let dedupe = dedupe == JNI_TRUE;
+    let text = with_db(&mut env, &db_path, "[]".to_string(), |db| {
+        match db.album_rows(dedupe) {
+            Ok(rows) => library_json::album_rows_to_json(&rows),
+            Err(_) => "[]".to_string(),
+        }
+    });
+    new_jstring(&mut env, &text)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryArtistRowsJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    dedupe: jboolean,
+) -> jstring {
+    let dedupe = dedupe == JNI_TRUE;
+    let text = with_db(&mut env, &db_path, "[]".to_string(), |db| {
+        match db.artist_rows(dedupe) {
+            Ok(rows) => library_json::artist_rows_to_json(&rows),
+            Err(_) => "[]".to_string(),
+        }
+    });
+    new_jstring(&mut env, &text)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryAllSourcesJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+) -> jstring {
+    let text = with_db(&mut env, &db_path, "[]".to_string(), |db| {
+        match db.all_sources() {
+            Ok(sources) => library_json::sources_to_json(&sources),
+            Err(_) => "[]".to_string(),
+        }
+    });
+    new_jstring(&mut env, &text)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryUpsertSource<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    id: JString<'local>,
+    enabled: jboolean,
+    last_sync_ms: jlong,
+) -> jboolean {
+    let Some(id) = jstring_arg(&mut env, &id) else {
+        return JNI_FALSE;
+    };
+    let source = LibrarySourceEntity {
+        id,
+        enabled: enabled == JNI_TRUE,
+        last_sync_ms,
+    };
+    let ok = with_db(&mut env, &db_path, false, |db| db.upsert_source(&source).is_ok());
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_librarySetSourceEnabled<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    id: JString<'local>,
+    enabled: jboolean,
+) -> jboolean {
+    let Some(id) = jstring_arg(&mut env, &id) else {
+        return JNI_FALSE;
+    };
+    let enabled = enabled == JNI_TRUE;
+    let ok = with_db(&mut env, &db_path, false, |db| {
+        db.set_source_enabled(&id, enabled).is_ok()
+    });
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_librarySetSourceSynced<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    db_path: JString<'local>,
+    id: JString<'local>,
+    synced_at_ms: jlong,
+) -> jboolean {
+    let Some(id) = jstring_arg(&mut env, &id) else {
+        return JNI_FALSE;
+    };
+    let ok = with_db(&mut env, &db_path, false, |db| {
+        db.set_source_synced(&id, synced_at_ms).is_ok()
+    });
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[allow(dead_code)]
+fn _touch_library_helpers(_: library::LibraryTrackSourcePair, _: jint) {}
+
+fn new_jstring(env: &mut JNIEnv<'_>, value: &str) -> jstring {
     match env.new_string(value) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut::<jni::sys::_jobject>(),

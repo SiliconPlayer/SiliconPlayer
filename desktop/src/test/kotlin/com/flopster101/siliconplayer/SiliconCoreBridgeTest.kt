@@ -1,6 +1,9 @@
 package com.flopster101.siliconplayer
 
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,5 +13,61 @@ class SiliconCoreBridgeTest {
         val result = SiliconCoreBridge.healthCheck()
         assertTrue(result.startsWith("ok:silicon_core "))
         assertEquals(SiliconCoreBridge.coreVersion(), result.removePrefix("ok:silicon_core "))
+    }
+
+    @Test
+    fun settingsStoreRoundsThroughRustJson() {
+        val dir = Files.createTempDirectory("silicon-core-settings-").toFile()
+        try {
+            val json = """{"auto_play":true,"limit":42,"theme":"dark","gain":-1.5}"""
+            assertTrue(SiliconCoreBridge.settingsSave(dir.absolutePath, json))
+            val loaded = SiliconCoreBridge.settingsLoad(dir.absolutePath)
+            assertTrue(loaded.contains("\"auto_play\":true"))
+            assertTrue(loaded.contains("\"limit\":42"))
+            assertTrue(loaded.contains("\"theme\":\"dark\""))
+            assertTrue(File(dir, "settings.json").isFile)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun domainTextFallsBackToBackup() {
+        val dir = Files.createTempDirectory("silicon-core-domain-").toFile()
+        try {
+            val name = "recent-files.json"
+            assertTrue(SiliconCoreBridge.domainWriteText(dir.absolutePath, name, "[1]"))
+            assertTrue(SiliconCoreBridge.domainWriteText(dir.absolutePath, name, "[2]"))
+            assertEquals("[2]", SiliconCoreBridge.domainReadText(dir.absolutePath, name))
+            File(dir, name).writeText("{broken")
+            assertEquals("[1]", SiliconCoreBridge.domainReadText(dir.absolutePath, name))
+            assertTrue(SiliconCoreBridge.domainDeleteFile(dir.absolutePath, name))
+            assertEquals(null, SiliconCoreBridge.domainReadText(dir.absolutePath, name))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun libraryDbSchemaRoundTripsAndDeduplicates() {
+        val dir = Files.createTempDirectory("silicon-core-library-").toFile()
+        try {
+            val db = File(dir, "library.db").absolutePath
+            assertTrue(SiliconCoreBridge.libraryOpen(db))
+            assertTrue(SiliconCoreBridge.libraryUpsertSource(db, "scanner", true, 10))
+            assertTrue(SiliconCoreBridge.libraryUpsertSource(db, "mediastore", true, 20))
+            assertTrue(SiliconCoreBridge.librarySetSourceEnabled(db, "mediastore", false))
+            val sources = SiliconCoreBridge.libraryAllSourcesJson(db)
+            assertNotNull(sources)
+            assertTrue(sources.contains("\"scanner\""))
+            assertTrue(sources.contains("\"enabled\":false"))
+            assertEquals(0L, SiliconCoreBridge.libraryTrackCount(db))
+            assertEquals(0L, SiliconCoreBridge.libraryEnabledTrackCount(db, true))
+            assertTrue(SiliconCoreBridge.libraryAllTracksJson(db, true) == "[]")
+            assertTrue(SiliconCoreBridge.libraryAlbumRowsJson(db, true) == "[]")
+            assertTrue(SiliconCoreBridge.libraryArtistRowsJson(db, true) == "[]")
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

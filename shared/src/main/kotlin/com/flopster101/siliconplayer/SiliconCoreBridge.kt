@@ -3,8 +3,8 @@ package com.flopster101.siliconplayer
 /**
  * Thin JNI bridge to the Rust `silicon_core` library.
  *
- * Phase 0 only exposes version/health checks; real store and playback APIs
- * will be added here as modules move to Rust.
+ * Store APIs pass plain JSON / primitive arguments; the Rust side owns atomic
+ * reads/writes and the SQLite schema.
  */
 object SiliconCoreBridge {
     init {
@@ -20,4 +20,52 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun healthCheck(): String
+
+    @JvmStatic
+    external fun settingsLoad(configDir: String): String
+
+    @JvmStatic
+    external fun settingsSave(configDir: String, json: String): Boolean
+
+    @JvmStatic
+    external fun domainReadText(configDir: String, fileName: String): String?
+
+    @JvmStatic
+    external fun domainWriteText(configDir: String, fileName: String, text: String): Boolean
+
+    @JvmStatic
+    external fun domainDeleteFile(configDir: String, fileName: String): Boolean
+
+    @JvmStatic
+    external fun libraryOpen(dbPath: String): Boolean
+
+    @JvmStatic
+    external fun libraryTrackCount(dbPath: String): Long
+
+    @JvmStatic
+    external fun libraryTrackCountForSource(dbPath: String, sourceId: String): Long
+
+    @JvmStatic
+    external fun libraryEnabledTrackCount(dbPath: String, dedupe: Boolean): Long
+
+    @JvmStatic
+    external fun libraryAllTracksJson(dbPath: String, dedupe: Boolean): String
+
+    @JvmStatic
+    external fun libraryAlbumRowsJson(dbPath: String, dedupe: Boolean): String
+
+    @JvmStatic
+    external fun libraryArtistRowsJson(dbPath: String, dedupe: Boolean): String
+
+    @JvmStatic
+    external fun libraryAllSourcesJson(dbPath: String): String
+
+    @JvmStatic
+    external fun libraryUpsertSource(dbPath: String, id: String, enabled: Boolean, lastSyncMs: Long): Boolean
+
+    @JvmStatic
+    external fun librarySetSourceEnabled(dbPath: String, id: String, enabled: Boolean): Boolean
+
+    @JvmStatic
+    external fun librarySetSourceSynced(dbPath: String, id: String, syncedAtMs: Long): Boolean
 }
