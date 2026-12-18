@@ -4,20 +4,47 @@ set -e
 # -----------------------------------------------------------------------------
 # Configuration
 # -----------------------------------------------------------------------------
-NDK_VERSION="29.0.14206865" # From local.properties/source.properties
 ANDROID_API=21 # minSdk
 
-# Auto-detect NDK if not set
-if [ -z "$ANDROID_NDK_HOME" ]; then
-    if [ -d "/opt/android-ndk" ]; then
-        export ANDROID_NDK_HOME="/opt/android-ndk"
-    elif [ -d "$HOME/Android/Sdk/ndk/$NDK_VERSION" ]; then
-        export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/$NDK_VERSION"
-    else
-        echo "Error: ANDROID_NDK_HOME not set and could not be found."
-        echo "Please export ANDROID_NDK_HOME=/path/to/ndk"
-        exit 1
-    fi
+# Build deps with the app's pinned NDK (ndkVersion in app/build.gradle.kts).
+SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+NDK_VERSION="$(sed -n 's/.*ndkVersion[^"]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/app/build.gradle.kts" | head -n1)"
+[ -n "$NDK_VERSION" ] || NDK_VERSION="29.0.14206865"
+
+ndk_revision() {
+    sed -n 's/^Pkg\.Revision = //p' "$1/source.properties" 2>/dev/null | head -n1 | tr -d ' \r'
+}
+
+ndk_candidates() {
+    local dirs=()
+    [ -n "${ANDROID_NDK_HOME:-}" ] && dirs+=("$ANDROID_NDK_HOME")
+    [ -n "${ANDROID_HOME:-}" ] && dirs+=("$ANDROID_HOME/ndk/$NDK_VERSION" "$ANDROID_HOME/ndk/"*)
+    [ -n "${ANDROID_SDK_ROOT:-}" ] && dirs+=("$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" "$ANDROID_SDK_ROOT/ndk/"*)
+    dirs+=("$HOME/Android/Sdk/ndk/$NDK_VERSION" "$HOME/Android/Sdk/ndk/"*
+           "/opt/android-sdk/ndk/$NDK_VERSION" "/opt/android-sdk/ndk/"*
+           "/opt/android-ndk")
+    local d
+    for d in "${dirs[@]}"; do
+        [ -f "$d/source.properties" ] && [ -x "$d/ndk-build" ] && echo "$d"
+    done
+}
+
+resolve_ndk_home() {
+    local want="$1" d rev
+    while IFS= read -r d; do
+        rev="$(ndk_revision "$d")"
+        [ "$rev" = "$want" ] && { echo "$d"; return 0; }
+    done <<< "$(ndk_candidates)"
+    return 1
+}
+if ANDROID_NDK_HOME_RESOLVED="$(resolve_ndk_home "$NDK_VERSION")"; then
+    export ANDROID_NDK_HOME="$ANDROID_NDK_HOME_RESOLVED"
+else
+    echo "Error: NDK $NDK_VERSION (app/build.gradle.kts ndkVersion) not found. Scanned:"
+    ndk_candidates | while IFS= read -r d; do echo "  $d ($(ndk_revision "$d"))"; done
+    echo "Install it under \$ANDROID_HOME/ndk or export ANDROID_NDK_HOME to it."
+    exit 1
 fi
 
 echo "Using NDK: $ANDROID_NDK_HOME"
