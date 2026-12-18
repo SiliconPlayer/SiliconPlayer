@@ -343,7 +343,7 @@ class AndroidAudioExportService : Service() {
                     }
                 }
             }
-            val outputName = suggestedAudioExportFileName(request.source.title, request.container)
+            val outputName = androidExportOutputName(request)
             when {
                 request.destinationLocation == DESTINATION_MUSIC && Build.VERSION.SDK_INT >= 29 -> {
                     val values = ContentValues().apply {
@@ -351,6 +351,11 @@ class AndroidAudioExportService : Service() {
                         put(MediaStore.MediaColumns.MIME_TYPE, androidExportMimeType(request.container))
                         put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC)
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    if (request.overwriteExisting) {
+                        deleteAndroidMediaStoreExport(
+                            contentResolver, uriForMediaStore(request), outputName
+                        )
                     }
                     val uri = contentResolver.insert(
                         MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
@@ -368,7 +373,11 @@ class AndroidAudioExportService : Service() {
                 request.destinationLocation == DESTINATION_MUSIC -> {
                     val directory = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
                     directory.mkdirs()
-                    val file = uniqueAndroidExportFile(directory, outputName)
+                    val file = if (request.overwriteExisting) {
+                        File(directory, outputName)
+                    } else {
+                        uniqueAndroidExportFile(directory, outputName)
+                    }
                     createdLegacyFile = file
                     writeToDestination(file.outputStream())
                 }
@@ -629,6 +638,36 @@ internal fun readAndroidExportMetadata(source: AudioExportDialogSource): AudioEx
     )
 }
 
+/** Bare output name: prompt-chosen rename wins over the suggested name. */
+internal fun androidExportOutputName(request: AudioExportUiRequest): String =
+    request.destinationName?.takeIf { it.isNotBlank() }
+        ?: suggestedAudioExportFileName(request.source.title, request.container)
+
+internal fun androidExportOutputName(request: VideoExportUiRequest): String =
+    request.destinationName?.takeIf { it.isNotBlank() }
+        ?: suggestedVideoExportFileName(request.source.title, request.container)
+
+internal fun uriForMediaStore(request: AudioExportUiRequest): Uri =
+    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+
+internal fun uriForMediaStore(request: VideoExportUiRequest): Uri =
+    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+
+/** Deletes same-name MediaStore rows so an overwrite insert reuses the name. */
+internal fun deleteAndroidMediaStoreExport(
+    resolver: android.content.ContentResolver,
+    collection: Uri,
+    displayName: String
+) {
+    runCatching {
+        resolver.delete(
+            collection,
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+            arrayOf(displayName)
+        )
+    }
+}
+
 private fun Intent.putExportRequest(request: AudioExportUiRequest): Intent = apply {
     putExtra("sourceId", request.source.sourceId)
     putExtra("filePath", request.source.filePath)
@@ -646,6 +685,8 @@ private fun Intent.putExportRequest(request: AudioExportUiRequest): Intent = app
     putExtra("ffmpegArguments", request.ffmpegArguments)
     putExtra("externalBinary", request.externalBinaryLocation)
     putExtra("destination", request.destinationLocation)
+    putExtra("overwrite", request.overwriteExisting)
+    putExtra("outputName", request.destinationName)
     putExtra("includeMetadata", request.includeMetadata)
     putExtra("loopType", request.loopType.name)
     putExtra("repeatMode", request.repeatMode.storageValue)
@@ -684,6 +725,8 @@ private fun Intent.readAudioExportRequest(): AudioExportUiRequest {
         ffmpegArguments = getStringExtra("ffmpegArguments").orEmpty(),
         externalBinaryLocation = getStringExtra("externalBinary"),
         destinationLocation = getStringExtra("destination")!!,
+        overwriteExisting = getBooleanExtra("overwrite", false),
+        destinationName = getStringExtra("outputName"),
         includeMetadata = getBooleanExtra("includeMetadata", true),
         loopType = AudioExportLoopType.valueOf(getStringExtra("loopType") ?: AudioExportLoopType.Repeat.name),
         repeatMode = getStringExtra("repeatMode")?.let { raw ->

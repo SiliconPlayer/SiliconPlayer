@@ -249,7 +249,11 @@ internal class VideoExportTabState(
             audioBitrateBps = audioBitrateBps.takeIf { audioCodec != VideoExportAudioCodec.Flac }
         )
 
-    fun buildRequest(destinationLocation: String): VideoExportUiRequest {
+    fun buildRequest(
+        destinationLocation: String,
+        overwriteExisting: Boolean = false,
+        destinationName: String? = null
+    ): VideoExportUiRequest {
         val (width, height) = requireNotNull(resolution)
         val custom = settingsSource == VideoExportSettingsSource.Custom
         return VideoExportUiRequest(
@@ -257,6 +261,8 @@ internal class VideoExportTabState(
             encoder = encoder,
             externalBinaryLocation = platform.externalBinaryLocation,
             destinationLocation = destinationLocation,
+            overwriteExisting = overwriteExisting,
+            destinationName = destinationName,
             container = container,
             videoCodec = videoEncoder.codec,
             videoEncoderName = videoEncoder.codecName,

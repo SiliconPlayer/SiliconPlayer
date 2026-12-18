@@ -7,14 +7,17 @@ import com.flopster101.siliconplayer.export.AudioExportRenderOptions
 import com.flopster101.siliconplayer.export.audioExportBitrates
 import com.flopster101.siliconplayer.export.audioExportDestinationWithExtension
 import com.flopster101.siliconplayer.export.audioExportSubtuneLabel
+import com.flopster101.siliconplayer.export.exportDestinationRenamedFileName
 import com.flopster101.siliconplayer.export.formatAudioExportBitrate
 import com.flopster101.siliconplayer.export.formatAudioExportSizeEstimate
 import com.flopster101.siliconplayer.export.impliedCodec
 import com.flopster101.siliconplayer.export.impliedContainer
+import com.flopster101.siliconplayer.export.isExportDestinationNameValid
 import com.flopster101.siliconplayer.export.mediaCodecContainer
 import com.flopster101.siliconplayer.export.suggestedAudioExportFileName
 import com.flopster101.siliconplayer.export.supportedAudioExportContainers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +29,21 @@ class AudioExportUiModelsTest {
         assertNull(audioExportSubtuneLabel(0, 0))
         assertNull(audioExportSubtuneLabel(0, 1))
         assertEquals("Subtune 2 of 4", audioExportSubtuneLabel(1, 4))
+    }
+
+    @Test
+        fun renamedFileNameAppendsAndBumpsCounter() {
+            assertEquals("Song (2).mp4", exportDestinationRenamedFileName("Song.mp4"))
+            assertEquals("Song (3).mp4", exportDestinationRenamedFileName("Song (2).mp4"))
+            assertEquals("Song (2)", exportDestinationRenamedFileName("Song"))
+    }
+
+    @Test
+    fun renameValidationRejectsSameNameAndSeparators() {
+        assertTrue(isExportDestinationNameValid("Song (2).mp4", "Song.mp4"))
+        assertFalse(isExportDestinationNameValid("Song.mp4", "Song.mp4"))
+        assertFalse(isExportDestinationNameValid("a/b.mp4", "Song.mp4"))
+        assertFalse(isExportDestinationNameValid("  ", "Song.mp4"))
     }
 
     @Test

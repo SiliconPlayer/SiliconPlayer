@@ -1,5 +1,6 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.export.AudioExportDestinationConflict
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportEncoder
 import com.flopster101.siliconplayer.export.AudioExportExecutionState
@@ -48,6 +49,28 @@ class VideoExportTabStateTest {
             state.videoAudioCodecs
         )
         assertTrue(state.canExport)
+    }
+
+    @Test
+        fun conflictWithoutRenameStillPromptsWithOverwriteOnly() {
+            val platform = FakeVideoPlatform(
+                mediaCodecVideo = listOf(VideoExportCodec.H264),
+                ffmpegVideo = listOf(VideoExportCodec.H264),
+                ffmpegAudio = listOf(VideoExportAudioCodec.Aac),
+                conflict = AudioExportDestinationConflict(
+                    fileName = "Song.mp4",
+                    displayLocation = "Movies",
+                    renameAvailable = false
+                ),
+                renameAllowed = false
+            )
+            val state = VideoExportTabState(source(), platform, listOf(VisualizationMode.ChannelScope))
+
+            val conflict = platform.destinationConflict()
+            assertTrue(conflict != null)
+            assertEquals(false, conflict!!.renameAvailable)
+            assertEquals(false, platform.renameDestination("Song (2).mp4"))
+                assertTrue(state.buildRequest("fixtures/out.mp4", overwriteExisting = true).overwriteExisting)
     }
 
     @Test
@@ -214,7 +237,9 @@ private class FakeVideoPlatform(
     private val mediaCodecVideo: List<VideoExportCodec>,
     private val ffmpegVideo: List<VideoExportCodec>,
     private val ffmpegAudio: List<VideoExportAudioCodec>,
-    private val mediaCodecVideoEncoders: List<VideoExportEncoderOption>? = null
+    private val mediaCodecVideoEncoders: List<VideoExportEncoderOption>? = null,
+    private val conflict: AudioExportDestinationConflict? = null,
+    private val renameAllowed: Boolean = true
 ) : AudioExportPlatformAdapter {
     override val executionState = AudioExportExecutionState()
     override val encoders = listOf(
@@ -257,6 +282,10 @@ private class FakeVideoPlatform(
             AudioExportEncoder.ExternalFfmpeg -> ffmpegAudio
             else -> emptyList()
         }
+
+    override fun destinationConflict(): AudioExportDestinationConflict? = conflict
+
+    override fun renameDestination(newName: String): Boolean = renameAllowed
 
     override fun chooseExternalBinary() = Unit
     override fun chooseDestination(suggestedFileName: String) = Unit

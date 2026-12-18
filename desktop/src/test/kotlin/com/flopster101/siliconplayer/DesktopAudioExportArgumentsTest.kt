@@ -15,6 +15,7 @@ import com.flopster101.siliconplayer.export.easyFfmpegOutputArguments
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -42,6 +43,17 @@ class DesktopAudioExportArgumentsTest {
         assertEquals("ffmpeg-custom", arguments.valueAfter("--ffmpeg"))
         assertEquals("-c:a flac", arguments.valueAfter("--ffmpegArgs"))
         assertFalse(arguments.contains("--force"))
+    }
+
+    @Test
+        fun overwriteRequestPassesForce() {
+            val input = tempFolder.newFile("song.sid")
+
+            val arguments = buildDesktopAudioExportArguments(
+                request(input.absolutePath).copy(overwriteExisting = true)
+            )
+
+            assertTrue(arguments.contains("--force"))
     }
 
     @Test

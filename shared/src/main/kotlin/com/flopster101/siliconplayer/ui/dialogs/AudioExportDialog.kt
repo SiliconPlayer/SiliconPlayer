@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import com.flopster101.siliconplayer.ui.theme.ExpressiveLinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import com.flopster101.siliconplayer.ui.theme.ConnectedButtonGroup
 import com.flopster101.siliconplayer.ui.theme.ConnectedButtonGroupItem
@@ -79,6 +80,7 @@ import com.flopster101.siliconplayer.adaptiveDialogProperties
 import com.flopster101.siliconplayer.export.AudioExportCodec
 import com.flopster101.siliconplayer.export.AudioExportCompletionAction
 import com.flopster101.siliconplayer.export.AudioExportContainer
+import com.flopster101.siliconplayer.export.AudioExportDestinationConflict
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportEncoder
 import com.flopster101.siliconplayer.export.AudioExportExecutionState
@@ -97,9 +99,11 @@ import com.flopster101.siliconplayer.export.audioExportEstimatedRemainingSeconds
 import com.flopster101.siliconplayer.export.audioExportSubtuneLabel
 import com.flopster101.siliconplayer.export.defaultAudioExportBitrate
 import com.flopster101.siliconplayer.export.easyFfmpegOutputArguments
+import com.flopster101.siliconplayer.export.exportDestinationRenamedFileName
 import com.flopster101.siliconplayer.export.formatAudioExportBitrate
 import com.flopster101.siliconplayer.export.formatAudioExportByteRate
 import com.flopster101.siliconplayer.export.formatAudioExportSizeEstimate
+import com.flopster101.siliconplayer.export.isExportDestinationNameValid
 import com.flopster101.siliconplayer.export.parseAudioExportTime
 import com.flopster101.siliconplayer.export.suggestedAudioExportFileName
 import com.flopster101.siliconplayer.export.suggestedVideoExportFileName
@@ -271,8 +275,85 @@ internal fun AudioExportDialog(
     )
     val dragToFraction = rememberScrollStateScrollbarDragHandler(scrollState)
 
+    var destinationConflict by rememberSaveable { mutableStateOf<AudioExportDestinationConflict?>(null) }
+
+    fun startExportNow(overwrite: Boolean, renamedName: String?) {
+        // Fresh read: rename already repointed the adapter.
+        val destination = platform.destinationLocation ?: return
+        exportStarted = true
+        if (outputMode == AudioExportOutputMode.Video) {
+            platform.startVideoExport(
+                requireNotNull(videoTab).buildRequest(destination, overwrite, renamedName)
+            )
+        } else {
+            platform.startExport(
+                AudioExportUiRequest(
+                    source = source,
+                    encoder = encoder,
+                    container = container,
+                    codec = codec,
+                    bitrateBps = bitrateBps.takeUnless { isLossless },
+                    ffmpegMode = ffmpegMode,
+                    ffmpegArguments = if (!usesFfmpeg) {
+                        ""
+                    } else if (ffmpegMode == AudioExportFfmpegMode.Advanced) {
+                        ffmpegArguments
+                    } else {
+                        easyFfmpegOutputArguments(codec, bitrateBps.takeUnless { isLossless })
+                            .joinToString(" ")
+                    },
+                    externalBinaryLocation = platform.externalBinaryLocation,
+                    destinationLocation = destination,
+                    overwriteExisting = overwrite,
+                    destinationName = renamedName,
+                    includeMetadata = includeMetadata && container != AudioExportContainer.Amr,
+                    loopType = loopType,
+                    repeatMode = repeatMode,
+                    repeatCount = if (loopType == AudioExportLoopType.Repeat) {
+                        requireNotNull(repeatCount)
+                    } else {
+                        1
+                    },
+                    loopDurationSeconds = if (loopType == AudioExportLoopType.Duration) {
+                        requireNotNull(loopDurationSeconds)
+                    } else {
+                        null
+                    },
+                    renderOptions = AudioExportRenderOptions(
+                        sampleRateHz = sampleRateHz,
+                        sampleFormat = AudioExportSampleFormat.Pcm24,
+                        durationCapSeconds = durationCapSeconds,
+                        endFadeDurationMs = fadeDurationMs,
+                        endFadeCurve = fadeCurve,
+                        endFadePlacement = fadePlacement,
+                        useActiveGain = useActiveGain,
+                        useActiveEffects = useActiveEffects
+                    )
+                )
+            )
+        }
+        if (!platform.executionState.running) exportStarted = false
+    }
+
     if (showingProgress) {
         AudioExportProgressDialog(source, platform, executionState, onDismiss)
+    } else if (destinationConflict != null) {
+        val conflict = requireNotNull(destinationConflict)
+        AudioExportDestinationConflictDialog(
+            conflict = conflict,
+            onDismiss = { destinationConflict = null },
+            onConfirm = { overwrite, renamedName ->
+                if (!overwrite && renamedName != null) {
+                    val ok = platform.renameDestination(renamedName)
+                    if (!ok) {
+                        destinationConflict = conflict
+                        return@AudioExportDestinationConflictDialog
+                    }
+                }
+                destinationConflict = null
+                startExportNow(overwrite, renamedName)
+            },
+        )
     } else {
         Dialog(onDismissRequest = onDismiss, properties = adaptiveDialogProperties()) {
             Surface(
@@ -635,56 +716,12 @@ internal fun AudioExportDialog(
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
                                 onClick = {
-                                    val destination = destinationLocation ?: return@Button
-                                    exportStarted = true
-                                    if (outputMode == AudioExportOutputMode.Video) {
-                                        platform.startVideoExport(requireNotNull(videoTab).buildRequest(destination))
+                                    val conflict = platform.destinationConflict()
+                                    if (conflict != null) {
+                                        destinationConflict = conflict
                                     } else {
-                                        platform.startExport(
-                                            AudioExportUiRequest(
-                                                source = source,
-                                                encoder = encoder,
-                                                container = container,
-                                                codec = codec,
-                                                bitrateBps = bitrateBps.takeUnless { isLossless },
-                                                ffmpegMode = ffmpegMode,
-                                                ffmpegArguments = if (!usesFfmpeg) {
-                                                    ""
-                                                } else if (ffmpegMode == AudioExportFfmpegMode.Advanced) {
-                                                    ffmpegArguments
-                                                } else {
-                                                    easyFfmpegOutputArguments(codec, bitrateBps.takeUnless { isLossless })
-                                                        .joinToString(" ")
-                                                },
-                                                externalBinaryLocation = platform.externalBinaryLocation,
-                                                destinationLocation = destination,
-                                                includeMetadata = includeMetadata && container != AudioExportContainer.Amr,
-                                                loopType = loopType,
-                                                repeatMode = repeatMode,
-                                                repeatCount = if (loopType == AudioExportLoopType.Repeat) {
-                                                    requireNotNull(repeatCount)
-                                                } else {
-                                                    1
-                                                },
-                                                loopDurationSeconds = if (loopType == AudioExportLoopType.Duration) {
-                                                    requireNotNull(loopDurationSeconds)
-                                                } else {
-                                                    null
-                                                },
-                                                renderOptions = AudioExportRenderOptions(
-                                                    sampleRateHz = sampleRateHz,
-                                                    sampleFormat = AudioExportSampleFormat.Pcm24,
-                                                    durationCapSeconds = durationCapSeconds,
-                                                    endFadeDurationMs = fadeDurationMs,
-                                                    endFadeCurve = fadeCurve,
-                                                    endFadePlacement = fadePlacement,
-                                                    useActiveGain = useActiveGain,
-                                                    useActiveEffects = useActiveEffects
-                                                )
-                                            )
-                                        )
+                                        startExportNow(overwrite = false, renamedName = null)
                                     }
-                                    if (!platform.executionState.running) exportStarted = false
                                 },
                                 enabled = if (outputMode == AudioExportOutputMode.Video) {
                                     destinationLocation != null && requireNotNull(videoTab).canExport
@@ -701,6 +738,106 @@ internal fun AudioExportDialog(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioExportDestinationConflictDialog(
+    conflict: AudioExportDestinationConflict,
+    onDismiss: () -> Unit,
+    onConfirm: (overwrite: Boolean, renamedName: String?) -> Unit
+) {
+    var overwrite by remember { mutableStateOf<Boolean?>(null) }
+    var renameText by remember(conflict.fileName) {
+        mutableStateOf(exportDestinationRenamedFileName(conflict.fileName) ?: conflict.fileName)
+    }
+    val renameEnabled = conflict.renameAvailable
+    val renameValid = renameEnabled && isExportDestinationNameValid(renameText, conflict.fileName)
+    val confirmEnabled = overwrite == true || (overwrite == false && renameValid)
+    FloatingActionDialog(
+        title = "File already exists",
+        onDismiss = onDismiss,
+        dismissText = "Cancel",
+        confirmText = "Export",
+        confirmEnabled = confirmEnabled,
+        onConfirm = {
+            onConfirm(overwrite == true, if (overwrite == false) renameText.trim() else null)
+        }
+    ) {
+        TrackTextInputActive()
+        Text(
+            text = buildString {
+                append("\u201C")
+                append(conflict.fileName)
+                append("\u201D already exists")
+                conflict.displayLocation?.takeIf { it.isNotBlank() }?.let {
+                    append(" in ")
+                    append(it)
+                }
+                append(".")
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { overwrite = true },
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RadioButton(selected = overwrite == true, onClick = { overwrite = true })
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                Text("Overwrite", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Replace the existing file.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RadioButton(
+                selected = overwrite == false,
+                onClick = { if (renameEnabled) overwrite = false },
+                enabled = renameEnabled
+            )
+            Column(modifier = Modifier.weight(1f).padding(top = 4.dp)) {
+                Text(
+                    text = "Rename",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (renameEnabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                if (renameEnabled) {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        singleLine = true,
+                        isError = renameText.isNotBlank() && !renameValid && overwrite == false,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        shape = Radius.Control
+                    )
+                    Text(
+                        text = "Name the new file instead; the existing one stays untouched.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Renaming is not available for this destination.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

@@ -196,6 +196,9 @@ internal data class VideoExportUiRequest(
     val encoder: AudioExportEncoder,
     val externalBinaryLocation: String?,
     val destinationLocation: String,
+    val overwriteExisting: Boolean = false,
+    /** Bare file name chosen via the overwrite prompt; null keeps the suggested name. */
+    val destinationName: String? = null,
     val container: VideoExportContainer = VideoExportContainer.Mp4,
     val videoCodec: VideoExportCodec,
     /** MediaCodec component to encode with, or null to let the platform pick. */

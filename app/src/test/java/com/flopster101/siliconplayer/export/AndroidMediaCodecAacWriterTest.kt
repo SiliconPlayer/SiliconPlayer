@@ -1,5 +1,6 @@
 package com.flopster101.siliconplayer.export
 
+import com.flopster101.siliconplayer.VisualizationMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
@@ -44,6 +45,64 @@ class AndroidMediaCodecAacWriterTest {
 
         assertEquals("Song (2).m4a", result.name)
         assertEquals(1, existing.readBytes().size)
+    }
+
+    @Test
+        fun outputNamePrefersPromptRenameOverSuggestedName() {
+            val source = AudioExportDialogSource(
+                sourceId = null,
+                filePath = null,
+                title = "Song",
+                artist = "",
+                decoderName = null,
+                subtuneIndex = 0,
+                subtuneCount = 1,
+                durationSeconds = 10.0
+            )
+            val audio = AudioExportUiRequest(
+                source = source,
+                encoder = AudioExportEncoder.MediaCodec,
+                container = AudioExportContainer.M4a,
+                codec = AudioExportCodec.Aac,
+                bitrateBps = 256_000,
+                ffmpegMode = AudioExportFfmpegMode.Easy,
+                ffmpegArguments = "",
+                externalBinaryLocation = null,
+                destinationLocation = "siliconplayer-music",
+                destinationName = "Song (2).m4a",
+                includeMetadata = true,
+                loopType = AudioExportLoopType.Repeat,
+                repeatMode = AudioExportRepeatMode.LoopPoint,
+                repeatCount = 1,
+                loopDurationSeconds = null,
+                renderOptions = AudioExportRenderOptions()
+            )
+            assertEquals("Song (2).m4a", androidExportOutputName(audio))
+
+            val video = VideoExportUiRequest(
+                source = source,
+                encoder = AudioExportEncoder.MediaCodec,
+                externalBinaryLocation = null,
+                destinationLocation = "siliconplayer-movies",
+                container = VideoExportContainer.Mp4,
+                videoCodec = VideoExportCodec.H264,
+                fps = 30,
+                width = 1920,
+                height = 1080,
+                videoBitrate = "12M",
+                visualizer = VisualizationMode.ChannelScope,
+                settingsSource = VideoExportSettingsSource.AppSettings,
+                preferVulkan = true,
+                channelScopeAntialiasMethod = null,
+                channelScopeTriggerMode = null,
+                timing = VideoExportTiming(),
+                audioCodec = VideoExportAudioCodec.Aac,
+                audioBitrateBps = 192_000,
+                includeMetadata = true,
+                useActiveGain = true,
+                useActiveEffects = true
+            )
+            assertEquals("Song.mp4", androidExportOutputName(video))
     }
 
     @Test

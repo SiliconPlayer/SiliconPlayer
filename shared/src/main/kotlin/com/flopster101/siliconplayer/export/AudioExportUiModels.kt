@@ -75,6 +75,9 @@ internal data class AudioExportUiRequest(
     val ffmpegArguments: String,
     val externalBinaryLocation: String?,
     val destinationLocation: String,
+    val overwriteExisting: Boolean = false,
+    /** Bare file name chosen via the overwrite prompt; null keeps the suggested name. */
+    val destinationName: String? = null,
     val includeMetadata: Boolean,
     val loopType: AudioExportLoopType,
     val repeatMode: AudioExportRepeatMode,
@@ -125,6 +128,9 @@ internal interface AudioExportPlatformAdapter {
     fun chooseDestination(suggestedFileName: String)
     fun resetDestination(suggestedFileName: String)
     fun setDestination(location: String)
+    fun destinationConflict(): AudioExportDestinationConflict? = null
+    /** Rename the destination file in place; adapters that cannot must return false. */
+    fun renameDestination(newName: String): Boolean = false
     fun startExport(request: AudioExportUiRequest)
     fun startVideoExport(request: VideoExportUiRequest) = Unit
     fun cancelExport()
@@ -132,6 +138,35 @@ internal interface AudioExportPlatformAdapter {
     fun openCompletionFolder(completion: AudioExportCompletion) = Unit
     fun playCompletion(completion: AudioExportCompletion) = Unit
     fun clearCompletion() = Unit
+}
+
+/** Existing file at the export destination; renameAvailable mirrors adapter rename support. */
+internal data class AudioExportDestinationConflict(
+    val fileName: String,
+    val displayLocation: String?,
+    val renameAvailable: Boolean
+)
+
+/** " (2)" suffix used when a rename is confirmed; supports further bumps. */
+internal fun exportDestinationRenamedFileName(fileName: String): String? {
+    val trimmed = fileName.trim()
+    if (trimmed.isEmpty()) return null
+    val dot = trimmed.lastIndexOf('.')
+    val base = if (dot > 0) trimmed.substring(0, dot) else trimmed
+    val extension = if (dot > 0) trimmed.substring(dot + 1).trim() else ""
+    if (base.isEmpty()) return null
+    val bumped = Regex("^(.*) \\((\\d+)\\)$").matchEntire(base)?.let { match ->
+        match.groupValues[1] + " (" + (match.groupValues[2].toInt() + 1) + ")"
+    } ?: "$base (2)"
+    val suffix = if (extension.isEmpty()) "" else ".$extension"
+    return "$bumped$suffix"
+}
+
+/** True when [name] is a usable bare file name distinct from [currentName]. */
+internal fun isExportDestinationNameValid(name: String, currentName: String): Boolean {
+    val trimmed = name.trim()
+    return trimmed.isNotEmpty() && trimmed != currentName &&
+        trimmed.none { it in "\\/:*?\"<>|" }
 }
 
 internal val LocalAudioExportPlatformAdapter = staticCompositionLocalOf<AudioExportPlatformAdapter?> { null }

@@ -15,6 +15,7 @@ import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.export.AudioExportCompletedTrack
 import com.flopster101.siliconplayer.export.AudioExportCompletion
 import com.flopster101.siliconplayer.export.AudioExportCompletionAction
+import com.flopster101.siliconplayer.export.AudioExportDestinationConflict
 import com.flopster101.siliconplayer.export.AudioExportEncoder
 import com.flopster101.siliconplayer.export.AudioExportExecutionState
 import com.flopster101.siliconplayer.export.AudioExportFadePlacement
@@ -296,6 +297,21 @@ private class DesktopAudioExportPlatformAdapter(
             )
             if (target != null) destinationLocation = target.absolutePath
         }
+    }
+
+    override fun destinationConflict(): AudioExportDestinationConflict? {
+        val file = destinationLocation?.let(::File)?.takeIf { it.isFile } ?: return null
+        return AudioExportDestinationConflict(file.name, file.parentFile?.path, renameAvailable = true)
+    }
+
+    override fun renameDestination(newName: String): Boolean {
+        // Repoint only; existing file stays.
+        val file = destinationLocation?.let(::File) ?: return false
+        if (newName.isBlank() || newName.contains('/') || newName.contains('\\')) return false
+        val target = File(file.parentFile, newName)
+        if (target.exists()) return false
+        destinationLocation = target.absolutePath
+        return true
     }
 
     override fun setDestination(location: String) {
@@ -628,6 +644,9 @@ internal fun buildDesktopVideoExportArguments(request: VideoExportUiRequest): Li
     add(request.timing.endFadePlacement.name)
     add("--fadeVideo")
     add(request.timing.fadeVideo.toString())
+    if (request.overwriteExisting) {
+        add("--force")
+    }
     if (request.encoder == AudioExportEncoder.ExternalFfmpeg) {
         add("--ffmpeg")
         add(requireNotNull(request.externalBinaryLocation) { "Import an external FFmpeg binary first." })
@@ -690,6 +709,9 @@ internal fun buildDesktopAudioExportArguments(request: AudioExportUiRequest): Li
     add(request.renderOptions.useActiveGain.toString())
     add("--useEffects")
     add(request.renderOptions.useActiveEffects.toString())
+    if (request.overwriteExisting) {
+        add("--force")
+    }
     if (request.encoder == AudioExportEncoder.ExternalFfmpeg) {
         add("--ffmpeg")
         add(requireNotNull(request.externalBinaryLocation) { "Import an external FFmpeg binary first." })

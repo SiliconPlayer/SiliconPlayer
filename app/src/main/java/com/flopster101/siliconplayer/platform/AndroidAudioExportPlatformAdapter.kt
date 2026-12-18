@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +29,7 @@ import com.flopster101.siliconplayer.export.AudioExportCodec
 import com.flopster101.siliconplayer.export.AudioExportCompletedTrack
 import com.flopster101.siliconplayer.export.AudioExportCompletion
 import com.flopster101.siliconplayer.export.AudioExportCompletionAction
+import com.flopster101.siliconplayer.export.AudioExportDestinationConflict
 import com.flopster101.siliconplayer.export.AudioExportEncoder
 import com.flopster101.siliconplayer.export.AudioExportExecutionState
 import com.flopster101.siliconplayer.export.AudioExportPlatformAdapter
@@ -71,6 +73,7 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
     }
     var destinationLabelState by remember { mutableStateOf<String?>(null) }
     var destinationDescriptionState by remember { mutableStateOf("Music") }
+    var destinationRenamedNameState by remember { mutableStateOf<String?>(null) }
     var executionStateState by remember { mutableStateOf(AudioExportExecutionState()) }
     var runningExportIsVideo by remember { mutableStateOf(false) }
     val supportedCodecs = remember {
@@ -114,6 +117,7 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
         ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
         if (uri != null) {
+            destinationRenamedNameState = null
             destinationLocationState = uri.toString()
             destinationLabelState = readAndroidDocumentName(context, uri)
             destinationDescriptionState = formatAndroidDocumentUri(context, uri)
@@ -190,7 +194,96 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
 
             override fun setDestination(location: String) = Unit
 
+            override fun destinationConflict(): AudioExportDestinationConflict? {
+                val location = destinationLocationState ?: return null
+                val renamed = destinationRenamedNameState
+                return when {
+                    location == AndroidVideoExportService.DESTINATION_MOVIES ||
+                        location == AndroidAudioExportService.DESTINATION_MUSIC -> {
+                        val mediaUri = if (location == AndroidVideoExportService.DESTINATION_MOVIES) {
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        } else {
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                        }
+                        // <Q: no MediaStore query; service uniquifies.
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+                        val displayName = destinationLabelState?.takeIf { it.isNotBlank() }
+                            ?: return null
+                        findAndroidMediaStoreExport(context, mediaUri, displayName) ?: return null
+                        AudioExportDestinationConflict(
+                            fileName = displayName,
+                            displayLocation = destinationDescriptionState,
+                            renameAvailable = true
+                        )
+                    }
+                    location.startsWith("content://") -> {
+                        val uri = Uri.parse(location)
+                        if (!DocumentsContract.isDocumentUri(context, uri)) return null
+                        // Fresh SAF pick: picker just created it; never prompt.
+                        if (renamed == null) return null
+                        val targetName = renamed
+                        val parentId = runCatching {
+                            DocumentsContract.getDocumentId(uri)
+                        }.getOrNull()?.substringBeforeLast('/', "") ?: return null
+                        if (androidDocumentChildExists(context, uri, parentId, targetName)) {
+                            AudioExportDestinationConflict(
+                                fileName = targetName,
+                                displayLocation = destinationDescriptionState,
+                                renameAvailable = androidDocumentRenamable(context, uri)
+                            )
+                        } else null
+                    }
+                    else -> {
+                        val file = File(location)
+                        if (file.isFile) {
+                            AudioExportDestinationConflict(
+                                fileName = file.name,
+                                displayLocation = file.parentFile?.path,
+                                renameAvailable = true
+                            )
+                        } else null
+                    }
+                }
+            }
+
+            override fun renameDestination(newName: String): Boolean {
+                if (newName.isBlank() || newName.contains('/') || newName.contains('\\')) return false
+                val location = destinationLocationState ?: return false
+                return when {
+                    location == AndroidVideoExportService.DESTINATION_MOVIES ||
+                        location == AndroidAudioExportService.DESTINATION_MUSIC -> {
+                        // DISPLAY_NAME only; nothing on disk yet.
+                        destinationRenamedNameState = newName
+                        destinationLabelState = newName
+                        true
+                    }
+                    location.startsWith("content://") -> {
+                        val uri = Uri.parse(location)
+                        if (!DocumentsContract.isDocumentUri(context, uri)) return false
+                        // Never rename the picked document; chosen name rides the request.
+                        val parentId = runCatching {
+                            DocumentsContract.getDocumentId(uri)
+                        }.getOrNull()?.substringBeforeLast('/', "") ?: return false
+                        if (androidDocumentChildExists(context, uri, parentId, newName)) return false
+                        destinationRenamedNameState = newName
+                        destinationLabelState = newName
+                        true
+                    }
+                    else -> {
+                        // Repoint only; existing file stays.
+                        val file = File(location)
+                        val target = File(file.parentFile, newName)
+                        if (target.exists()) return false
+                        destinationLocationState = target.absolutePath
+                        destinationRenamedNameState = newName
+                        destinationLabelState = newName
+                        true
+                    }
+                }
+            }
+
             override fun resetDestination(suggestedFileName: String) {
+                destinationRenamedNameState = null
                 if (videoExportContainerOf(suggestedFileName) != null) {
                     destinationLocationState = AndroidVideoExportService.DESTINATION_MOVIES
                     destinationLabelState = null
@@ -367,6 +460,61 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
             }
         }
     }
+}
+
+private fun findAndroidMediaStoreExport(context: Context, collection: Uri, displayName: String): String? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    val cursor = runCatching {
+        context.contentResolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+            arrayOf(displayName),
+            null
+        )
+    }.getOrNull() ?: return null
+    return cursor.use { if (it.moveToFirst()) displayName else null }
+}
+
+private fun androidDocumentRenamable(context: Context, uri: Uri): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
+    // getDocumentFlags hidden; FLAG_SUPPORTS_RENAME via cursor.
+    val cursor = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_FLAGS),
+            null,
+            null,
+            null
+        )
+    }.getOrNull() ?: return false
+    return cursor.use { cur ->
+        if (!cur.moveToFirst()) return false
+        val flags = cur.getInt(0)
+        flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0
+    }
+}
+
+private fun androidDocumentChildExists(
+    context: Context,
+    documentUri: Uri,
+    parentDocumentId: String,
+    displayName: String
+): Boolean {
+    if (parentDocumentId.isEmpty()) return false
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+        documentUri,
+        parentDocumentId
+    )
+    return runCatching {
+        context.contentResolver.query(
+            childrenUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            "${DocumentsContract.Document.COLUMN_DISPLAY_NAME} = ?",
+            arrayOf(displayName),
+            null
+        )?.use { it.moveToFirst() } ?: false
+    }.getOrDefault(false)
 }
 
 private fun readAndroidDocumentName(context: Context, uri: Uri): String? {

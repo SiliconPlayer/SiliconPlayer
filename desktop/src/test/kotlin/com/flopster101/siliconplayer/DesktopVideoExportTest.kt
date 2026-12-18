@@ -56,6 +56,17 @@ class DesktopVideoExportTest {
     }
 
     @Test
+        fun overwriteRequestPassesForce() {
+            val input = tempFolder.newFile("song.sid")
+
+            val arguments = buildDesktopVideoExportArguments(
+                request(input.absolutePath).copy(overwriteExisting = true)
+            )
+
+            assertTrue(arguments.contains("--force"))
+    }
+
+    @Test
     fun appSettingsOmitsVisualizationOverrides() {
         val input = tempFolder.newFile("song.sid")
 

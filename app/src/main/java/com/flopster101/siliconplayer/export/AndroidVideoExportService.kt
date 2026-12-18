@@ -373,7 +373,7 @@ class AndroidVideoExportService : Service() {
                     }
                 }
             }
-            val outputName = suggestedVideoExportFileName(request.source.title, request.container)
+            val outputName = androidExportOutputName(request)
             when {
                 request.destinationLocation == DESTINATION_MOVIES && Build.VERSION.SDK_INT >= 29 -> {
                     val values = ContentValues().apply {
@@ -381,6 +381,11 @@ class AndroidVideoExportService : Service() {
                         put(MediaStore.MediaColumns.MIME_TYPE, request.container.mimeType)
                         put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES)
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    if (request.overwriteExisting) {
+                        deleteAndroidMediaStoreExport(
+                            contentResolver, uriForMediaStore(request), outputName
+                        )
                     }
                     val uri = contentResolver.insert(
                         MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
@@ -398,7 +403,11 @@ class AndroidVideoExportService : Service() {
                 request.destinationLocation == DESTINATION_MOVIES -> {
                     val directory = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
                     directory.mkdirs()
-                    val file = uniqueAndroidExportFile(directory, outputName)
+                    val file = if (request.overwriteExisting) {
+                        File(directory, outputName)
+                    } else {
+                        uniqueAndroidExportFile(directory, outputName)
+                    }
                     createdLegacyFile = file
                     writeToDestination(file.outputStream())
                 }
@@ -712,6 +721,8 @@ private fun Intent.putVideoExportRequest(request: VideoExportUiRequest): Intent 
     putExtra("encoder", request.encoder.name)
     putExtra("externalBinary", request.externalBinaryLocation)
     putExtra("destination", request.destinationLocation)
+    putExtra("overwrite", request.overwriteExisting)
+    putExtra("outputName", request.destinationName)
     putExtra("container", request.container.name)
     putExtra("videoCodec", request.videoCodec.name)
     putExtra("videoEncoderName", request.videoEncoderName)
@@ -755,6 +766,8 @@ private fun Intent.readVideoExportRequest(): VideoExportUiRequest {
         encoder = AudioExportEncoder.valueOf(getStringExtra("encoder")!!),
         externalBinaryLocation = getStringExtra("externalBinary"),
         destinationLocation = getStringExtra("destination")!!,
+        overwriteExisting = getBooleanExtra("overwrite", false),
+        destinationName = getStringExtra("outputName"),
         container = getStringExtra("container")
             ?.let(VideoExportContainer::valueOf)
             ?: VideoExportContainer.Mp4,
