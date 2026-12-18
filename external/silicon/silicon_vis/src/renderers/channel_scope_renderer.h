@@ -123,6 +123,12 @@ private:
         bool volumeHeld = false;
     };
 
+    struct SlotMetrics {
+        float noteWidth = 0.0f;
+        float volumeWidth = 0.0f;
+        float effectWidth = 0.0f;
+    };
+
     struct HeldSlot {
         std::string text;
         std::chrono::steady_clock::time_point holdUntil{};
@@ -164,6 +170,7 @@ private:
     float updateVuLevel(int channel, const std::vector<float>& history, float deltaSeconds);
     int computeAutoTextSizeSp(int selectedSp, int minimumSp, float cellWidthDp, float paddingDp) const;
     float estimateTextWidthDp(int sp, float paddingDp) const;
+    SlotMetrics measureSlotMetrics(float scale) const;
 
     int32_t widthPx_ = 0;
     int32_t heightPx_ = 0;

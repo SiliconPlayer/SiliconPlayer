@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace silicon::vis {
@@ -19,13 +20,10 @@ constexpr float kHeldTextOpacity = 0.42f;
 // Text slots are sized from the 8sp reference size, matching the layout
 // metrics the settings previews quote.
 constexpr float kChannelSlotDp = 26.0f;
-constexpr float kNoteSlotDp = 24.0f;
-constexpr float kVolumeSlotDp = 30.0f;
-constexpr float kEffectSlotDp = 20.0f;
 constexpr float kChipEstimateDp = 60.0f;
 constexpr float kIdentifierEstimateDp = 28.0f;
 constexpr float kIdentifierBothEstimateDp = 48.0f;
-constexpr float kSeparatorEstimateDp = 8.0f;
+constexpr float kSeparatorGapDp = 2.0f;
 constexpr int32_t kAmigaLeftFlag = 1 << 1;
 constexpr int32_t kAmigaRightFlag = 1 << 2;
 
@@ -822,14 +820,33 @@ ChannelScopeRenderer::TextFields ChannelScopeRenderer::buildTextFields(
             slots.end());
         for (const auto& pair : activePairs) {
             const bool present = std::any_of(slots.begin(), slots.end(),
-                [&](const EffectSlot& slot) { return slot.letter == pair.first; });
-            if (!present) {
+                [&](const EffectSlot& slot) {
+                    return slot.active && slot.letter == pair.first;
+                });
+            if (present) continue;
+            EffectSlot* reuse = nullptr;
+            for (auto& slot : slots) {
+                if (!slot.active) {
+                    reuse = &slot;
+                    break;
+                }
+            }
+            if (reuse != nullptr) {
+                reuse->letter = pair.first;
+                reuse->param = pair.second;
+                reuse->active = true;
+                reuse->decayUntil = {};
+            } else {
                 slots.push_back({pair.first, pair.second, true, {}});
             }
         }
+        for (const auto& pair : activePairs) {
+            fields.effectSegments.push_back({formatEffect(pair.first, pair.second), false});
+        }
         for (const auto& slot : slots) {
+            if (slot.active) continue;
             fields.effectSegments.push_back(
-                {formatEffect(slot.letter, slot.param), !slot.active});
+                {formatEffect(slot.letter, slot.param), true});
         }
     }
     if ((showInstrument_ || showSample_) && state) {
@@ -852,6 +869,51 @@ ChannelScopeRenderer::TextFields ChannelScopeRenderer::buildTextFields(
         fields.identifier = identifier;
     }
     return fields;
+}
+
+ChannelScopeRenderer::SlotMetrics ChannelScopeRenderer::measureSlotMetrics(float scale) const {
+    SlotMetrics metrics;
+    float maxDigitWidth = 0.0f;
+    for (char digit = '0'; digit <= '9'; ++digit) {
+        maxDigitWidth = std::max(
+            maxDigitWidth,
+            fontAtlas_.measureTextWidth(std::string(1, digit), scale)
+        );
+    }
+    for (int i = 0; i < 12; ++i) {
+        const char* name = noteFormat_ == 1 ? kInternationalNoteNames[i] : kNoteNames[i];
+        metrics.noteWidth = std::max(
+            metrics.noteWidth,
+            fontAtlas_.measureTextWidth(name, scale) + maxDigitWidth
+        );
+    }
+    metrics.volumeWidth = std::max(
+        fontAtlas_.measureTextWidth("V", scale) + maxDigitWidth * 3.0f,
+        fontAtlas_.measureTextWidth("---", scale)
+    );
+    float maxHexWidth = maxDigitWidth;
+    for (char hex = 'A'; hex <= 'F'; ++hex) {
+        maxHexWidth = std::max(
+            maxHexWidth,
+            fontAtlas_.measureTextWidth(std::string(1, hex), scale)
+        );
+    }
+    float maxAsciiWidth = maxHexWidth;
+    for (char ch = ' '; ch <= '~'; ++ch) {
+        maxAsciiWidth = std::max(
+            maxAsciiWidth,
+            fontAtlas_.measureTextWidth(std::string(1, ch), scale)
+        );
+    }
+    metrics.effectWidth = std::max(
+        maxAsciiWidth + maxHexWidth * 2.0f,
+        maxHexWidth * 4.0f
+    );
+    metrics.effectWidth = std::max(
+        metrics.effectWidth,
+        fontAtlas_.measureTextWidth("---", scale)
+    );
+    return metrics;
 }
 
 void ChannelScopeRenderer::buildTextGeometry() {
@@ -886,11 +948,9 @@ void ChannelScopeRenderer::buildTextGeometry() {
     float effectiveTextPx = static_cast<float>(effectiveSp) * density_;
     float scale = effectiveTextPx / fontAtlas_.getBaseFontSizePx();
     float lineHeight = fontAtlas_.getLineHeightPx() * scale;
-    float slotScale = static_cast<float>(effectiveSp) / 8.0f;
-    float noteSlotW = kNoteSlotDp * slotScale * density_;
-    float volSlotW = kVolumeSlotDp * slotScale * density_;
-    float effSlotW = kEffectSlotDp * slotScale * density_;
-    float itemSpacing = 2.0f * density_;
+    const float bulletW = fontAtlas_.measureTextWidth("\xE2\x80\xA2", scale);
+    const float separatorGap = kSeparatorGapDp * density_;
+    const SlotMetrics slots = measureSlotMetrics(scale);
     const auto now = std::chrono::steady_clock::now();
 
     const float shadowOffset = std::clamp(scale * 2.8f, 0.75f, 3.0f);
@@ -925,96 +985,102 @@ void ChannelScopeRenderer::buildTextGeometry() {
 
             float cursorX = cellLeft + padX;
             bool hasPrev = false;
-            float prevTrail = 0.0f;
 
-            // Center the dot in the visual gap left by centered slot text.
-            auto drawSeparator = [&](float nextLead) {
-                if (!hasPrev || cursorX >= maxRight) return;
-                float bulletW = fontAtlas_.measureTextWidth("\xE2\x80\xA2", scale);
-                if (cursorX + bulletW + itemSpacing > maxRight) return;
-                float bulletX = cursorX + (nextLead - prevTrail) * 0.5f;
-                float lower = cursorX - itemSpacing;
-                float upper = std::max(lower, cursorX + itemSpacing + nextLead);
-                bulletX = std::clamp(bulletX, lower, upper);
-                gl::Color4f c = textColor(palette_.separatorArgb, false);
-                textBatcher_.addText(fontAtlas_, "\xE2\x80\xA2", bulletX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - bulletX);
-                cursorX += bulletW + itemSpacing;
+            auto separatorSpace = [&]() {
+                return hasPrev ? (separatorGap * 2.0f + bulletW) : 0.0f;
+            };
+            auto beginBox = [&](float boxW) {
+                if (hasPrev) {
+                    const float bulletX = cursorX + separatorGap;
+                    gl::Color4f c = textColor(palette_.separatorArgb, false);
+                    textBatcher_.addText(fontAtlas_, "\xE2\x80\xA2", bulletX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - bulletX);
+                    cursorX += separatorGap * 2.0f + bulletW;
+                }
+                const float left = cursorX;
+                cursorX += boxW;
+                hasPrev = true;
+                return left;
+            };
+            auto boxMetrics = [](float reservedW, float textW) {
+                const float boxW = std::max(reservedW, textW);
+                return std::pair<float, float>(boxW, (boxW - textW) * 0.5f);
             };
 
             const TextFields fields = buildTextFields(ch, sideCounts, now);
 
             // 1. Channel label
-            if (!fields.channel.empty() && cursorX < maxRight) {
-                const std::string text = truncateToWidth(fontAtlas_, fields.channel, maxRight - cursorX, scale);
-                if (!text.empty()) {
-                    gl::Color4f c = textColor(palette_.channelArgb, false);
-                    float dw = textBatcher_.addText(fontAtlas_, text, cursorX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
-                    cursorX += dw + itemSpacing;
-                    hasPrev = true;
-                    prevTrail = 0.0f;
+            if (!fields.channel.empty()) {
+                const float avail = maxRight - cursorX - separatorSpace();
+                if (avail > 0.0f) {
+                    const std::string text = truncateToWidth(fontAtlas_, fields.channel, avail, scale);
+                    if (!text.empty()) {
+                        const float boxW = fontAtlas_.measureTextWidth(text, scale);
+                        const float left = beginBox(boxW);
+                        gl::Color4f c = textColor(palette_.channelArgb, false);
+                        textBatcher_.addText(fontAtlas_, text, left, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - left);
+                    }
                 }
             }
 
-            // 2. Note (centered in its slot)
+            // 2. Note (centered in its reserved slot)
             if (!fields.noteSegments.empty()) {
-                // Chords outgrow the fixed slot; widen, then drop trailing
-                // segments (active notes keep full opacity, decaying dim).
-                const float spaceW = fontAtlas_.measureTextWidth(" ", scale);
-                auto segmentsWidth = [&](const std::vector<TextSegment>& segments) {
-                    float width = 0.0f;
-                    for (size_t i = 0; i < segments.size(); ++i) {
-                        if (i > 0) width += spaceW;
-                        width += fontAtlas_.measureTextWidth(segments[i].text, scale);
-                    }
-                    return width;
-                };
-                std::vector<TextSegment> segments = fields.noteSegments;
-                float avail = maxRight - cursorX;
-                float textW = segmentsWidth(segments);
-                bool dropped = false;
-                while (segments.size() > 1 && textW > avail) {
-                    segments.pop_back();
-                    dropped = true;
-                    textW = segmentsWidth(segments);
-                }
-                if (dropped && avail > 0.0f) {
-                    const float ellipsisW = fontAtlas_.measureTextWidth("\xE2\x80\xA6", scale);
-                    if (textW + spaceW + ellipsisW <= avail) {
-                        segments.push_back({"\xE2\x80\xA6", false});
+                const float avail = maxRight - cursorX - separatorSpace();
+                if (avail > 0.0f) {
+                    const float reservedW = std::min(slots.noteWidth, avail);
+                    const float maxTextW = avail;
+                    const float spaceW = fontAtlas_.measureTextWidth(" ", scale);
+                    auto segmentsWidth = [&](const std::vector<TextSegment>& segments) {
+                        float width = 0.0f;
+                        for (size_t i = 0; i < segments.size(); ++i) {
+                            if (i > 0) width += spaceW;
+                            width += fontAtlas_.measureTextWidth(segments[i].text, scale);
+                        }
+                        return width;
+                    };
+                    std::vector<TextSegment> segments = fields.noteSegments;
+                    float textW = segmentsWidth(segments);
+                    bool dropped = false;
+                    while (segments.size() > 1 && textW > maxTextW) {
+                        segments.pop_back();
+                        dropped = true;
                         textW = segmentsWidth(segments);
                     }
-                }
-                if (textW > avail && segments.size() == 1) {
-                    segments[0].text = truncateToWidth(fontAtlas_, segments[0].text, avail, scale);
-                    textW = segmentsWidth(segments);
-                }
-                float slotW = std::max(noteSlotW, textW);
-                float lead = (slotW - textW) * 0.5f;
-                drawSeparator(lead);
-                if (!segments.empty() && !segments[0].text.empty() && cursorX + slotW <= maxRight) {
-                    float segX = cursorX + lead;
-                    for (size_t i = 0; i < segments.size(); ++i) {
-                        if (segments[i].text.empty()) continue;
-                        if (i > 0) segX += spaceW;
-                        gl::Color4f c = textColor(palette_.noteArgb, segments[i].held);
-                        segX += textBatcher_.addText(fontAtlas_, segments[i].text, segX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(segments[i].held), shadowOffset, maxRight - segX);
+                    if (dropped) {
+                        const float ellipsisW = fontAtlas_.measureTextWidth("\xE2\x80\xA6", scale);
+                        if (textW + spaceW + ellipsisW <= maxTextW) {
+                            segments.push_back({"\xE2\x80\xA6", false});
+                            textW = segmentsWidth(segments);
+                        }
                     }
-                    cursorX += slotW + itemSpacing;
-                    hasPrev = true;
-                    prevTrail = lead;
+                    if (textW > maxTextW && segments.size() == 1) {
+                        segments[0].text = truncateToWidth(fontAtlas_, segments[0].text, maxTextW, scale);
+                        textW = segmentsWidth(segments);
+                    }
+                    if (!segments.empty() && !segments[0].text.empty()) {
+                        const auto box = boxMetrics(reservedW, textW);
+                        const float lead = box.second;
+                        const float left = beginBox(box.first);
+                        float segX = left + lead;
+                        for (size_t i = 0; i < segments.size(); ++i) {
+                            if (segments[i].text.empty()) continue;
+                            if (i > 0) segX += spaceW;
+                            gl::Color4f c = textColor(palette_.noteArgb, segments[i].held);
+                            segX += textBatcher_.addText(fontAtlas_, segments[i].text, segX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(segments[i].held), shadowOffset, maxRight - segX);
+                        }
+                    }
                 }
             }
 
             // 3. Volume
             if (!fields.volume.empty()) {
-                float lead = (volSlotW - fontAtlas_.measureTextWidth(fields.volume, scale)) * 0.5f;
-                drawSeparator(lead);
-                if (cursorX + volSlotW <= maxRight) {
+                const float avail = maxRight - cursorX - separatorSpace();
+                const float textW = fontAtlas_.measureTextWidth(fields.volume, scale);
+                const auto box = boxMetrics(slots.volumeWidth, textW);
+                if (avail >= box.first) {
+                    const float lead = box.second;
+                    const float left = beginBox(box.first);
                     gl::Color4f c = textColor(palette_.volumeArgb, fields.volumeHeld);
-                    textBatcher_.addText(fontAtlas_, fields.volume, cursorX + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(fields.volumeHeld), shadowOffset, maxRight - cursorX);
-                    cursorX += volSlotW + itemSpacing;
-                    hasPrev = true;
-                    prevTrail = lead;
+                    textBatcher_.addText(fontAtlas_, fields.volume, left + lead, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(fields.volumeHeld), shadowOffset, maxRight - (left + lead));
                 }
             }
 
@@ -1024,78 +1090,80 @@ void ChannelScopeRenderer::buildTextGeometry() {
                 size_t end = fields.effectSegments.size();
                 if (!showEffectSecondary_) end = std::min(end, begin + 1);
                 if (begin < end) {
-                    std::vector<TextSegment> segments(
-                        fields.effectSegments.begin() + static_cast<long>(begin),
-                        fields.effectSegments.begin() + static_cast<long>(end));
-                    const float spaceW = fontAtlas_.measureTextWidth(" ", scale);
-                    auto segmentsWidth = [&](const std::vector<TextSegment>& segs) {
-                        float width = 0.0f;
-                        for (size_t i = 0; i < segs.size(); ++i) {
-                            if (i > 0) width += spaceW;
-                            width += fontAtlas_.measureTextWidth(segs[i].text, scale);
-                        }
-                        return width;
-                    };
-                    float avail = maxRight - cursorX;
-                    float textW = segmentsWidth(segments);
-                    bool dropped = false;
-                    while (segments.size() > 1 && textW > avail) {
-                        segments.pop_back();
-                        dropped = true;
-                        textW = segmentsWidth(segments);
-                    }
-                    if (dropped && avail > 0.0f) {
-                        const float ellipsisW = fontAtlas_.measureTextWidth("\xE2\x80\xA6", scale);
-                        if (textW + spaceW + ellipsisW <= avail) {
-                            segments.push_back({"\xE2\x80\xA6", false});
+                    const float avail = maxRight - cursorX - separatorSpace();
+                    if (avail > 0.0f) {
+                        const float reservedW = std::min(slots.effectWidth, avail);
+                        const float maxTextW = avail;
+                        std::vector<TextSegment> segments(
+                            fields.effectSegments.begin() + static_cast<long>(begin),
+                            fields.effectSegments.begin() + static_cast<long>(end));
+                        const float spaceW = fontAtlas_.measureTextWidth(" ", scale);
+                        auto segmentsWidth = [&](const std::vector<TextSegment>& segs) {
+                            float width = 0.0f;
+                            for (size_t i = 0; i < segs.size(); ++i) {
+                                if (i > 0) width += spaceW;
+                                width += fontAtlas_.measureTextWidth(segs[i].text, scale);
+                            }
+                            return width;
+                        };
+                        float textW = segmentsWidth(segments);
+                        bool dropped = false;
+                        while (segments.size() > 1 && textW > maxTextW) {
+                            segments.pop_back();
+                            dropped = true;
                             textW = segmentsWidth(segments);
                         }
-                    }
-                    if (textW > avail && segments.size() == 1) {
-                        segments[0].text = truncateToWidth(fontAtlas_, segments[0].text, avail, scale);
-                        textW = segmentsWidth(segments);
-                    }
-                    float slotW = std::max(effSlotW, textW);
-                    float lead = (slotW - textW) * 0.5f;
-                    drawSeparator(lead);
-                    if (!segments.empty() && !segments[0].text.empty() && cursorX + slotW <= maxRight) {
-                        float segX = cursorX + lead;
-                        for (size_t i = 0; i < segments.size(); ++i) {
-                            if (segments[i].text.empty()) continue;
-                            if (i > 0) segX += spaceW;
-                            gl::Color4f c = textColor(palette_.effectArgb, segments[i].held);
-                            segX += textBatcher_.addText(fontAtlas_, segments[i].text, segX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(segments[i].held), shadowOffset, maxRight - segX);
+                        if (dropped) {
+                            const float ellipsisW = fontAtlas_.measureTextWidth("\xE2\x80\xA6", scale);
+                            if (textW + spaceW + ellipsisW <= maxTextW) {
+                                segments.push_back({"\xE2\x80\xA6", false});
+                                textW = segmentsWidth(segments);
+                            }
                         }
-                        cursorX += slotW + itemSpacing;
-                        hasPrev = true;
-                        prevTrail = lead;
+                        if (textW > maxTextW && segments.size() == 1) {
+                            segments[0].text = truncateToWidth(fontAtlas_, segments[0].text, maxTextW, scale);
+                            textW = segmentsWidth(segments);
+                        }
+                        if (!segments.empty() && !segments[0].text.empty()) {
+                            const auto box = boxMetrics(reservedW, textW);
+                            const float lead = box.second;
+                            const float left = beginBox(box.first);
+                            float segX = left + lead;
+                            for (size_t i = 0; i < segments.size(); ++i) {
+                                if (segments[i].text.empty()) continue;
+                                if (i > 0) segX += spaceW;
+                                gl::Color4f c = textColor(palette_.effectArgb, segments[i].held);
+                                segX += textBatcher_.addText(fontAtlas_, segments[i].text, segX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowFor(segments[i].held), shadowOffset, maxRight - segX);
+                            }
+                        }
                     }
                 }
             }
 
             // 5. Chip
             if (!fields.chip.empty()) {
-                drawSeparator(0.0f);
-                if (maxRight - cursorX > effectiveTextPx / 4.0f) {
-                    const std::string text = truncateToWidth(fontAtlas_, fields.chip, maxRight - cursorX, scale);
+                const float avail = maxRight - cursorX - separatorSpace();
+                if (avail > effectiveTextPx / 4.0f) {
+                    const std::string text = truncateToWidth(fontAtlas_, fields.chip, avail, scale);
                     if (!text.empty()) {
+                        const float boxW = fontAtlas_.measureTextWidth(text, scale);
+                        const float left = beginBox(boxW);
                         gl::Color4f c = textColor(palette_.channelArgb, false);
-                        float dw = textBatcher_.addText(fontAtlas_, text, cursorX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
-                        cursorX += dw + itemSpacing;
-                        hasPrev = true;
-                        prevTrail = 0.0f;
+                        textBatcher_.addText(fontAtlas_, text, left, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - left);
                     }
                 }
             }
 
             // 6. Instrument / sample
             if (!fields.identifier.empty()) {
-                drawSeparator(0.0f);
-                if (maxRight - cursorX > effectiveTextPx / 4.0f) {
-                    const std::string text = truncateToWidth(fontAtlas_, fields.identifier, maxRight - cursorX, scale);
+                const float avail = maxRight - cursorX - separatorSpace();
+                if (avail > effectiveTextPx / 4.0f) {
+                    const std::string text = truncateToWidth(fontAtlas_, fields.identifier, avail, scale);
                     if (!text.empty()) {
+                        const float boxW = fontAtlas_.measureTextWidth(text, scale);
+                        const float left = beginBox(boxW);
                         gl::Color4f c = textColor(palette_.instrumentOrSampleArgb, false);
-                        textBatcher_.addText(fontAtlas_, text, cursorX, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - cursorX);
+                        textBatcher_.addText(fontAtlas_, text, left, originY, scale, c.r, c.g, c.b, c.a, shadowEnabled_, 0, 0, 0, shadowA, shadowOffset, maxRight - left);
                     }
                 }
             }
@@ -1126,37 +1194,39 @@ int ChannelScopeRenderer::computeAutoTextSizeSp(int selectedSp, int minimumSp, f
 }
 
 float ChannelScopeRenderer::estimateTextWidthDp(int sp, float paddingDp) const {
-    const float scale = static_cast<float>(sp) / 8.0f;
+    const float scale = static_cast<float>(sp) / fontAtlas_.getBaseFontSizePx();
+    const SlotMetrics slots = measureSlotMetrics(scale);
+    const float bulletDp = fontAtlas_.measureTextWidth("\xE2\x80\xA2", scale);
+    const float sizeScale = static_cast<float>(sp) / 8.0f;
     int fieldCount = 0;
     float width = 0.0f;
     if (showChannel_) {
-        width += kChannelSlotDp * scale;
+        width += kChannelSlotDp * sizeScale;
         fieldCount++;
     }
     if (showNote_) {
-        width += kNoteSlotDp * scale;
+        width += slots.noteWidth;
         fieldCount++;
     }
     if (showVolume_) {
-        width += kVolumeSlotDp * scale;
+        width += slots.volumeWidth;
         fieldCount++;
     }
     const int effects = effectSlotCount();
     for (int i = 0; i < effects; ++i) {
-        width += kEffectSlotDp * scale;
+        width += slots.effectWidth;
         fieldCount++;
     }
     if (showChip_) {
-        width += kChipEstimateDp * scale;
+        width += kChipEstimateDp * sizeScale;
         fieldCount++;
     }
     if (showInstrument_ || showSample_) {
-        width += (showInstrument_ && showSample_) ? kIdentifierBothEstimateDp * scale : kIdentifierEstimateDp * scale;
+        width += (showInstrument_ && showSample_) ? kIdentifierBothEstimateDp * sizeScale : kIdentifierEstimateDp * sizeScale;
         fieldCount++;
     }
     const int separators = std::max(0, fieldCount - 1);
-    width += static_cast<float>(separators) * (kSeparatorEstimateDp * scale);
-    width += static_cast<float>(separators) * 3.0f;
+    width += static_cast<float>(separators) * (kSeparatorGapDp * 2.0f + bulletDp);
     width += paddingDp * 2.0f;
     width += 4.0f;
     return width;

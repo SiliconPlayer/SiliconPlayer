@@ -303,4 +303,99 @@ class VulkanChannelScopeTest {
         SiliconVisNativeBridge.nativeReleaseVulkan(handle)
         SiliconVisNativeBridge.nativeDestroy(handle)
     }
+
+    @Test
+    fun testVulkanChannelScopeEffectSlotsReuseAcrossFrames() {
+        if (!SiliconVisNativeBridge.nativeVulkanIsSupported()) {
+            println("Vulkan not supported on this platform, skipping.")
+            return
+        }
+
+        val width = 480
+        val height = 120
+        val handle = SiliconVisNativeBridge.nativeCreate()
+        assertTrue("Expected non-zero visualizer handle", handle != 0L)
+        assertTrue(SiliconVisNativeBridge.nativeInitVulkan(handle, width, height, null))
+
+        SiliconVisNativeBridge.nativeSetMode(handle, 4)
+        SiliconVisNativeBridge.nativeSetChannelScopeIdentifierNames(handle, "Lead\n", "Snare\n")
+        SiliconVisNativeBridge.nativeSetChannelScopeTextFields(
+            handle = handle,
+            showChannel = true,
+            showNote = true,
+            showVolume = true,
+            showEffectPrimary = true,
+            showEffectSecondary = true,
+            showChip = false,
+            showInstrument = true,
+            showSample = true,
+            noteFormat = 0
+        )
+        SiliconVisNativeBridge.nativeSetChannelScopeTextEnabled(handle, true)
+        val history = FloatArray(256)
+        SiliconVisNativeBridge.nativePushChannelScopeHistory(handle, 0, history, history.size)
+
+        fun state(effect1: Pair<Int, Int>?, effect2: Pair<Int, Int>?): IntArray {
+            val s = IntArray(28) { -1 }
+            s[0] = 0
+            s[1] = 61
+            s[2] = 100
+            effect1?.let { s[3] = it.first; s[4] = it.second }
+            effect2?.let { s[5] = it.first; s[6] = it.second }
+            s[7] = 1
+            s[8] = 1
+            s[9] = 0
+            return s
+        }
+
+        fun identifierStart(): Int {
+            SiliconVisNativeBridge.nativeRenderVulkan(handle)
+            val buffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+            assertTrue(SiliconVisNativeBridge.nativeReadbackVulkan(handle, buffer))
+            var minX = width
+            for (y in 0 until height) {
+                for (x in 0 until minX) {
+                    val offset = (y * width + x) * 4
+                    val r = buffer.get(offset).toInt() and 0xFF
+                    val g = buffer.get(offset + 1).toInt() and 0xFF
+                    val b = buffer.get(offset + 2).toInt() and 0xFF
+                    if (r in 200..255 && g in 90..170 && b in 220..255) {
+                        minX = x
+                        break
+                    }
+                }
+            }
+            return minX
+        }
+
+        SiliconVisNativeBridge.nativeSetChannelScopeTextStates(
+            handle,
+            state('A'.code to 0x0F, null)
+        )
+        val single = identifierStart()
+        for (letter in listOf('B', 'C', 'D', 'E', 'F')) {
+            SiliconVisNativeBridge.nativeSetChannelScopeTextStates(
+                handle,
+                state(letter.code to 0x0F, null)
+            )
+            assertEquals("Stale effect slots widened the field", single, identifierStart())
+        }
+
+        SiliconVisNativeBridge.nativeSetChannelScopeTextStates(
+            handle,
+            state('A'.code to 0x0F, 'B'.code to 0x01)
+        )
+        val paired = identifierStart()
+        assertTrue("Expected two effects to widen the field", paired > single)
+        for (letter in listOf('C', 'D', 'E', 'F')) {
+            SiliconVisNativeBridge.nativeSetChannelScopeTextStates(
+                handle,
+                state(letter.code to 0x0F, 'G'.code to 0x01)
+            )
+            assertEquals("Stale effect slots widened the paired field", paired, identifierStart())
+        }
+
+        SiliconVisNativeBridge.nativeReleaseVulkan(handle)
+        SiliconVisNativeBridge.nativeDestroy(handle)
+    }
 }
