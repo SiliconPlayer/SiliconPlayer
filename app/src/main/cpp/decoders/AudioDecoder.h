@@ -101,9 +101,18 @@ public:
     // Text slots: 0 channel, 1 note, 2 volume, 3/4 effect primary, 5/6 effect
     // secondary, 7 instrument, 8 sample, 9 flags, 10..17 extra chord notes
     // (key+1, ascending, primary excluded; engine expands decoder stride 10).
+    // Slot 2 carries the native-base value; the engine converts per channel to
+    // the provider base (see getChannelScopeVolumeBase) and appends it as
+    // expanded slot 28, with the native value kept in expanded slot 29 so the
+    // renderer can re-base it for manual decimal/hex overrides.
     // VOLUME is the explicit volume
     // command or column value written in the pattern row; live amplitude,
     // envelope output and meter levels are not volume.
+    // Scope-text volume bases: what the decoder's volume slot value means.
+    // Auto follows the provider; manual modes convert the native value.
+    static constexpr int kScopeVolumeBaseAuto = 0;
+    static constexpr int kScopeVolumeBaseDecimal = 10;
+    static constexpr int kScopeVolumeBaseHexadecimal = 16;
     static constexpr int kScopeTextNote = 1 << 0;
     static constexpr int kScopeTextVolume = 1 << 1;
     static constexpr int kScopeTextEffects = 1 << 2;
@@ -117,6 +126,9 @@ public:
     // Flat per-channel state payload for channel-scope text overlays.
     // Stride/field semantics are defined on the app side.
     virtual std::vector<int32_t> getChannelScopeTextState(int /*maxChannels*/) { return {}; }
+    // Base the volume slot values use (10/16). -1 keeps the values as-is
+    // (already normalized) and forbids manual re-basing.
+    virtual int getChannelScopeVolumeBase(int /*channel*/) const { return -1; }
     // All active MIDI keys on a channel, ascending; empty for monophonic cores.
     virtual std::vector<int32_t> getChannelScopeChordNotes(int /*channel*/) { return {}; }
     // (Letter ASCII, param) pairs in display order; empty keeps stride slots 3-6.

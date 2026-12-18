@@ -799,6 +799,11 @@ std::vector<std::pair<int32_t, int32_t>> FluidSynthDecoder::getChannelScopeEffec
     return effects;
 }
 
+// MIDI CC7 volume is decimal 0..127.
+int FluidSynthDecoder::getChannelScopeVolumeBase(int /*channel*/) const {
+    return 10;
+}
+
 std::vector<int32_t> FluidSynthDecoder::getChannelScopeTextState(int maxChannels) {
     std::lock_guard<std::mutex> lock(mutex);
     constexpr int kStride = 10;

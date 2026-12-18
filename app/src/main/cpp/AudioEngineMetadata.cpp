@@ -1237,6 +1237,16 @@ int AudioEngine::getCurrentChannelScopeTextCapabilities(const char* name) {
     return cachedTextCaps;
 }
 
+namespace {
+// Re-express a volume authored in one base in another, via the 0..255 scale
+// decoders normalize to; rounding keeps full-scale values exact.
+int32_t convertScopeVolume(int32_t value, int fromBase, int toBase) {
+    if (value < 0 || fromBase <= 0 || toBase <= 0) return value;
+    return std::clamp((value * toBase + fromBase / 2) / fromBase, 0, 255);
+}
+
+} // namespace
+
 std::vector<int32_t> AudioEngine::getChannelScopeTextState(int maxChannels) {
     // Non-blocking: text is cosmetic and polled at low rate; returning empty
     // on contention lets callers keep their previous states instead of
@@ -1245,7 +1255,7 @@ std::vector<int32_t> AudioEngine::getChannelScopeTextState(int maxChannels) {
     if (!lock.owns_lock() || !decoder) return {};
     if (decoder->getChannelScopeTextCapabilities() == 0) return {};
     constexpr int kDecoderStride = 10;
-    constexpr int kExpandedStride = 28;
+    constexpr int kExpandedStride = 30;
     const std::vector<int32_t> flat = decoder->getChannelScopeTextState(maxChannels);
     if (flat.empty() || flat.size() % kDecoderStride != 0) return flat;
     const size_t channels = flat.size() / kDecoderStride;
@@ -1254,6 +1264,14 @@ std::vector<int32_t> AudioEngine::getChannelScopeTextState(int maxChannels) {
         const int32_t* src = flat.data() + channel * kDecoderStride;
         int32_t* dst = expanded.data() + channel * kExpandedStride;
         std::copy_n(src, kDecoderStride, dst);
+        // Volume slot keeps the native value; expanded 28/29 carry the
+        // provider base and the native value for renderer re-basing.
+        dst[29] = src[2];
+        const int volumeBase = decoder->getChannelScopeVolumeBase(static_cast<int>(channel));
+        dst[28] = volumeBase;
+        if (volumeBase == 10 || volumeBase == 16) {
+            dst[2] = convertScopeVolume(src[2], 10, volumeBase);
+        }
         std::vector<int32_t> chord = decoder->getChannelScopeChordNotes(static_cast<int>(channel));
         std::sort(chord.begin(), chord.end());
         int extra = 0;

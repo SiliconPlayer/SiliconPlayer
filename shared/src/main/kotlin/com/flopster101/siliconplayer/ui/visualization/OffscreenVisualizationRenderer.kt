@@ -155,7 +155,8 @@ class OffscreenVisualizationRenderer(
                 showSample = isChannelScopeVisibleElementEnabled(
                     channelScopePrefs.textVisibleElementSelection, decoderName, ChannelScopeVisibleElementId.Sample
                 ),
-                noteFormat = channelScopePrefs.textNoteFormat
+                noteFormat = channelScopePrefs.textNoteFormat,
+                volumeFormat = channelScopePrefs.textVolumeFormat
             ),
             channelNamesByIndex = nameMaps.chipNamesByChannelIndex,
             instrumentNamesByIndex = nameMaps.instrumentNamesByIndex,

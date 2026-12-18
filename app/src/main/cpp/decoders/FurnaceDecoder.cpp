@@ -1468,6 +1468,11 @@ int FurnaceDecoder::getChannelScopeTextCapabilities() const {
            AudioDecoder::kScopeTextSample;
 }
 
+// Pattern volume column renders as %02X in the native GUI.
+int FurnaceDecoder::getChannelScopeVolumeBase(int /*channel*/) const {
+    return 16;
+}
+
 std::vector<int32_t> FurnaceDecoder::getChannelScopeTextState(int maxChannels) {
     std::lock_guard<std::mutex> lock(decodeMutex);
     if (!engine || !engine->curSubSong) {
@@ -1543,10 +1548,7 @@ std::vector<int32_t> FurnaceDecoder::getChannelScopeTextState(int maxChannels) {
 
         // DivChannelState::volume is the live 8.8 level after slides and
         // envelopes; the row's volume column is the authored command value.
-        const int maxVolume = std::max(1, engine->getMaxVolumeChan(channel));
-        const int volume = patternVolume >= 0
-                ? std::clamp((patternVolume * 255) / maxVolume, 0, 255)
-                : -1;
+        const int volume = patternVolume;
 
         int flags = 0;
         if ((channelState != nullptr && (channelState->keyOn || channelState->releasing || channelState->doNote)) ||

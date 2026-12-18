@@ -57,6 +57,7 @@ public:
     }
     int getChannelScopeTextCapabilities() const override;
     std::vector<int32_t> getChannelScopeTextState(int maxChannels) override;
+    int getChannelScopeVolumeBase(int channel) const override;
 
     const char* getName() const override { return "libxmp"; }
 

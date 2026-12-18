@@ -593,6 +593,11 @@ int XmpDecoder::getChannelScopeTextCapabilities() const {
            AudioDecoder::kScopeTextSample;
 }
 
+// FT2/MOD volume column is hex; ST3/IT/MED columns are decimal.
+int XmpDecoder::getChannelScopeVolumeBase(int /*channel*/) const {
+    return readEventType == XMP_READ_EVENT_FT2 ? 16 : 10;
+}
+
 std::vector<int32_t> XmpDecoder::getChannelScopeTextState(int maxChannels) {
     std::lock_guard<std::mutex> lock(decodeMutex);
     if (context == nullptr) return {};
@@ -618,13 +623,10 @@ std::vector<int32_t> XmpDecoder::getChannelScopeTextState(int maxChannels) {
         // libxmp keys are OpenMPT note numbers minus one, and OpenMPT numbering
         // is what the overlay formatter expects.
         const int note = (ci.note >= 1 && ci.note <= 119) ? ci.note + 1 : -1;
-        // ci.volume is the live post-envelope level; the row's volume column is
-        // the value the composer wrote and is what the text slot must show.
-        // A zero column value means no volume command on this row.
-        const int authoredVol = static_cast<int>(ci.event.vol) - 1;
-        const int volume = ci.event.vol > 0
-                ? std::clamp((authoredVol * 255) / moduleVolBase, 0, 255)
-                : -1;
+        // ci.volume is live post-envelope level; the row's volume column is
+        // the authored command the text slot must show. Zero means none;
+        // anything else is the native base value (bias already removed).
+        const int volume = ci.event.vol > 0 ? static_cast<int>(ci.event.vol) - 1 : -1;
         int effectLetter = 0;
         int effectParam = -1;
         if (ci.event.fxt != 0 || ci.event.fxp != 0) {

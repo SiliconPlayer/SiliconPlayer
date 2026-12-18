@@ -3,6 +3,7 @@ package com.flopster101.siliconplayer.ui.visualization.gl
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextFields
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextSetters
 import com.flopster101.siliconplayer.ui.visualization.channel.noteNameFormatNativeValue
+import com.flopster101.siliconplayer.ui.visualization.channel.volumeFormatNativeValue
 
 internal class AndroidChannelScopeTextSetters : ChannelScopeTextSetters {
     var handle: Long = 0L
@@ -26,7 +27,8 @@ internal class AndroidChannelScopeTextSetters : ChannelScopeTextSetters {
             showChip = fields.showChip,
             showInstrument = fields.showInstrument,
             showSample = fields.showSample,
-            noteFormat = noteNameFormatNativeValue(fields.noteFormat)
+            noteFormat = noteNameFormatNativeValue(fields.noteFormat),
+            volumeFormat = volumeFormatNativeValue(fields.volumeFormat)
         )
     }
 

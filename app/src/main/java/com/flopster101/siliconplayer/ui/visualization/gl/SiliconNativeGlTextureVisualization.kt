@@ -41,6 +41,7 @@ import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.VisualizationChannelScopeLayout
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextAnchor
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextFont
+import com.flopster101.siliconplayer.VisualizationChannelScopeVolumeFormat
 import com.flopster101.siliconplayer.VisualizationNoteNameFormat
 import com.flopster101.siliconplayer.VisualizationVuAnchor
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextFields
@@ -126,6 +127,7 @@ data class SiliconNativeGlFrame(
     override val textSizeSp: Int = 8,
     val textFont: VisualizationChannelScopeTextFont = VisualizationChannelScopeTextFont.System,
     val noteFormat: VisualizationNoteNameFormat = VisualizationNoteNameFormat.American,
+    val volumeFormat: VisualizationChannelScopeVolumeFormat = VisualizationChannelScopeVolumeFormat.Auto,
     override val paddingPx: Float = 6f,
     override val gridColorArgb: Int = 0x66FFFFFF,
     override val gridWidthPx: Float = 1f,
@@ -920,7 +922,8 @@ internal class SiliconNativeTextureRenderThread(
                                 showChip = frame.showChip,
                                 showInstrument = frame.showInstrument,
                                 showSample = frame.showSample,
-                                noteFormat = frame.noteFormat
+                                noteFormat = frame.noteFormat,
+                                volumeFormat = frame.volumeFormat
                             ),
                             channelNamesByIndex = frame.chipNamesByChannelIndex,
                             instrumentNamesByIndex = frame.instrumentNamesByIndex,

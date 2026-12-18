@@ -570,6 +570,11 @@ int AyflyDecoder::getCurrentChannelScopeTextCapabilities() const {
     return ay_getchanneltextcapabilities(song);
 }
 
+// AY volume is a 0..15 nibble, shown hex in native editors.
+int AyflyDecoder::getChannelScopeVolumeBase(int /*channel*/) const {
+    return 16;
+}
+
 std::vector<int32_t> AyflyDecoder::getChannelScopeTextState(int maxChannels) {
     std::lock_guard<std::mutex> lock(decodeMutex);
     if (!channelScopeState) return {};
@@ -592,7 +597,7 @@ std::vector<int32_t> AyflyDecoder::getChannelScopeTextState(int maxChannels) {
                 ? fields[AY_CHANNEL_TEXT_NOTE] : -1;
         int volume = -1;
         if (written > AY_CHANNEL_TEXT_VOLUME && fields[AY_CHANNEL_TEXT_VOLUME] >= 0) {
-            volume = std::clamp(fields[AY_CHANNEL_TEXT_VOLUME] * 255 / 15, 0, 255);
+            volume = fields[AY_CHANNEL_TEXT_VOLUME];
         }
         const int effect = written > AY_CHANNEL_TEXT_EFFECT
                 ? fields[AY_CHANNEL_TEXT_EFFECT] : 0;

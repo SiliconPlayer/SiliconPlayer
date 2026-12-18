@@ -296,7 +296,8 @@ void silicon_vis_set_channel_scope_text_fields(
     bool showChip,
     bool showInstrument,
     bool showSample,
-    int32_t noteFormat
+    int32_t noteFormat,
+    int32_t volumeFormat
 ) {
     if (!handle) return;
     auto* pipeline = static_cast<SiliconVisPipeline*>(handle);
@@ -309,7 +310,8 @@ void silicon_vis_set_channel_scope_text_fields(
         showChip,
         showInstrument,
         showSample,
-        noteFormat
+        noteFormat,
+        volumeFormat
     );
 }
 

@@ -298,6 +298,11 @@ int KlystrackDecoder::getChannelScopeTextCapabilities() const {
            AudioDecoder::kScopeTextInstrument;
 }
 
+// Pattern volume column is hex nibbles (0..128).
+int KlystrackDecoder::getChannelScopeVolumeBase(int /*channel*/) const {
+    return 16;
+}
+
 std::vector<int32_t> KlystrackDecoder::getChannelScopeTextState(int maxChannels) {
     std::lock_guard<std::mutex> lock(decodeMutex);
     if (!player || KSND_GetChannelPatternState == nullptr) {
@@ -333,9 +338,7 @@ std::vector<int32_t> KlystrackDecoder::getChannelScopeTextState(int maxChannels)
         const int noteOffset = nativeState[nativeBase + 3];
         const int liveVolume = nativeState[nativeBase + 4];
         const int authoredVolume = nativeState[nativeBase + 7];
-        const int volume = authoredVolume >= 0
-                ? std::clamp((authoredVolume * 255) / 128, 0, 255)
-                : -1;
+        const int volume = authoredVolume;
         const int rawEffect = nativeState[nativeBase + 5];
         const int rawInstrument = nativeState[nativeBase + 6];
         const int note = normalizeKlystrackDisplayNote(rawNote, noteOffset);

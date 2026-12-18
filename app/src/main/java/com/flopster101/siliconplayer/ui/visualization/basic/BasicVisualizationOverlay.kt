@@ -41,6 +41,7 @@ import com.flopster101.siliconplayer.VisualizationChannelScopeLayout
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextAnchor
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextColorMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextFont
+import com.flopster101.siliconplayer.VisualizationChannelScopeVolumeFormat
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -158,6 +159,7 @@ fun BasicVisualizationOverlay(
     channelScopeTextColorMode: VisualizationChannelScopeTextColorMode,
     channelScopeCustomTextColorArgb: Int,
     channelScopeTextNoteFormat: VisualizationNoteNameFormat,
+    channelScopeTextVolumeFormat: VisualizationChannelScopeVolumeFormat = VisualizationChannelScopeVolumeFormat.Auto,
     channelScopeTextShowChannel: Boolean,
     channelScopeTextShowNote: Boolean,
     channelScopeTextShowVolume: Boolean,
@@ -508,6 +510,7 @@ fun BasicVisualizationOverlay(
                     textSizeSp = channelScopeTextSizeSp,
                     textFont = channelScopeTextFont,
                     noteFormat = channelScopeTextNoteFormat,
+                    volumeFormat = channelScopeTextVolumeFormat,
                     paddingPx = paddingPx,
                     gridColorArgb = channelScopeGridColor.toArgb(),
                     gridWidthPx = (channelScopeGridWidthDp * density).coerceAtLeast(1f),

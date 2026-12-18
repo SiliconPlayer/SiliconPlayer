@@ -95,7 +95,8 @@ public:
         bool showChip,
         bool showInstrument,
         bool showSample,
-        int32_t noteFormat
+        int32_t noteFormat,
+        int32_t volumeFormat = 0
     );
     void setTextEnabled(bool enabled) { textEnabled_ = enabled; }
     void setHeldTextTimeoutMs(int32_t ms) { heldTextTimeoutMs_ = std::clamp(ms, 0, 60000); }
@@ -220,6 +221,7 @@ private:
     bool showInstrument_ = false;
     bool showSample_ = false;
     int32_t noteFormat_ = 0;
+    int32_t volumeFormat_ = 0;
 
     gl::GlFlatColorRenderer flatRenderer_;
     gl::GlWaveLineRenderer waveRenderer_;

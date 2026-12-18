@@ -154,6 +154,7 @@ object AppDefaults {
             val textColorMode = VisualizationChannelScopeTextColorMode.OpenMptInspired
             const val customTextColorArgb = 0xFFFFFFFF.toInt()
             val textNoteFormat = VisualizationNoteNameFormat.American
+            val textVolumeFormat = VisualizationChannelScopeVolumeFormat.Auto
             const val textShowChannel = true
             const val textShowNote = true
             const val textShowVolume = true

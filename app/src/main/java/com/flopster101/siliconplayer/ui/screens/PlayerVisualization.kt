@@ -2326,6 +2326,7 @@ internal fun AlbumArtPlaceholder(
                     channelScopeTextColorMode = channelScopePrefs.textColorMode,
                     channelScopeCustomTextColorArgb = channelScopePrefs.customTextColorArgb,
                     channelScopeTextNoteFormat = channelScopePrefs.textNoteFormat,
+                    channelScopeTextVolumeFormat = channelScopePrefs.textVolumeFormat,
                     channelScopeTextShowChannel = channelScopePrefs.textShowChannel,
                     channelScopeTextShowNote = channelScopePrefs.textShowNote &&
                         (channelScopeTextCapabilities(decoderName) and ChannelScopeTextCapability.NOTE != 0),

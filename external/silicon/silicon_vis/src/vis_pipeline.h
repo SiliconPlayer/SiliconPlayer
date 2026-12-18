@@ -86,7 +86,8 @@ public:
         bool showChip,
         bool showInstrument,
         bool showSample,
-        int32_t noteFormat);
+        int32_t noteFormat,
+        int32_t volumeFormat = 0);
 
     // Options
     ChannelScopeRenderer& getChannelScopeRenderer() { return channelScope_; }

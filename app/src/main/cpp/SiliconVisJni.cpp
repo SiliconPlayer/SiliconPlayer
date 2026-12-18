@@ -1144,7 +1144,8 @@ Java_com_flopster101_siliconplayer_ui_visualization_gl_SiliconVisNativeBridge_na
     jboolean showChip,
     jboolean showInstrument,
     jboolean showSample,
-    jint noteFormat
+    jint noteFormat,
+    jint volumeFormat
 ) {
     if (!handle) return;
     silicon_vis_set_channel_scope_text_fields(
@@ -1157,7 +1158,8 @@ Java_com_flopster101_siliconplayer_ui_visualization_gl_SiliconVisNativeBridge_na
         showChip == JNI_TRUE,
         showInstrument == JNI_TRUE,
         showSample == JNI_TRUE,
-        noteFormat
+        noteFormat,
+        volumeFormat
     );
 }
 
@@ -1191,7 +1193,7 @@ Java_com_flopster101_siliconplayer_ui_visualization_gl_SiliconVisNativeBridge_na
         );
         return;
     }
-    constexpr jsize kStride = 28;
+    constexpr jsize kStride = 30;
     const jsize length = env->GetArrayLength(flatStates);
     const jsize channelCount = length / kStride;
     if (channelCount <= 0) {
@@ -1218,6 +1220,8 @@ Java_com_flopster101_siliconplayer_ui_visualization_gl_SiliconVisNativeBridge_na
         state.instrumentIndex = row[7];
         state.sampleIndex = row[8];
         state.flags = static_cast<uint32_t>(row[9]);
+        state.volumeBase = row[28];
+        state.nativeVolume = row[29];
         for (int extra = 0; extra < 8; ++extra) {
             state.extraNotes[extra] = row[10 + extra];
         }

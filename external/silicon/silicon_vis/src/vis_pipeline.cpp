@@ -269,7 +269,8 @@ void SiliconVisPipeline::setChannelScopeTextFields(
     bool showChip,
     bool showInstrument,
     bool showSample,
-    int32_t noteFormat
+    int32_t noteFormat,
+    int32_t volumeFormat
 ) {
     channelScope_.setTextFields(
         showChannel,
@@ -280,7 +281,8 @@ void SiliconVisPipeline::setChannelScopeTextFields(
         showChip,
         showInstrument,
         showSample,
-        noteFormat
+        noteFormat,
+        volumeFormat
     );
 }
 

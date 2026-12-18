@@ -65,6 +65,7 @@ internal fun VisualizationAdvancedChannelScopeRouteContent(
                         val scopeTextColorModeKey = "visualization_channel_scope_text_color_mode"
                         val scopeCustomTextColorKey = "visualization_channel_scope_custom_text_color_argb"
                         val scopeTextNoteFormatKey = "visualization_channel_scope_text_note_format"
+                        val scopeTextVolumeFormatKey = "visualization_channel_scope_text_volume_format"
                         val scopeTextShowChannelKey = "visualization_channel_scope_text_show_channel"
                         val scopeTextShowNoteKey = "visualization_channel_scope_text_show_note"
                         val scopeTextVuEnabledKey = "visualization_channel_scope_text_vu_enabled"
@@ -417,6 +418,16 @@ internal fun VisualizationAdvancedChannelScopeRouteContent(
                                 )
                             )
                         }
+                        var scopeTextVolumeFormat by remember {
+                            mutableStateOf(
+                                VisualizationChannelScopeVolumeFormat.fromStorage(
+                                    prefs.getString(
+                                        scopeTextVolumeFormatKey,
+                                        AppDefaults.Visualization.ChannelScope.textVolumeFormat.storageValue
+                                    )
+                                )
+                            )
+                        }
                         var scopeTextShowChannel by remember {
                             mutableStateOf(
                                 prefs.getBoolean(
@@ -503,6 +514,7 @@ internal fun VisualizationAdvancedChannelScopeRouteContent(
                         var showTextVuColorModeDialog by remember { mutableStateOf(false) }
                         var showTextVuCustomColorDialog by remember { mutableStateOf(false) }
                         var showTextNoteFormatDialog by remember { mutableStateOf(false) }
+                        var showTextVolumeFormatDialog by remember { mutableStateOf(false) }
                         var showVisibleElementsDialog by remember { mutableStateOf(false) }
 
                         PreferenceChangeSyncEffect(
@@ -750,6 +762,12 @@ internal fun VisualizationAdvancedChannelScopeRouteContent(
                                 prefs.getString(
                                     scopeTextNoteFormatKey,
                                     AppDefaults.Visualization.ChannelScope.textNoteFormat.storageValue
+                                )
+                            )
+                            scopeTextVolumeFormat = VisualizationChannelScopeVolumeFormat.fromStorage(
+                                prefs.getString(
+                                    scopeTextVolumeFormatKey,
+                                    AppDefaults.Visualization.ChannelScope.textVolumeFormat.storageValue
                                 )
                             )
                             scopeTextShowChannel = prefs.getBoolean(
@@ -1087,6 +1105,13 @@ internal fun VisualizationAdvancedChannelScopeRouteContent(
                                 description = "Format used for note names in the overlay.",
                                 value = scopeTextNoteFormat.label,
                                 onClick = { showTextNoteFormatDialog = true }
+                            )
+                            SettingsRowSpacer()
+                            SettingsValuePickerCard(
+                                title = "Volume format",
+                                description = "Base used for volume values in the overlay. Auto follows the module format.",
+                                value = scopeTextVolumeFormat.label,
+                                onClick = { showTextVolumeFormatDialog = true }
                             )
                             SettingsRowSpacer()
                             PlayerSettingToggleCard(
@@ -1595,6 +1620,20 @@ internal fun VisualizationAdvancedChannelScopeRouteContent(
                                     prefs.edit().putInt(scopeCustomTextColorKey, argb).apply()
                                     showCustomTextColorDialog = false
                                 }
+                            )
+                        }
+                        if (showTextVolumeFormatDialog) {
+                            SettingsSingleChoiceDialog(
+                                title = "Volume format",
+                                selectedValue = scopeTextVolumeFormat,
+                                options = VisualizationChannelScopeVolumeFormat.entries.map { entry ->
+                                    ChoiceDialogOption(value = entry, label = entry.label)
+                                },
+                                onSelected = { entry ->
+                                    scopeTextVolumeFormat = entry
+                                    prefs.edit().putString(scopeTextVolumeFormatKey, entry.storageValue).apply()
+                                },
+                                onDismiss = { showTextVolumeFormatDialog = false }
                             )
                         }
                         if (showTextNoteFormatDialog) {

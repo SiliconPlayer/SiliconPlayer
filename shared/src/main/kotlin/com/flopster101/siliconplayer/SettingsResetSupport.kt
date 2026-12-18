@@ -284,6 +284,10 @@ internal fun resetVisualizationChannelScopeSettings(
             AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_NOTE_FORMAT,
             AppDefaults.Visualization.ChannelScope.textNoteFormat.storageValue
         )
+        .putString(
+            AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_VOLUME_FORMAT,
+            AppDefaults.Visualization.ChannelScope.textVolumeFormat.storageValue
+        )
         .putBoolean(
             AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_SHOW_CHANNEL,
             AppDefaults.Visualization.ChannelScope.textShowChannel

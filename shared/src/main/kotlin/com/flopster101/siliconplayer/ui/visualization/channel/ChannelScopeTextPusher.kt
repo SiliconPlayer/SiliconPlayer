@@ -1,5 +1,6 @@
 package com.flopster101.siliconplayer.ui.visualization.channel
 
+import com.flopster101.siliconplayer.VisualizationChannelScopeVolumeFormat
 import com.flopster101.siliconplayer.VisualizationNoteNameFormat
 
 interface ChannelScopeTextSetters {
@@ -19,7 +20,8 @@ data class ChannelScopeTextFields(
     val showChip: Boolean,
     val showInstrument: Boolean,
     val showSample: Boolean,
-    val noteFormat: VisualizationNoteNameFormat
+    val noteFormat: VisualizationNoteNameFormat,
+    val volumeFormat: VisualizationChannelScopeVolumeFormat = VisualizationChannelScopeVolumeFormat.Auto
 )
 
 // Native label slots are positional, so index gaps stay as empty entries.
@@ -31,6 +33,9 @@ fun channelScopeIndexedNamesPayload(namesByIndex: Map<Int, String>): String {
         namesByIndex[index].orEmpty().replace('\n', ' ').replace('\r', ' ')
     }
 }
+
+// Native volume format: 0 = provider base, 10/16 = forced base.
+fun volumeFormatNativeValue(format: VisualizationChannelScopeVolumeFormat): Int = format.nativeValue
 
 // Native note naming: 0 = American, 1 = International.
 fun noteNameFormatNativeValue(format: VisualizationNoteNameFormat): Int =

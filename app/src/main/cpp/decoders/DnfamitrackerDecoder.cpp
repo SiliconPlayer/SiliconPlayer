@@ -389,6 +389,11 @@ int DnfamitrackerDecoder::getChannelScopeTextCapabilities() const {
            AudioDecoder::kScopeTextSample;
 }
 
+// FamiTracker volume column is a single hex digit (0..15).
+int DnfamitrackerDecoder::getChannelScopeVolumeBase(int /*channel*/) const {
+    return 16;
+}
+
 std::vector<int32_t> DnfamitrackerDecoder::getChannelScopeTextState(int maxChannels) {
     std::lock_guard<std::mutex> lock(decodeMutex);
     if (!isOpen || !player) {

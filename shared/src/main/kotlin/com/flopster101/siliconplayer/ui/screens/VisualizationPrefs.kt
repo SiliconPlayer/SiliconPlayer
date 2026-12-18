@@ -15,8 +15,9 @@ import com.flopster101.siliconplayer.VisualizationChannelScopeLayout
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextAnchor
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextColorMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextFont
-import com.flopster101.siliconplayer.VisualizationChannelScopeTriggerAlgorithm
 import com.flopster101.siliconplayer.VisualizationChannelScopeTrackTransition
+import com.flopster101.siliconplayer.VisualizationChannelScopeTriggerAlgorithm
+import com.flopster101.siliconplayer.VisualizationChannelScopeVolumeFormat
 import com.flopster101.siliconplayer.VisualizationChannelScopeWaveRenderMode
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationNoteNameFormat
@@ -69,6 +70,7 @@ data class ChannelScopePrefs(
     val textColorMode: VisualizationChannelScopeTextColorMode,
     val customTextColorArgb: Int,
     val textNoteFormat: VisualizationNoteNameFormat,
+    val textVolumeFormat: VisualizationChannelScopeVolumeFormat = VisualizationChannelScopeVolumeFormat.Auto,
     val textShowChannel: Boolean,
     val textShowNote: Boolean,
     val textVisibleElementSelection: Set<String>,
@@ -245,6 +247,9 @@ internal object ChannelScopePrefsSupport {
             customTextColorArgb = prefs.getInt(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_CUSTOM_TEXT_COLOR_ARGB, d.customTextColorArgb),
             textNoteFormat = VisualizationNoteNameFormat.fromStorage(
                 prefs.getString(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_NOTE_FORMAT, d.textNoteFormat.storageValue)
+            ),
+            textVolumeFormat = VisualizationChannelScopeVolumeFormat.fromStorage(
+                prefs.getString(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_VOLUME_FORMAT, d.textVolumeFormat.storageValue)
             ),
             textShowChannel = prefs.getBoolean(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_SHOW_CHANNEL, d.textShowChannel),
             textShowNote = prefs.getBoolean(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_SHOW_NOTE, d.textShowNote),

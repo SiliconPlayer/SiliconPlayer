@@ -120,7 +120,8 @@ object SiliconVisNativeBridge {
         showChip: Boolean,
         showInstrument: Boolean,
         showSample: Boolean,
-        noteFormat: Int
+        noteFormat: Int,
+        volumeFormat: Int = 0
     )
 
     external fun nativeSetChannelScopeTextStates(handle: Long, flatStates: IntArray)

@@ -266,6 +266,22 @@ enum class VisualizationNoteNameFormat(
     }
 }
 
+enum class VisualizationChannelScopeVolumeFormat(
+    val storageValue: String,
+    val label: String,
+    val nativeValue: Int
+) {
+    Auto("auto", "Auto", 0),
+    Decimal("decimal", "Decimal", 10),
+    Hexadecimal("hexadecimal", "Hexadecimal", 16);
+
+    companion object {
+        fun fromStorage(value: String?): VisualizationChannelScopeVolumeFormat {
+            return entries.firstOrNull { it.storageValue == value } ?: Auto
+        }
+    }
+}
+
 enum class VisualizationChannelScopeTextColorMode(
     val storageValue: String,
     val label: String

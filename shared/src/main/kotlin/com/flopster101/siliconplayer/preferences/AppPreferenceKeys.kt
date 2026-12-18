@@ -238,6 +238,7 @@ const val VISUALIZATION_ADVANCED_FALLBACK_MODE = "visualization_advanced_fallbac
     const val VISUALIZATION_CHANNEL_SCOPE_TEXT_COLOR_MODE = "visualization_channel_scope_text_color_mode"
     const val VISUALIZATION_CHANNEL_SCOPE_CUSTOM_TEXT_COLOR_ARGB = "visualization_channel_scope_custom_text_color_argb"
     const val VISUALIZATION_CHANNEL_SCOPE_TEXT_NOTE_FORMAT = "visualization_channel_scope_text_note_format"
+    const val VISUALIZATION_CHANNEL_SCOPE_TEXT_VOLUME_FORMAT = "visualization_channel_scope_text_volume_format"
     const val VISUALIZATION_CHANNEL_SCOPE_TEXT_SHOW_CHANNEL = "visualization_channel_scope_text_show_channel"
     const val VISUALIZATION_CHANNEL_SCOPE_TEXT_SHOW_NOTE = "visualization_channel_scope_text_show_note"
     const val VISUALIZATION_CHANNEL_SCOPE_TEXT_SHOW_VOLUME = "visualization_channel_scope_text_show_volume"

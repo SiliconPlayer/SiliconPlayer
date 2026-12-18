@@ -49,6 +49,20 @@ std::string formatVolume(int32_t volume) {
     return buffer;
 }
 
+std::string formatVolumeHex(int32_t volume) {
+    if (volume < 0) return "---";
+    char buffer[8];
+    std::snprintf(buffer, sizeof(buffer), "V%02X", std::clamp(volume, 0, 255));
+    return buffer;
+}
+
+// Re-express a volume authored in one base in another, via the 0..255 scale;
+// rounding keeps full-scale values exact.
+int32_t convertVolumeBase(int32_t value, int32_t fromBase, int32_t toBase) {
+    if (value < 0 || fromBase <= 0 || toBase <= 0) return value;
+    return std::clamp((value * toBase + fromBase / 2) / fromBase, 0, 255);
+}
+
 std::string formatEffect(int32_t letterAscii, int32_t param) {
     if (letterAscii <= 0 || param < 0) return "---";
     const int32_t clampedParam = std::clamp(param, 0, 255);
@@ -616,7 +630,8 @@ void ChannelScopeRenderer::setTextFields(
     bool showChip,
     bool showInstrument,
     bool showSample,
-    int32_t noteFormat
+    int32_t noteFormat,
+    int32_t volumeFormat
 ) {
     showChannel_ = showChannel;
     showNote_ = showNote;
@@ -627,6 +642,7 @@ void ChannelScopeRenderer::setTextFields(
     showInstrument_ = showInstrument;
     showSample_ = showSample;
     noteFormat_ = noteFormat;
+    volumeFormat_ = volumeFormat;
     heldSlots_.clear();
 }
 
@@ -773,9 +789,21 @@ ChannelScopeRenderer::TextFields ChannelScopeRenderer::buildTextFields(
     }
     if (showVolume_) {
         const bool off = !state || state->volume < 0;
+        std::string volumeText = "---";
+        if (state && state->volume >= 0) {
+            // Manual base overrides re-express the native value; Auto keeps
+            // the provider-converted volume already in slot 2.
+            const int32_t base = (volumeFormat_ == 10 || volumeFormat_ == 16)
+                ? volumeFormat_
+                : (state->volumeBase == 10 || state->volumeBase == 16 ? state->volumeBase : 10);
+            const int32_t value = base == volumeFormat_
+                ? state->volume
+                : convertVolumeBase(state->nativeVolume, state->volumeBase, base);
+            volumeText = base == 16 ? formatVolumeHex(value) : formatVolume(value);
+        }
         fields.volume = applyHold(
             held.volume,
-            formatVolume(state ? state->volume : -1),
+            volumeText,
             off, now, fields.volumeHeld
         );
     }
@@ -891,6 +919,19 @@ ChannelScopeRenderer::SlotMetrics ChannelScopeRenderer::measureSlotMetrics(float
         fontAtlas_.measureTextWidth("V", scale) + maxDigitWidth * 3.0f,
         fontAtlas_.measureTextWidth("---", scale)
     );
+    if (volumeFormat_ == 16) {
+        float maxHexDigitWidth = maxDigitWidth;
+        for (char hex = 'A'; hex <= 'F'; ++hex) {
+            maxHexDigitWidth = std::max(
+                maxHexDigitWidth,
+                fontAtlas_.measureTextWidth(std::string(1, hex), scale)
+            );
+        }
+        metrics.volumeWidth = std::min(
+            metrics.volumeWidth,
+            fontAtlas_.measureTextWidth("V", scale) + maxHexDigitWidth * 2.0f
+        );
+    }
     float maxHexWidth = maxDigitWidth;
     for (char hex = 'A'; hex <= 'F'; ++hex) {
         maxHexWidth = std::max(

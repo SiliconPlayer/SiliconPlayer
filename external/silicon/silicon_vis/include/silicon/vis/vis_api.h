@@ -101,6 +101,7 @@ SILICON_VIS_API void silicon_vis_set_channel_scope_channel_names(SiliconVisHandl
 SILICON_VIS_API void silicon_vis_set_channel_scope_identifier_names(SiliconVisHandle handle, const char* newlineSeparatedInstruments, const char* newlineSeparatedSamples);
 
 // Which label slots a row shows; the auto-size search uses the same set.
+// volumeFormat: 0 = follow each channel's provider base, 10/16 = force base.
 SILICON_VIS_API void silicon_vis_set_channel_scope_text_fields(
     SiliconVisHandle handle,
     bool showChannel,
@@ -111,7 +112,8 @@ SILICON_VIS_API void silicon_vis_set_channel_scope_text_fields(
     bool showChip,
     bool showInstrument,
     bool showSample,
-    int32_t noteFormat);
+    int32_t noteFormat,
+    int32_t volumeFormat = 0);
 SILICON_VIS_API void silicon_vis_set_channel_scope_text_enabled(SiliconVisHandle handle, bool enabled);
 
 // Options & Parameters

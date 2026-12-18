@@ -553,6 +553,7 @@ internal fun AlbumArtPlaceholder(
             textSizeSp = channelScopePrefs.textSizeSp,
             textFont = channelScopePrefs.textFont,
             noteFormat = channelScopePrefs.textNoteFormat,
+            volumeFormat = channelScopePrefs.textVolumeFormat,
             paddingPx = channelScopePrefs.textPaddingDp.toFloat(),
             gridColorArgb = channelScopeGridColor.toArgb(),
             gridWidthPx = (channelScopePrefs.gridWidthDp * pixelsPerDp).coerceAtLeast(1f),

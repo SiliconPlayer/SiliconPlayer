@@ -186,6 +186,7 @@ private fun channelScopeVizKeys(): List<TypedPrefValue> = listOf(
     stringV(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_FONT, AppDefaults.Visualization.ChannelScope.textFont.storageValue),
     boolV(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_HIDE_WHEN_OVERFLOW, AppDefaults.Visualization.ChannelScope.textHideWhenOverflow),
     stringV(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_NOTE_FORMAT, AppDefaults.Visualization.ChannelScope.textNoteFormat.storageValue),
+    stringV(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_VOLUME_FORMAT, AppDefaults.Visualization.ChannelScope.textVolumeFormat.storageValue),
     intV(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_PADDING_DP, AppDefaults.Visualization.ChannelScope.textPaddingDp),
     boolV(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_SHADOW_ENABLED, AppDefaults.Visualization.ChannelScope.textShadowEnabled),
     boolV(AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_SHOW_CHANNEL, AppDefaults.Visualization.ChannelScope.textShowChannel),

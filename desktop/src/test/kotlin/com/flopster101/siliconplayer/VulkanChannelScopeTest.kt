@@ -336,10 +336,12 @@ class VulkanChannelScopeTest {
         SiliconVisNativeBridge.nativePushChannelScopeHistory(handle, 0, history, history.size)
 
         fun state(effect1: Pair<Int, Int>?, effect2: Pair<Int, Int>?): IntArray {
-            val s = IntArray(28) { -1 }
+            val s = IntArray(30) { -1 }
             s[0] = 0
             s[1] = 61
             s[2] = 100
+            s[28] = -1
+            s[29] = 100
             effect1?.let { s[3] = it.first; s[4] = it.second }
             effect2?.let { s[5] = it.first; s[6] = it.second }
             s[7] = 1

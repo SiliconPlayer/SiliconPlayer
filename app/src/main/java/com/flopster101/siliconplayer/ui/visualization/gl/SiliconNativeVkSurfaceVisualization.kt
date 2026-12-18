@@ -876,7 +876,8 @@ internal class SiliconNativeVkRenderThread(
                         showChip = frame.showChip,
                         showInstrument = frame.showInstrument,
                         showSample = frame.showSample,
-                        noteFormat = frame.noteFormat
+                        noteFormat = frame.noteFormat,
+                        volumeFormat = frame.volumeFormat
                     ),
                     channelNamesByIndex = frame.chipNamesByChannelIndex,
                     instrumentNamesByIndex = frame.instrumentNamesByIndex,

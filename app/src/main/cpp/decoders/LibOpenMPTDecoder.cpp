@@ -613,6 +613,16 @@ int LibOpenMPTDecoder::getChannelScopeTextCapabilities() const {
            AudioDecoder::kScopeTextSample;
 }
 
+// Volume column is hex in every native tracker display; MIDI files are the
+// lone decimal exception.
+int LibOpenMPTDecoder::getChannelScopeVolumeBase(int /*channel*/) const {
+    if (module == nullptr) return 16;
+    const std::string type = module->get_metadata("type").empty()
+            ? module->get_metadata("type_long")
+            : module->get_metadata("type");
+    return type == "midi" ? 10 : 16;
+}
+
 std::vector<int32_t> LibOpenMPTDecoder::getChannelScopeTextState(int maxChannels) {
     std::lock_guard<std::mutex> lock(decodeMutex);
     if (!module) {
@@ -642,7 +652,7 @@ std::vector<int32_t> LibOpenMPTDecoder::getChannelScopeTextState(int maxChannels
         const int written = static_cast<int>(module->get_current_channel_text_state(channel, nativeFields, 7));
         const int note = (written >= 1) ? nativeFields[0] : -1;
         const int liveVolume = (written >= 2) ? std::clamp(nativeFields[1], 0, 256) : 0;
-        const int volume = (written >= 7) ? std::clamp(nativeFields[6], -1, 255) : -1;
+        const int volume = nativeFields[6];
         const int effectLetter = (written >= 3) ? nativeFields[2] : 0;
         const int effectParam = (written >= 4) ? nativeFields[3] : -1;
         const int instrument = (written >= 5) ? nativeFields[4] : -1;
