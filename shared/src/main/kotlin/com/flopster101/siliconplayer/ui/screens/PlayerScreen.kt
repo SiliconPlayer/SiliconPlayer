@@ -226,8 +226,8 @@ import com.flopster101.siliconplayer.ui.dialogs.HelpDialog
 import com.flopster101.siliconplayer.ui.dialogs.VisualizationModePickerDialog
 import com.flopster101.siliconplayer.ui.dialogs.VisualizationOptionsSheet
 import java.io.File
-import kotlin.math.roundToInt
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import com.flopster101.siliconplayer.PlaybackIo
 import com.flopster101.siliconplayer.FormatLabel
 import com.flopster101.siliconplayer.readCurrentFormatLabel
@@ -1146,20 +1146,34 @@ internal fun PlayerScreen(
         channelScopePrefs.copy(gainPercent = effectiveChannelScopeGainPercent)
     }
     val configuration = LocalWindowSizeInfo.current
-    // Fullscreen stretches cells far beyond the player card; scale the labels
-    // up with the display so they stay readable.
-    val fullscreenChannelScopePrefs = remember(
+    val density = LocalDensity.current
+    val minDimensionDp = minOf(configuration.screenWidthDp, configuration.screenHeightDp)
+    // Denser grids shrink labels within 0.75x..1x.
+    val rawChannelScale = (16f / channelCount.coerceAtLeast(1)).pow(0.25f)
+    val channelScale = rawChannelScale.coerceIn(0.75f, 1f)
+    val windowedChannelScopePrefs = remember(
         effectiveChannelScopePrefs,
-        configuration.screenWidthDp,
-        configuration.screenHeightDp
+        minDimensionDp,
+        density.density,
+        channelScale,
+        rawChannelScale
     ) {
-        val scale = (minOf(configuration.screenWidthDp, configuration.screenHeightDp) / 360f)
-            .coerceIn(1.2f, 2.0f)
+        val scale = (minDimensionDp / 540f).coerceIn(1f, 1.125f) * channelScale
+        val scaledSp = effectiveChannelScopePrefs.textSizeSp * scale
+        // Windowed pixel floor, scaled by grid density.
+        val minimumPx = 9f * rawChannelScale.coerceIn(0.75f, 4f / 3f)
+        val minimumSp = minimumPx / density.density
+        effectiveChannelScopePrefs.copy(
+            textSizeSp = maxOf(scaledSp, minimumSp).roundToInt().coerceIn(6, 32)
+        )
+    }
+    // Labels track ~1.5% of screen height; fullscreen caps the bump at 2.5x.
+    val fullscreenChannelScopePrefs = remember(effectiveChannelScopePrefs, minDimensionDp, channelScale) {
+        val scale = (minDimensionDp / 540f).coerceIn(1f, 2.5f) * channelScale
         effectiveChannelScopePrefs.copy(
             textSizeSp = (effectiveChannelScopePrefs.textSizeSp * scale).roundToInt().coerceIn(6, 32)
         )
     }
-    val density = LocalDensity.current
     val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
     val isTabletLike = configuration.smallestScreenWidthDp >= 600
     val portraitDeviceAspectRatio = if (!isLandscape && configuration.screenWidthDp > 0) {
@@ -1659,7 +1673,7 @@ internal fun PlayerScreen(
                     visualizationOscStereo = visualizationOscStereo,
                     visualizationVuAnchor = visualizationVuAnchor,
                     visualizationVuUseThemeColor = visualizationVuUseThemeColor,
-                    channelScopePrefs = effectiveChannelScopePrefs,
+                    channelScopePrefs = windowedChannelScopePrefs,
                     starfieldPrefs = starfieldPrefs,
                     artworkCornerRadiusDp = artworkCornerRadiusDp,
                     availableVisualizationModes = availableVisualizationModes,
@@ -1765,7 +1779,7 @@ internal fun PlayerScreen(
                                 vuCustomColorArgb = visualizationPrefsState.vuCustomColorArgb,
                                 vuContrastBackdropEnabled = visualizationPrefsState.vuContrastBackdropEnabled,
                                 barContrastBackdropEnabled = visualizationPrefsState.barContrastBackdropEnabled,
-                                channelScopePrefs = effectiveChannelScopePrefs,
+                                channelScopePrefs = windowedChannelScopePrefs,
                                 starfieldPrefs = starfieldPrefs,
                                 artworkCornerRadiusDp = artworkCornerRadiusDp,
                                 onSwipePreviousTrack = onForcePreviousTrack,
@@ -2073,7 +2087,7 @@ internal fun PlayerScreen(
                                         vuCustomColorArgb = visualizationPrefsState.vuCustomColorArgb,
                                         vuContrastBackdropEnabled = visualizationPrefsState.vuContrastBackdropEnabled,
                                         barContrastBackdropEnabled = visualizationPrefsState.barContrastBackdropEnabled,
-                                        channelScopePrefs = effectiveChannelScopePrefs,
+                                        channelScopePrefs = windowedChannelScopePrefs,
                                         starfieldPrefs = starfieldPrefs,
                                         artworkCornerRadiusDp = artworkCornerRadiusDp,
                                         onSwipePreviousTrack = onForcePreviousTrack,
