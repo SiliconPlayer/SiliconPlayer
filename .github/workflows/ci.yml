@@ -36,6 +36,19 @@ jobs:
           java-version: "21"
           cache: gradle
 
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+
+      - name: Cache Rust build
+        uses: actions/cache@v6
+        with:
+          path: rust/target
+          key: rust-${{ runner.os }}-android-${{ hashFiles('rust-toolchain.toml', 'rust/Cargo.lock') }}
+          restore-keys: |
+            rust-${{ runner.os }}-android-
+
       - name: Set up Android SDK tools
         uses: android-actions/setup-android@v4
         with:
@@ -131,6 +144,19 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
+
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+
+      - name: Cache Rust build
+        uses: actions/cache@v6
+        with:
+          path: rust/target
+          key: rust-${{ runner.os }}-desktop-${{ hashFiles('rust-toolchain.toml', 'rust/Cargo.lock') }}
+          restore-keys: |
+            rust-${{ runner.os }}-desktop-
 
       - name: Install native build prerequisites
         run: |
