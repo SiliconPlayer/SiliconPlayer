@@ -98,6 +98,7 @@ import com.flopster101.siliconplayer.export.audioExportDestinationWithExtension
 import com.flopster101.siliconplayer.export.audioExportEstimatedRemainingSeconds
 import com.flopster101.siliconplayer.export.audioExportSubtuneLabel
 import com.flopster101.siliconplayer.export.defaultAudioExportBitrate
+import com.flopster101.siliconplayer.export.defaultVideoExportFileName
 import com.flopster101.siliconplayer.export.easyFfmpegOutputArguments
 import com.flopster101.siliconplayer.export.exportDestinationRenamedFileName
 import com.flopster101.siliconplayer.export.formatAudioExportBitrate
@@ -156,8 +157,10 @@ internal fun AudioExportDialog(
         return
     }
     var outputMode by rememberSaveable { mutableStateOf(AudioExportOutputMode.Audio) }
+    // Stamp frozen at dialog open.
+    val videoExportStampMs = remember(source.sourceId) { System.currentTimeMillis() }
     val videoTab = if (platform.videoExportSupported) {
-        rememberVideoExportTabState(source, platform)
+        rememberVideoExportTabState(source, platform, videoExportStampMs)
     } else {
         null
     }
@@ -217,7 +220,17 @@ internal fun AudioExportDialog(
     LaunchedEffect(source.sourceId, outputMode) {
         platform.resetDestination(
             if (outputMode == AudioExportOutputMode.Video) {
-                suggestedVideoExportFileName(source.title)
+                val tab = videoTab
+                if (tab != null) {
+                    defaultVideoExportFileName(
+                        title = source.title,
+                        visualizer = tab.visualizer,
+                        container = tab.container,
+                        nowMs = videoExportStampMs
+                    )
+                } else {
+                    suggestedVideoExportFileName(source.title)
+                }
             } else {
                 suggestedAudioExportFileName(source.title, container)
             }

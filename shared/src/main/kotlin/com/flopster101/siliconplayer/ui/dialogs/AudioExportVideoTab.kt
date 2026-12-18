@@ -37,6 +37,7 @@ import com.flopster101.siliconplayer.export.VideoExportEncoderOption
 import com.flopster101.siliconplayer.export.VideoExportSettingsSource
 import com.flopster101.siliconplayer.export.VideoExportTiming
 import com.flopster101.siliconplayer.export.VideoExportUiRequest
+import com.flopster101.siliconplayer.export.defaultVideoExportFileName
 import com.flopster101.siliconplayer.export.formatVideoExportBitrate
 import com.flopster101.siliconplayer.export.formatVideoExportSizeEstimate
 import com.flopster101.siliconplayer.export.isVideoExportTriggerApplicable
@@ -53,7 +54,8 @@ import com.flopster101.siliconplayer.isVisualizationModeSupported
 internal class VideoExportTabState(
     val source: AudioExportDialogSource,
     private val platform: AudioExportPlatformAdapter,
-    val supportedVisualizers: List<VisualizationMode>
+    val supportedVisualizers: List<VisualizationMode>,
+    stampMs: Long? = null
 ) {
     var encoder by mutableStateOf(platform.encoders.first())
     var container by mutableStateOf(
@@ -102,6 +104,7 @@ internal class VideoExportTabState(
     var includeMetadata by mutableStateOf(true)
     var useActiveGain by mutableStateOf(true)
     var useActiveEffects by mutableStateOf(true)
+    val exportStampMs: Long = stampMs ?: System.currentTimeMillis()
     var visualizationExpanded by mutableStateOf(false)
     var audioTrackExpanded by mutableStateOf(false)
     var timingExpanded by mutableStateOf(false)
@@ -221,6 +224,9 @@ internal class VideoExportTabState(
                 ?: VideoExportEncoderOption(VideoExportCodec.H264, VideoExportCodec.H264.label)
         }
         if (audioCodec !in videoAudioCodecs) videoAudioCodecs.firstOrNull()?.let { audioCodec = it }
+        platform.resetDestination(
+            defaultVideoExportFileName(source.title, visualizer, container, exportStampMs)
+        )
     }
 
     val visualizationSummary: String
@@ -262,7 +268,9 @@ internal class VideoExportTabState(
             externalBinaryLocation = platform.externalBinaryLocation,
             destinationLocation = destinationLocation,
             overwriteExisting = overwriteExisting,
-            destinationName = destinationName,
+            destinationName = destinationName ?: defaultVideoExportFileName(
+                source.title, visualizer, container, exportStampMs
+            ),
             container = container,
             videoCodec = videoEncoder.codec,
             videoEncoderName = videoEncoder.codecName,
@@ -288,15 +296,16 @@ internal class VideoExportTabState(
 @Composable
 internal fun rememberVideoExportTabState(
     source: AudioExportDialogSource,
-    platform: AudioExportPlatformAdapter
+    platform: AudioExportPlatformAdapter,
+    stampMs: Long
 ): VideoExportTabState {
     val supportedVisualizers = remember(source.sourceId, source.decoderName) {
         VisualizationMode.entries.filter {
             it != VisualizationMode.Off && isVisualizationModeSupported(it, source.decoderName)
         }
     }
-    return remember(source.sourceId) {
-        VideoExportTabState(source, platform, supportedVisualizers)
+    return remember(source.sourceId, stampMs) {
+        VideoExportTabState(source, platform, supportedVisualizers, stampMs)
     }
 }
 
@@ -644,7 +653,12 @@ internal fun VideoExportTabContent(
 
         AudioExportDestinationCard(
             platform = platform,
-            suggestedFileName = suggestedVideoExportFileName(source.title, state.container)
+            suggestedFileName = defaultVideoExportFileName(
+                title = source.title,
+                visualizer = state.visualizer,
+                container = state.container,
+                nowMs = state.exportStampMs
+            )
         )
 
         Row(modifier = Modifier.fillMaxWidth()) {

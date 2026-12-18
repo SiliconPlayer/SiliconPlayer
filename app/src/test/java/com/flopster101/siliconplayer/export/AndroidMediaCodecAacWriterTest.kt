@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -102,7 +103,7 @@ class AndroidMediaCodecAacWriterTest {
                 useActiveGain = true,
                 useActiveEffects = true
             )
-            assertEquals("Song.mp4", androidExportOutputName(video))
+            assertTrue(androidExportOutputName(video).matches(Regex("Song-channel_scope-[0-9]{8}-[0-9]{4}\\.mp4")))
     }
 
     @Test

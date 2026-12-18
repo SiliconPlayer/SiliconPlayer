@@ -5,6 +5,7 @@ import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscTriggerMode
 import com.flopster101.siliconplayer.formatByteCount
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToLong
@@ -340,6 +341,35 @@ internal fun suggestedVideoExportFileName(
         .replace(Regex("[\\\\/:*?\"<>|]"), "_")
         .ifBlank { "video-export" }
     return "$base.${container.extension}"
+}
+
+/** "<title>[-<visualizer>]-<yyyymmdd-hhmm>.<ext>", local time. */
+internal fun defaultVideoExportFileName(
+    title: String,
+    visualizer: VisualizationMode,
+    container: VideoExportContainer,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    val base = title.trim()
+        .replace(Regex("[\\/:*?\"<>|]"), "_")
+        .ifBlank { "video-export" }
+    val stamp = formatVideoExportTimestamp(nowMs)
+    val vis = visualizer.storageValue.trim()
+    val stem = if (vis.isEmpty()) "$base-$stamp" else "$base-$vis-$stamp"
+    return "$stem.${container.extension}"
+}
+
+/** Local "yyyymmdd-hhmm" stamp. */
+internal fun formatVideoExportTimestamp(nowMs: Long): String {
+    val calendar = Calendar.getInstance()
+    calendar.timeInMillis = nowMs
+    fun pad(value: Int) = value.toString().padStart(2, '0')
+    val year = calendar.get(Calendar.YEAR).toString().padStart(4, '0')
+    val month = pad(calendar.get(Calendar.MONTH) + 1)
+    val day = pad(calendar.get(Calendar.DAY_OF_MONTH))
+    val hour = pad(calendar.get(Calendar.HOUR_OF_DAY))
+    val minute = pad(calendar.get(Calendar.MINUTE))
+    return "$year$month$day-$hour$minute"
 }
 
 internal fun videoExportContainerOf(fileName: String): VideoExportContainer? {

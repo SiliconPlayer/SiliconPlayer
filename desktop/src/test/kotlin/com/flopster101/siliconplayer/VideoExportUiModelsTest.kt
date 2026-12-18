@@ -1,13 +1,17 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportFadePlacement
 import com.flopster101.siliconplayer.export.AudioExportLoopType
 import com.flopster101.siliconplayer.export.AudioExportRepeatMode
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
+import com.flopster101.siliconplayer.export.VideoExportContainer
 import com.flopster101.siliconplayer.export.VideoExportTiming
+import com.flopster101.siliconplayer.export.defaultVideoExportFileName
 import com.flopster101.siliconplayer.export.formatVideoExportBitrate
 import com.flopster101.siliconplayer.export.formatVideoExportSizeEstimate
+import com.flopster101.siliconplayer.export.formatVideoExportTimestamp
 import com.flopster101.siliconplayer.export.parseVideoExportBitrateBps
 import com.flopster101.siliconplayer.export.plannedVideoExportSeconds
 import com.flopster101.siliconplayer.export.suggestedVideoExportFileName
@@ -16,6 +20,7 @@ import com.flopster101.siliconplayer.export.videoExportSchedule
 import com.flopster101.siliconplayer.export.videoExportTrackSeconds
 import com.flopster101.siliconplayer.export.videoLoopPointProbeFrames
 import com.flopster101.siliconplayer.export.withProbedLoopPoint
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -194,6 +199,28 @@ class VideoExportUiModelsTest {
         assertEquals("Song.mp4", suggestedVideoExportFileName("Song"))
         assertEquals("a_b_c.mp4", suggestedVideoExportFileName(" a:b*c "))
         assertEquals("video-export.mp4", suggestedVideoExportFileName("   "))
+    }
+
+    @Test
+        fun defaultVideoNameStampsVisualizerAndLocalTime() {
+            val calendar = Calendar.getInstance().apply {
+                set(2026, Calendar.DECEMBER, 18, 15, 45, 0)
+                set(Calendar.MILLISECOND, 0)
+    }
+        val now = calendar.timeInMillis
+        assertEquals("20261218-1545", formatVideoExportTimestamp(now))
+        assertEquals(
+            "Song-channel_scope-20261218-1545.mp4",
+            defaultVideoExportFileName("Song", VisualizationMode.ChannelScope, VideoExportContainer.Mp4, now)
+        )
+        assertEquals(
+            "Song-bars-20261218-1545.webm",
+            defaultVideoExportFileName("Song", VisualizationMode.Bars, VideoExportContainer.WebM, now)
+        )
+        assertEquals(
+            "a_b-bars-20261218-1545.mp4",
+            defaultVideoExportFileName(" a:b ", VisualizationMode.Bars, VideoExportContainer.Mp4, now)
+        )
     }
 
     private fun source(duration: Double) = AudioExportDialogSource(

@@ -645,7 +645,11 @@ internal fun androidExportOutputName(request: AudioExportUiRequest): String =
 
 internal fun androidExportOutputName(request: VideoExportUiRequest): String =
     request.destinationName?.takeIf { it.isNotBlank() }
-        ?: suggestedVideoExportFileName(request.source.title, request.container)
+        ?: defaultVideoExportFileName(
+            title = request.source.title,
+            visualizer = request.visualizer,
+            container = request.container
+        )
 
 internal fun uriForMediaStore(request: AudioExportUiRequest): Uri =
     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
