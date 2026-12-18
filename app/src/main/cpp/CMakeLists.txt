@@ -19,6 +19,8 @@ add_library(
         siliconplayer
         SHARED
         SiliconPlayerNative.cpp
+        EngineIoProvider.cpp
+        EngineSession.cpp
         ChannelScopeSharedState.cpp
         ChannelScopeTrigger.cpp
         ../../../../external/miniaudio/miniaudio.c

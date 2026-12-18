@@ -7,8 +7,11 @@
 #include <cstring>
 #include <cmath>
 #include <clocale>
+#include <sstream>
 #include <locale>
 #include "AudioEngine.h"
+#include "EngineSession.h"
+#include "engine_api.h"
 #include "ChannelScopeTrigger.h"
 #include "decoders/DecoderRegistry.h"
 #include "effects/EffectRegistry.h"
@@ -19,16 +22,12 @@
 #include <string_view>
 #include <thread>
 #include <mutex>
-static AudioEngine *audioEngine = nullptr;
-static bool offlineRenderModeRequested = false;
-static std::mutex engineMutex;
-
-AudioEngine* getGlobalAudioEngine() {
-    std::lock_guard<std::mutex> lock(engineMutex);
-    return audioEngine;
-}
 static ChannelScopeTrigger channelScopeTrigger;
-static jstring toJString(JNIEnv* env, std::string_view value);
+
+static AudioEngine* currentEngine() {
+    return getGlobalAudioEngine();
+}
+
 static JavaVM* gJavaVm = nullptr;
 static jclass gNativeBridgeClass = nullptr;
 static jmethodID gResolveArchiveCompanionMethod = nullptr;
@@ -36,9 +35,7 @@ static jmethodID gOpenSmbAvioHandleMethod = nullptr;
 static jmethodID gReadSmbAvioHandleMethod = nullptr;
 static jmethodID gGetSmbAvioHandleSizeMethod = nullptr;
 static jmethodID gCloseSmbAvioHandleMethod = nullptr;
-static std::mutex gUadeRuntimePathsMutex;
-static std::string gUadeRuntimeBaseDir;
-static std::string gUadeRuntimeCorePath;
+static jmethodID gCancelSmbAvioHandlesMethod = nullptr;
 
 namespace {
 inline jint attachCurrentThreadCompat(JavaVM* vm, JNIEnv** env, void* args) {
@@ -54,17 +51,15 @@ struct AttachedEnv {
     bool didAttach = false;
 
     AttachedEnv() {
-        if (gJavaVm == nullptr) {
-            return;
-        }
-        const jint getEnvResult = gJavaVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
-        if (getEnvResult == JNI_EDETACHED) {
+        if (gJavaVm == nullptr) return;
+        const jint result = gJavaVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+        if (result == JNI_EDETACHED) {
             if (attachCurrentThreadCompat(gJavaVm, &env, nullptr) == JNI_OK && env != nullptr) {
                 didAttach = true;
             } else {
                 env = nullptr;
             }
-        } else if (getEnvResult != JNI_OK || env == nullptr) {
+        } else if (result != JNI_OK || env == nullptr) {
             env = nullptr;
         }
     }
@@ -75,110 +70,84 @@ struct AttachedEnv {
         }
     }
 };
-}
 
-std::string resolveArchiveCompanionPathForNative(
-        const std::string& basePath,
-        const std::string& requestedPath
+int jniResolveArchiveCompanion(
+        void*,
+        const char* basePath,
+        const char* requestedPath,
+        char* outputPath,
+        size_t outputPathSize
 ) {
-    if (gJavaVm == nullptr || gNativeBridgeClass == nullptr || gResolveArchiveCompanionMethod == nullptr) {
-        return {};
+    if (basePath == nullptr || requestedPath == nullptr || outputPath == nullptr || outputPathSize == 0) {
+        return 0;
     }
-    JNIEnv* env = nullptr;
-    bool didAttach = false;
-    const jint getEnvResult = gJavaVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
-    if (getEnvResult == JNI_EDETACHED) {
-        if (attachCurrentThreadCompat(gJavaVm, &env, nullptr) != JNI_OK || env == nullptr) {
-            return {};
-        }
-        didAttach = true;
-    } else if (getEnvResult != JNI_OK || env == nullptr) {
-        return {};
+    outputPath[0] = '\0';
+    if (gNativeBridgeClass == nullptr || gResolveArchiveCompanionMethod == nullptr) {
+        return 0;
     }
+    AttachedEnv attached;
+    if (attached.env == nullptr) return 0;
+    JNIEnv* env = attached.env;
 
-    std::string resolvedPath;
-    jstring jBasePath = env->NewStringUTF(basePath.c_str());
-    jstring jRequestedPath = env->NewStringUTF(requestedPath.c_str());
-    jobject jResolvedObj = env->CallStaticObjectMethod(
+    jstring jBase = env->NewStringUTF(basePath);
+    jstring jRequested = env->NewStringUTF(requestedPath);
+    jobject jResolved = env->CallStaticObjectMethod(
             gNativeBridgeClass,
             gResolveArchiveCompanionMethod,
-            jBasePath,
-            jRequestedPath
+            jBase,
+            jRequested
     );
-    if (!env->ExceptionCheck() && jResolvedObj != nullptr) {
-        auto* jResolved = reinterpret_cast<jstring>(jResolvedObj);
-        const char* utf = env->GetStringUTFChars(jResolved, nullptr);
+    int result = 0;
+    if (!env->ExceptionCheck() && jResolved != nullptr) {
+        auto* resolved = reinterpret_cast<jstring>(jResolved);
+        const char* utf = env->GetStringUTFChars(resolved, nullptr);
         if (utf != nullptr) {
-            resolvedPath = utf;
-            env->ReleaseStringUTFChars(jResolved, utf);
+            if (utf[0] != '\0' && std::strlen(utf) < outputPathSize) {
+                std::strcpy(outputPath, utf);
+                result = 1;
+            }
+            env->ReleaseStringUTFChars(resolved, utf);
         }
         env->DeleteLocalRef(jResolved);
     } else if (env->ExceptionCheck()) {
         env->ExceptionClear();
     }
-    env->DeleteLocalRef(jRequestedPath);
-    env->DeleteLocalRef(jBasePath);
-    if (didAttach) {
-        gJavaVm->DetachCurrentThread();
-    }
-    return resolvedPath;
+    env->DeleteLocalRef(jRequested);
+    env->DeleteLocalRef(jBase);
+    return result;
 }
 
-bool openSmbAvioHandleForNative(const std::string& requestUri, int64_t* outHandleId) {
-    if (outHandleId == nullptr ||
-        gNativeBridgeClass == nullptr ||
-        gOpenSmbAvioHandleMethod == nullptr) {
-        return false;
-    }
-
-    AttachedEnv attachedEnv;
-    if (attachedEnv.env == nullptr) {
-        return false;
-    }
-
-    JNIEnv* env = attachedEnv.env;
-    jstring jRequestUri = env->NewStringUTF(requestUri.c_str());
-    if (jRequestUri == nullptr) {
-        return false;
-    }
-
+int jniOpenSmbAvio(void*, const char* requestUri, int64_t* outHandleId) {
+    if (requestUri == nullptr || outHandleId == nullptr) return 0;
+    if (gNativeBridgeClass == nullptr || gOpenSmbAvioHandleMethod == nullptr) return 0;
+    AttachedEnv attached;
+    if (attached.env == nullptr) return 0;
+    JNIEnv* env = attached.env;
+    jstring jUri = env->NewStringUTF(requestUri);
+    if (jUri == nullptr) return 0;
     const jlong handleId = env->CallStaticLongMethod(
             gNativeBridgeClass,
             gOpenSmbAvioHandleMethod,
-            jRequestUri
+            jUri
     );
-    env->DeleteLocalRef(jRequestUri);
+    env->DeleteLocalRef(jUri);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
-        return false;
+        return 0;
     }
-    if (handleId <= 0) {
-        return false;
-    }
+    if (handleId <= 0) return 0;
     *outHandleId = static_cast<int64_t>(handleId);
-    return true;
+    return 1;
 }
 
-int readSmbAvioHandleForNative(int64_t handleId, int64_t offset, uint8_t* buffer, int length) {
-    if (handleId <= 0 ||
-        buffer == nullptr ||
-        length <= 0 ||
-        gNativeBridgeClass == nullptr ||
-        gReadSmbAvioHandleMethod == nullptr) {
-        return -1;
-    }
-
-    AttachedEnv attachedEnv;
-    if (attachedEnv.env == nullptr) {
-        return -1;
-    }
-
-    JNIEnv* env = attachedEnv.env;
+int jniReadSmbAvio(void*, int64_t handleId, int64_t offset, uint8_t* buffer, int length) {
+    if (handleId <= 0 || buffer == nullptr || length <= 0) return -1;
+    if (gNativeBridgeClass == nullptr || gReadSmbAvioHandleMethod == nullptr) return -1;
+    AttachedEnv attached;
+    if (attached.env == nullptr) return -1;
+    JNIEnv* env = attached.env;
     jbyteArray jBuffer = env->NewByteArray(length);
-    if (jBuffer == nullptr) {
-        return -1;
-    }
-
+    if (jBuffer == nullptr) return -1;
     const jint readCount = env->CallStaticIntMethod(
             gNativeBridgeClass,
             gReadSmbAvioHandleMethod,
@@ -192,13 +161,13 @@ int readSmbAvioHandleForNative(int64_t handleId, int64_t offset, uint8_t* buffer
         env->DeleteLocalRef(jBuffer);
         return -1;
     }
-
     const int bytesRead = static_cast<int>(readCount);
     if (bytesRead > 0) {
+        const int copyBytes = std::min(bytesRead, length);
         env->GetByteArrayRegion(
                 jBuffer,
                 0,
-                static_cast<jsize>(std::min(bytesRead, length)),
+                static_cast<jsize>(copyBytes),
                 reinterpret_cast<jbyte*>(buffer)
         );
         if (env->ExceptionCheck()) {
@@ -207,24 +176,16 @@ int readSmbAvioHandleForNative(int64_t handleId, int64_t offset, uint8_t* buffer
             return -1;
         }
     }
-
     env->DeleteLocalRef(jBuffer);
     return std::max(0, bytesRead);
 }
 
-int64_t getSmbAvioHandleSizeForNative(int64_t handleId) {
-    if (handleId <= 0 ||
-        gNativeBridgeClass == nullptr ||
-        gGetSmbAvioHandleSizeMethod == nullptr) {
-        return -1;
-    }
-
-    AttachedEnv attachedEnv;
-    if (attachedEnv.env == nullptr) {
-        return -1;
-    }
-
-    JNIEnv* env = attachedEnv.env;
+int64_t jniGetSmbAvioSize(void*, int64_t handleId) {
+    if (handleId <= 0) return -1;
+    if (gNativeBridgeClass == nullptr || gGetSmbAvioHandleSizeMethod == nullptr) return -1;
+    AttachedEnv attached;
+    if (attached.env == nullptr) return -1;
+    JNIEnv* env = attached.env;
     const jlong sizeBytes = env->CallStaticLongMethod(
             gNativeBridgeClass,
             gGetSmbAvioHandleSizeMethod,
@@ -237,19 +198,12 @@ int64_t getSmbAvioHandleSizeForNative(int64_t handleId) {
     return static_cast<int64_t>(sizeBytes);
 }
 
-void closeSmbAvioHandleForNative(int64_t handleId) {
-    if (handleId <= 0 ||
-        gNativeBridgeClass == nullptr ||
-        gCloseSmbAvioHandleMethod == nullptr) {
-        return;
-    }
-
-    AttachedEnv attachedEnv;
-    if (attachedEnv.env == nullptr) {
-        return;
-    }
-
-    JNIEnv* env = attachedEnv.env;
+void jniCloseSmbAvio(void*, int64_t handleId) {
+    if (handleId <= 0) return;
+    if (gNativeBridgeClass == nullptr || gCloseSmbAvioHandleMethod == nullptr) return;
+    AttachedEnv attached;
+    if (attached.env == nullptr) return;
+    JNIEnv* env = attached.env;
     env->CallStaticVoidMethod(
             gNativeBridgeClass,
             gCloseSmbAvioHandleMethod,
@@ -260,57 +214,35 @@ void closeSmbAvioHandleForNative(int64_t handleId) {
     }
 }
 
-extern "C" __attribute__((visibility("default")))
-int siliconplayer_open_smb_avio_handle(const char* requestUri, int64_t* outHandleId) {
-    if (requestUri == nullptr) return 0;
-    return openSmbAvioHandleForNative(requestUri, outHandleId) ? 1 : 0;
-}
-
-extern "C" __attribute__((visibility("default")))
-int siliconplayer_read_smb_avio_handle(int64_t handleId, int64_t offset, uint8_t* buffer, int length) {
-    return readSmbAvioHandleForNative(handleId, offset, buffer, length);
-}
-
-extern "C" __attribute__((visibility("default")))
-int64_t siliconplayer_get_smb_avio_handle_size(int64_t handleId) {
-    return getSmbAvioHandleSizeForNative(handleId);
-}
-
-extern "C" __attribute__((visibility("default")))
-void siliconplayer_close_smb_avio_handle(int64_t handleId) {
-    closeSmbAvioHandleForNative(handleId);
-}
-
-extern "C" __attribute__((visibility("default")))
-int siliconplayer_resolve_archive_companion_path(
-        const char* basePath,
-        const char* requestedPath,
-        char* outputPath,
-        size_t outputPathSize
-) {
-    if (basePath == nullptr || requestedPath == nullptr || outputPath == nullptr || outputPathSize == 0) {
-        return 0;
+void jniCancelSmbAvio(void*) {
+    if (gNativeBridgeClass == nullptr || gCancelSmbAvioHandlesMethod == nullptr) return;
+    AttachedEnv attached;
+    if (attached.env == nullptr) return;
+    JNIEnv* env = attached.env;
+    env->CallStaticVoidMethod(gNativeBridgeClass, gCancelSmbAvioHandlesMethod);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
     }
-    const std::string resolved = resolveArchiveCompanionPathForNative(basePath, requestedPath);
-    if (resolved.empty() || resolved.size() >= outputPathSize) {
-        outputPath[0] = '\0';
-        return 0;
-    }
-    std::memcpy(outputPath, resolved.c_str(), resolved.size() + 1);
-    return 1;
 }
+
+SpIoProvider makeJniIoProvider() {
+    SpIoProvider provider{};
+    provider.user_data = nullptr;
+    provider.resolve_archive_companion = jniResolveArchiveCompanion;
+    provider.open_smb_avio = jniOpenSmbAvio;
+    provider.read_smb_avio = jniReadSmbAvio;
+    provider.get_smb_avio_size = jniGetSmbAvioSize;
+    provider.close_smb_avio = jniCloseSmbAvio;
+    provider.cancel_smb_avio = jniCancelSmbAvio;
+    return provider;
+}
+} // namespace
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     std::setlocale(LC_ALL, "C");
     try {
         std::locale::global(std::locale::classic());
     } catch (...) {}
-    // Warm the classic-locale facet caches while this runtime is pristine:
-    // third-party libs with a statically linked libstdc++ (Skiko) scramble
-    // lazy facet init once loaded, faulting later integer formats inside
-    // moneypunct::do_grouping. Built caches are never rebuilt, so one dummy
-    // format here immunizes the process (the desktop entry point loads this
-    // library before Compose pulls in Skiko).
     try {
         std::ostringstream warm;
         warm << 1234567 << 1.5;
@@ -325,64 +257,43 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     }
 
     jclass localNativeBridgeClass = env->FindClass("com/flopster101/siliconplayer/NativeBridge");
-    if (localNativeBridgeClass == nullptr) {
-        return JNI_ERR;
-    }
+    if (localNativeBridgeClass == nullptr) return JNI_ERR;
     gNativeBridgeClass = reinterpret_cast<jclass>(env->NewGlobalRef(localNativeBridgeClass));
     env->DeleteLocalRef(localNativeBridgeClass);
-    if (gNativeBridgeClass == nullptr) {
-        return JNI_ERR;
-    }
+    if (gNativeBridgeClass == nullptr) return JNI_ERR;
 
     gResolveArchiveCompanionMethod = env->GetStaticMethodID(
             gNativeBridgeClass,
             "resolveArchiveCompanionPathForNative",
             "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
     );
-    if (gResolveArchiveCompanionMethod == nullptr) {
-        return JNI_ERR;
-    }
-
     gOpenSmbAvioHandleMethod = env->GetStaticMethodID(
-            gNativeBridgeClass,
-            "openSmbAvioHandle",
-            "(Ljava/lang/String;)J"
-    );
-    if (gOpenSmbAvioHandleMethod == nullptr) {
-        return JNI_ERR;
-    }
-
+            gNativeBridgeClass, "openSmbAvioHandle", "(Ljava/lang/String;)J");
     gReadSmbAvioHandleMethod = env->GetStaticMethodID(
-            gNativeBridgeClass,
-            "readSmbAvioHandle",
-            "(JJ[BI)I"
-    );
-    if (gReadSmbAvioHandleMethod == nullptr) {
-        return JNI_ERR;
-    }
-
+            gNativeBridgeClass, "readSmbAvioHandle", "(JJ[BI)I");
     gGetSmbAvioHandleSizeMethod = env->GetStaticMethodID(
-            gNativeBridgeClass,
-            "getSmbAvioHandleSize",
-            "(J)J"
-    );
-    if (gGetSmbAvioHandleSizeMethod == nullptr) {
-        return JNI_ERR;
-    }
-
+            gNativeBridgeClass, "getSmbAvioHandleSize", "(J)J");
     gCloseSmbAvioHandleMethod = env->GetStaticMethodID(
-            gNativeBridgeClass,
-            "closeSmbAvioHandle",
-            "(J)V"
-    );
-    if (gCloseSmbAvioHandleMethod == nullptr) {
+            gNativeBridgeClass, "closeSmbAvioHandle", "(J)V");
+    gCancelSmbAvioHandlesMethod = env->GetStaticMethodID(
+            gNativeBridgeClass, "cancelActiveSmbAvioHandles", "()V");
+    if (gResolveArchiveCompanionMethod == nullptr ||
+        gOpenSmbAvioHandleMethod == nullptr ||
+        gReadSmbAvioHandleMethod == nullptr ||
+        gGetSmbAvioHandleSizeMethod == nullptr ||
+        gCloseSmbAvioHandleMethod == nullptr ||
+        gCancelSmbAvioHandlesMethod == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
         return JNI_ERR;
     }
 
+    SpIoProvider provider = makeJniIoProvider();
+    siliconplayer_set_io_provider(&provider);
     return JNI_VERSION_1_6;
 }
 
 extern "C" JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void*) {
+    siliconplayer_set_io_provider(nullptr);
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || env == nullptr) {
         return;
@@ -396,83 +307,9 @@ extern "C" JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void*) {
     gReadSmbAvioHandleMethod = nullptr;
     gGetSmbAvioHandleSizeMethod = nullptr;
     gCloseSmbAvioHandleMethod = nullptr;
+    gCancelSmbAvioHandlesMethod = nullptr;
 }
-
-static void ensureEngine() {
-    std::lock_guard<std::mutex> lock(engineMutex);
-    if (audioEngine == nullptr) {
-        audioEngine = new AudioEngine(offlineRenderModeRequested);
-    }
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_flopster101_siliconplayer_NativeBridge_setUadeRuntimePaths(
-        JNIEnv* env,
-        jobject,
-        jstring baseDir,
-        jstring uadeCorePath) {
-    if (baseDir == nullptr) {
-        std::lock_guard<std::mutex> lock(gUadeRuntimePathsMutex);
-        gUadeRuntimeBaseDir.clear();
-        gUadeRuntimeCorePath.clear();
-        return;
-    }
-    const char* nativeBaseDir = env->GetStringUTFChars(baseDir, 0);
-    const char* nativeUadeCorePath = nullptr;
-    if (uadeCorePath != nullptr) {
-        nativeUadeCorePath = env->GetStringUTFChars(uadeCorePath, 0);
-    }
-    if (nativeBaseDir != nullptr && nativeUadeCorePath != nullptr) {
-        {
-            std::lock_guard<std::mutex> lock(gUadeRuntimePathsMutex);
-            gUadeRuntimeBaseDir = nativeBaseDir;
-            gUadeRuntimeCorePath = nativeUadeCorePath;
-        }
-        env->ReleaseStringUTFChars(uadeCorePath, nativeUadeCorePath);
-        env->ReleaseStringUTFChars(baseDir, nativeBaseDir);
-    } else if (nativeBaseDir != nullptr) {
-        {
-            std::lock_guard<std::mutex> lock(gUadeRuntimePathsMutex);
-            gUadeRuntimeBaseDir = nativeBaseDir;
-            gUadeRuntimeCorePath.clear();
-        }
-        if (nativeUadeCorePath != nullptr) {
-            env->ReleaseStringUTFChars(uadeCorePath, nativeUadeCorePath);
-        }
-        env->ReleaseStringUTFChars(baseDir, nativeBaseDir);
-    } else {
-        if (nativeUadeCorePath != nullptr) {
-            env->ReleaseStringUTFChars(uadeCorePath, nativeUadeCorePath);
-        }
-        std::lock_guard<std::mutex> lock(gUadeRuntimePathsMutex);
-        gUadeRuntimeBaseDir.clear();
-        gUadeRuntimeCorePath.clear();
-    }
-}
-
-extern "C" __attribute__((visibility("default")))
-int siliconplayer_get_uade_runtime_paths(
-        char* baseDir,
-        size_t baseDirSize,
-        char* uadeCorePath,
-        size_t uadeCorePathSize
-) {
-    if (baseDir == nullptr || uadeCorePath == nullptr || baseDirSize == 0 || uadeCorePathSize == 0) {
-        return 0;
-    }
-    std::lock_guard<std::mutex> lock(gUadeRuntimePathsMutex);
-    if (gUadeRuntimeBaseDir.empty()) {
-        baseDir[0] = '\0';
-        uadeCorePath[0] = '\0';
-        return 0;
-    }
-    std::strncpy(baseDir, gUadeRuntimeBaseDir.c_str(), baseDirSize - 1);
-    baseDir[baseDirSize - 1] = '\0';
-    std::strncpy(uadeCorePath, gUadeRuntimeCorePath.c_str(), uadeCorePathSize - 1);
-    uadeCorePath[uadeCorePathSize - 1] = '\0';
-    return 1;
-}
-
+static jstring toJString(JNIEnv* env, std::string_view value);
 static jfloatArray toJFloatArray(JNIEnv* env, const std::vector<float>& values) {
     jfloatArray array = env->NewFloatArray(static_cast<jsize>(values.size()));
     if (array == nullptr || values.empty()) {
@@ -685,14 +522,14 @@ Java_com_flopster101_siliconplayer_NativeBridge_isAudioBackendSupported(
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_startEngine(JNIEnv* env, jobject) {
-    ensureEngine();
-    audioEngine->start();
+    sp_engine_ensure();
+    currentEngine()->start();
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_stopEngine(JNIEnv* env, jobject) {
-    if (audioEngine != nullptr) {
-        AudioEngine* engine = audioEngine;
+    if (currentEngine() != nullptr) {
+        AudioEngine* engine = currentEngine();
         std::thread([engine]() {
             engine->stop();
         }).detach();
@@ -701,8 +538,8 @@ Java_com_flopster101_siliconplayer_MainActivity_stopEngine(JNIEnv* env, jobject)
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_stopEngineSync(JNIEnv*, jobject) {
-    if (audioEngine != nullptr) {
-        audioEngine->stop();
+    if (currentEngine() != nullptr) {
+        currentEngine()->stop();
     }
 }
 
@@ -713,20 +550,20 @@ Java_com_flopster101_siliconplayer_NativeBridge_stopEngineSyncNative(JNIEnv* env
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_isEnginePlaying(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->isEnginePlaying() ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->isEnginePlaying() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_loadAudio(JNIEnv* env, jobject, jstring path) {
-    ensureEngine();
+    sp_engine_ensure();
     const char *nativePath = env->GetStringUTFChars(path, 0);
     // A decoder throwing (e.g. bad_alloc on a corrupt file) must not abort
     // the process; a failed open leaves no decoder loaded.
     try {
-        audioEngine->setUrl(nativePath);
+        currentEngine()->setUrl(nativePath);
     } catch (const std::exception& e) {
         LOGE("loadAudio: decoder threw: %s", e.what());
     } catch (...) {
@@ -753,44 +590,44 @@ Java_com_flopster101_siliconplayer_MainActivity_getSupportedExtensions(JNIEnv* e
 
 extern "C" JNIEXPORT jdouble JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getDuration(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0.0;
     }
-    return audioEngine->getDurationSeconds();
+    return currentEngine()->getDurationSeconds();
 }
 
 extern "C" JNIEXPORT jdouble JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getPosition(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0.0;
     }
-    return audioEngine->getPositionSeconds();
+    return currentEngine()->getPositionSeconds();
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_consumeNaturalEndEvent(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->consumeNaturalEndEvent() ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->consumeNaturalEndEvent() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_consumeTransportErrorEvent(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->consumeTransportErrorEvent() ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->consumeTransportErrorEvent() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_consumeDecoderFallbackEvent(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return nullptr;
     }
     std::string unavailable;
     std::string fallback;
-    if (!audioEngine->consumeDecoderFallbackEvent(unavailable, fallback)) {
+    if (!currentEngine()->consumeDecoderFallbackEvent(unavailable, fallback)) {
         return nullptr;
     }
     jclass stringClass = env->FindClass("java/lang/String");
@@ -808,12 +645,12 @@ Java_com_flopster101_siliconplayer_MainActivity_consumeDecoderFallbackEvent(JNIE
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_consumeDecoderNoticeEvent(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return nullptr;
     }
     std::string kind;
     std::string decoderName;
-    if (!audioEngine->consumeDecoderNoticeEvent(kind, decoderName)) {
+    if (!currentEngine()->consumeDecoderNoticeEvent(kind, decoderName)) {
         return nullptr;
     }
     jclass stringClass = env->FindClass("java/lang/String");
@@ -831,53 +668,53 @@ Java_com_flopster101_siliconplayer_MainActivity_consumeDecoderNoticeEvent(JNIEnv
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_seekTo(JNIEnv* env, jobject, jdouble seconds) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->seekToSeconds(static_cast<double>(seconds));
+    currentEngine()->seekToSeconds(static_cast<double>(seconds));
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_isSeekInProgress(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->isSeekInProgress() ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->isSeekInProgress() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_setLooping(JNIEnv* env, jobject, jboolean enabled) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->setLooping(enabled == JNI_TRUE);
+    currentEngine()->setLooping(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_setRepeatMode(JNIEnv* env, jobject, jint mode) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->setRepeatMode(static_cast<int>(mode));
+    currentEngine()->setRepeatMode(static_cast<int>(mode));
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_setCoreOutputSampleRate(
         JNIEnv* env, jobject, jstring coreName, jint sampleRateHz) {
-    ensureEngine();
+    sp_engine_ensure();
     const char* nativeCoreName = env->GetStringUTFChars(coreName, 0);
-    audioEngine->setCoreOutputSampleRate(nativeCoreName, static_cast<int>(sampleRateHz));
+    currentEngine()->setCoreOutputSampleRate(nativeCoreName, static_cast<int>(sampleRateHz));
     env->ReleaseStringUTFChars(coreName, nativeCoreName);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_setCoreOption(
         JNIEnv* env, jobject, jstring coreName, jstring optionName, jstring optionValue) {
-    ensureEngine();
+    sp_engine_ensure();
     const char* nativeCoreName = env->GetStringUTFChars(coreName, 0);
     const char* nativeOptionName = env->GetStringUTFChars(optionName, 0);
     const char* nativeOptionValue = env->GetStringUTFChars(optionValue, 0);
-    audioEngine->setCoreOption(nativeCoreName, nativeOptionName, nativeOptionValue);
+    currentEngine()->setCoreOption(nativeCoreName, nativeOptionName, nativeOptionValue);
     env->ReleaseStringUTFChars(optionValue, nativeOptionValue);
     env->ReleaseStringUTFChars(optionName, nativeOptionName);
     env->ReleaseStringUTFChars(coreName, nativeCoreName);
@@ -886,9 +723,9 @@ Java_com_flopster101_siliconplayer_MainActivity_setCoreOption(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getCoreCapabilities(
         JNIEnv* env, jobject, jstring coreName) {
-    ensureEngine();
+    sp_engine_ensure();
     const char* nativeCoreName = env->GetStringUTFChars(coreName, 0);
-    int caps = audioEngine->getCoreCapabilities(nativeCoreName);
+    int caps = currentEngine()->getCoreCapabilities(nativeCoreName);
     env->ReleaseStringUTFChars(coreName, nativeCoreName);
     return static_cast<jint>(caps);
 }
@@ -896,9 +733,9 @@ Java_com_flopster101_siliconplayer_MainActivity_getCoreCapabilities(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getCoreRepeatModeCapabilities(
         JNIEnv* env, jobject, jstring coreName) {
-    ensureEngine();
+    sp_engine_ensure();
     const char* nativeCoreName = env->GetStringUTFChars(coreName, 0);
-    const int caps = audioEngine->getCoreRepeatModeCapabilities(nativeCoreName);
+    const int caps = currentEngine()->getCoreRepeatModeCapabilities(nativeCoreName);
     env->ReleaseStringUTFChars(coreName, nativeCoreName);
     return static_cast<jint>(caps);
 }
@@ -906,9 +743,9 @@ Java_com_flopster101_siliconplayer_MainActivity_getCoreRepeatModeCapabilities(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getCoreTimelineMode(
         JNIEnv* env, jobject, jstring coreName) {
-    ensureEngine();
+    sp_engine_ensure();
     const char* nativeCoreName = env->GetStringUTFChars(coreName, 0);
-    const int mode = audioEngine->getCoreTimelineMode(nativeCoreName);
+    const int mode = currentEngine()->getCoreTimelineMode(nativeCoreName);
     env->ReleaseStringUTFChars(coreName, nativeCoreName);
     return static_cast<jint>(mode);
 }
@@ -916,10 +753,10 @@ Java_com_flopster101_siliconplayer_MainActivity_getCoreTimelineMode(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getCoreOptionApplyPolicy(
         JNIEnv* env, jobject, jstring coreName, jstring optionName) {
-    ensureEngine();
+    sp_engine_ensure();
     const char* nativeCoreName = env->GetStringUTFChars(coreName, 0);
     const char* nativeOptionName = env->GetStringUTFChars(optionName, 0);
-    const int policy = audioEngine->getCoreOptionApplyPolicy(nativeCoreName, nativeOptionName);
+    const int policy = currentEngine()->getCoreOptionApplyPolicy(nativeCoreName, nativeOptionName);
     env->ReleaseStringUTFChars(optionName, nativeOptionName);
     env->ReleaseStringUTFChars(coreName, nativeCoreName);
     return static_cast<jint>(policy);
@@ -928,9 +765,9 @@ Java_com_flopster101_siliconplayer_MainActivity_getCoreOptionApplyPolicy(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getCoreFixedSampleRateHz(
         JNIEnv* env, jobject, jstring coreName) {
-    ensureEngine();
+    sp_engine_ensure();
     const char* nativeCoreName = env->GetStringUTFChars(coreName, 0);
-    int hz = audioEngine->getCoreFixedSampleRateHz(nativeCoreName);
+    int hz = currentEngine()->getCoreFixedSampleRateHz(nativeCoreName);
     env->ReleaseStringUTFChars(coreName, nativeCoreName);
     return static_cast<jint>(hz);
 }
@@ -944,8 +781,8 @@ Java_com_flopster101_siliconplayer_MainActivity_setAudioPipelineConfig(
         jint bufferPreset,
         jint resamplerPreference,
         jboolean allowFallback) {
-    ensureEngine();
-    audioEngine->setAudioPipelineConfig(
+    sp_engine_ensure();
+    currentEngine()->setAudioPipelineConfig(
             static_cast<int>(backendPreference),
             static_cast<int>(performanceMode),
             static_cast<int>(bufferPreset),
@@ -959,8 +796,8 @@ Java_com_flopster101_siliconplayer_MainActivity_setEndFadeApplyToAllTracks(
         JNIEnv*,
         jobject,
         jboolean enabled) {
-    ensureEngine();
-    audioEngine->setEndFadeApplyToAllTracks(enabled == JNI_TRUE);
+    sp_engine_ensure();
+    currentEngine()->setEndFadeApplyToAllTracks(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -968,8 +805,8 @@ Java_com_flopster101_siliconplayer_MainActivity_setEndFadeDurationMs(
         JNIEnv*,
         jobject,
         jint durationMs) {
-    ensureEngine();
-    audioEngine->setEndFadeDurationMs(static_cast<int>(durationMs));
+    sp_engine_ensure();
+    currentEngine()->setEndFadeDurationMs(static_cast<int>(durationMs));
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -977,548 +814,548 @@ Java_com_flopster101_siliconplayer_MainActivity_setEndFadeCurve(
         JNIEnv*,
         jobject,
         jint curve) {
-    ensureEngine();
-    audioEngine->setEndFadeCurve(static_cast<int>(curve));
+    sp_engine_ensure();
+    currentEngine()->setEndFadeCurve(static_cast<int>(curve));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackTitle(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getTitle();
+    std::string value = currentEngine()->getTitle();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackArtist(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getArtist();
+    std::string value = currentEngine()->getArtist();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackComposer(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getComposer();
+    std::string value = currentEngine()->getComposer();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackGenre(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getGenre();
+    std::string value = currentEngine()->getGenre();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackAlbum(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getAlbum();
+    std::string value = currentEngine()->getAlbum();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackYear(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getYear();
+    std::string value = currentEngine()->getYear();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackDate(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getDate();
+    std::string value = currentEngine()->getDate();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackCopyright(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getCopyright();
+    std::string value = currentEngine()->getCopyright();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackComment(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getComment();
+    std::string value = currentEngine()->getComment();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackSampleRate(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getSampleRate());
+    return static_cast<jint>(currentEngine()->getSampleRate());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_hasNativeSampleRate(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->hasNativeSampleRate() ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->hasNativeSampleRate() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackChannelCount(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getDisplayChannelCount());
+    return static_cast<jint>(currentEngine()->getDisplayChannelCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackBitDepth(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getBitDepth());
+    return static_cast<jint>(currentEngine()->getBitDepth());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTrackBitDepthLabel(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "Unknown");
     }
-    std::string value = audioEngine->getBitDepthLabel();
+    std::string value = currentEngine()->getBitDepthLabel();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getRepeatModeCapabilities(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 1; // Track repeat support by default.
     }
-    return static_cast<jint>(audioEngine->getRepeatModeCapabilities());
+    return static_cast<jint>(currentEngine()->getRepeatModeCapabilities());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getPlaybackCapabilities(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return static_cast<jint>(
                 AudioDecoder::PLAYBACK_CAP_SEEK |
                 AudioDecoder::PLAYBACK_CAP_RELIABLE_DURATION |
                 AudioDecoder::PLAYBACK_CAP_LIVE_REPEAT_MODE
         );
     }
-    return static_cast<jint>(audioEngine->getPlaybackCapabilities());
+    return static_cast<jint>(currentEngine()->getPlaybackCapabilities());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getTimelineMode(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return static_cast<jint>(AudioDecoder::TimelineMode::Unknown);
     }
-    return static_cast<jint>(audioEngine->getTimelineMode());
+    return static_cast<jint>(currentEngine()->getTimelineMode());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getCurrentDecoderName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getCurrentDecoderName();
+    std::string value = currentEngine()->getCurrentDecoderName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getDecoderRenderSampleRateHz(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getDecoderRenderSampleRateHz());
+    return static_cast<jint>(currentEngine()->getDecoderRenderSampleRateHz());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_MainActivity_getOutputStreamSampleRateHz(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getOutputStreamSampleRateHz());
+    return static_cast<jint>(currentEngine()->getOutputStreamSampleRateHz());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getCurrentFormatLabel(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getCurrentFormatLabel());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getCurrentFormatLabel());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptModuleTypeLong(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getOpenMptModuleTypeLong();
+    std::string value = currentEngine()->getOpenMptModuleTypeLong();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptTracker(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getOpenMptTracker();
+    std::string value = currentEngine()->getOpenMptTracker();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptSongMessage(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getOpenMptSongMessage();
+    std::string value = currentEngine()->getOpenMptSongMessage();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptOrderCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getOpenMptOrderCount());
+    return static_cast<jint>(currentEngine()->getOpenMptOrderCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptPatternCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getOpenMptPatternCount());
+    return static_cast<jint>(currentEngine()->getOpenMptPatternCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptInstrumentCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getOpenMptInstrumentCount());
+    return static_cast<jint>(currentEngine()->getOpenMptInstrumentCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptSampleCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getOpenMptSampleCount());
+    return static_cast<jint>(currentEngine()->getOpenMptSampleCount());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptInstrumentNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getOpenMptInstrumentNames();
+    std::string value = currentEngine()->getOpenMptInstrumentNames();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptSampleNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    std::string value = audioEngine->getOpenMptSampleNames();
+    std::string value = currentEngine()->getOpenMptSampleNames();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpInstrumentNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getXmpInstrumentNames());
+    return toJString(env, currentEngine()->getXmpInstrumentNames());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpSampleNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getXmpSampleNames());
+    return toJString(env, currentEngine()->getXmpSampleNames());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getXmpFormatName());
+    return toJString(env, currentEngine()->getXmpFormatName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpSongMessage(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getXmpSongMessage());
+    return toJString(env, currentEngine()->getXmpSongMessage());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpModuleMd5(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getXmpModuleMd5());
+    return toJString(env, currentEngine()->getXmpModuleMd5());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpMixerName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getXmpMixerName());
+    return toJString(env, currentEngine()->getXmpMixerName());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUfmodInfo(JNIEnv* env, jobject, jstring name) {
-    if (audioEngine == nullptr || name == nullptr) return 0;
+    if (currentEngine() == nullptr || name == nullptr) return 0;
     const char* nameChars = env->GetStringUTFChars(name, nullptr);
     if (nameChars == nullptr) return 0;
-    const int value = audioEngine->getUfmodInfo(nameChars);
+    const int value = currentEngine()->getUfmodInfo(nameChars);
     env->ReleaseStringUTFChars(name, nameChars);
     return value;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpChannelCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpChannelCount());
+    return static_cast<jint>(currentEngine()->getXmpChannelCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpOrderCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpOrderCount());
+    return static_cast<jint>(currentEngine()->getXmpOrderCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpPatternCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpPatternCount());
+    return static_cast<jint>(currentEngine()->getXmpPatternCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpTrackCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpTrackCount());
+    return static_cast<jint>(currentEngine()->getXmpTrackCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpInstrumentCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpInstrumentCount());
+    return static_cast<jint>(currentEngine()->getXmpInstrumentCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpSampleCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpSampleCount());
+    return static_cast<jint>(currentEngine()->getXmpSampleCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpInitialSpeed(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpInitialSpeed());
+    return static_cast<jint>(currentEngine()->getXmpInitialSpeed());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpInitialBpm(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpInitialBpm());
+    return static_cast<jint>(currentEngine()->getXmpInitialBpm());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpRestartPosition(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpRestartPosition());
+    return static_cast<jint>(currentEngine()->getXmpRestartPosition());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpCurrentOrder(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpCurrentOrder());
+    return static_cast<jint>(currentEngine()->getXmpCurrentOrder());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpCurrentPattern(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpCurrentPattern());
+    return static_cast<jint>(currentEngine()->getXmpCurrentPattern());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpCurrentRow(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpCurrentRow());
+    return static_cast<jint>(currentEngine()->getXmpCurrentRow());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpCurrentTick(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpCurrentTick());
+    return static_cast<jint>(currentEngine()->getXmpCurrentTick());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpCurrentSpeed(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpCurrentSpeed());
+    return static_cast<jint>(currentEngine()->getXmpCurrentSpeed());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpCurrentBpm(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpCurrentBpm());
+    return static_cast<jint>(currentEngine()->getXmpCurrentBpm());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getXmpLoopCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getXmpLoopCount());
+    return static_cast<jint>(currentEngine()->getXmpLoopCount());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflyFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getAyflyFormatName());
+    return toJString(env, currentEngine()->getAyflyFormatName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflyChipName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getAyflyChipName());
+    return toJString(env, currentEngine()->getAyflyChipName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflyPlayerName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getAyflyPlayerName());
+    return toJString(env, currentEngine()->getAyflyPlayerName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflyMixerName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    return toJString(env, audioEngine->getAyflyMixerName());
+    return toJString(env, currentEngine()->getAyflyMixerName());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflyChannelCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getAyflyChannelCount());
+    return static_cast<jint>(currentEngine()->getAyflyChannelCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflyLoopPointMs(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getAyflyLoopPointMs());
+    return static_cast<jint>(currentEngine()->getAyflyLoopPointMs());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflySubsongCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getAyflySubsongCount());
+    return static_cast<jint>(currentEngine()->getAyflySubsongCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflyCurrentSubsong(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getAyflyCurrentSubsong());
+    return static_cast<jint>(currentEngine()->getAyflyCurrentSubsong());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAyflyInterruptHz(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getAyflyInterruptHz());
+    return static_cast<jint>(currentEngine()->getAyflyInterruptHz());
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOpenMptChannelVuLevels(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return env->NewFloatArray(0);
     }
-    return toJFloatArray(env, audioEngine->getOpenMptChannelVuLevels());
+    return toJFloatArray(env, currentEngine()->getOpenMptChannelVuLevels());
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getChannelScopeSamples(JNIEnv* env, jobject, jint samplesPerChannel) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return env->NewFloatArray(0);
     }
-    return toJFloatArray(env, audioEngine->getChannelScopeSamples(static_cast<int>(samplesPerChannel)));
+    return toJFloatArray(env, currentEngine()->getChannelScopeSamples(static_cast<int>(samplesPerChannel)));
 }
 
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getChannelScopeCadence(JNIEnv* env, jobject) {
     std::vector<int32_t> rates = {0, 0, 0, 0, 0};
-    if (audioEngine != nullptr) {
+    if (currentEngine() != nullptr) {
         int nativeRates[6] = {0, 0, 0, 0, 0, 0};
-        audioEngine->getChannelScopeCadence(nativeRates);
+        currentEngine()->getChannelScopeCadence(nativeRates);
         for (int i = 0; i < 5; ++i) rates[i] = nativeRates[i];
     }
     return toJIntArray(env, rates);
@@ -1526,37 +1363,37 @@ Java_com_flopster101_siliconplayer_NativeBridge_getChannelScopeCadence(JNIEnv* e
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setOutputShadowMuted(JNIEnv*, jobject, jboolean muted) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->setOutputShadowMuted(muted == JNI_TRUE);
+    currentEngine()->setOutputShadowMuted(muted == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_pushExternalVisualizationSamples(
         JNIEnv* env, jobject, jfloatArray samples, jint count, jfloat vuLevel) {
-    if (audioEngine == nullptr || samples == nullptr) {
+    if (currentEngine() == nullptr || samples == nullptr) {
         return;
     }
     jfloat* data = env->GetFloatArrayElements(samples, nullptr);
     if (data == nullptr) {
         return;
     }
-    audioEngine->pushExternalVisualizationSamples(data, static_cast<int>(count), -1.0f);
+    currentEngine()->pushExternalVisualizationSamples(data, static_cast<int>(count), -1.0f);
     env->ReleaseFloatArrayElements(samples, data, JNI_ABORT);
 }
 
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getChannelScopeTextState(JNIEnv* env, jobject, jint maxChannels) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return env->NewIntArray(0);
     }
-    return toJIntArray(env, audioEngine->getChannelScopeTextState(static_cast<int>(maxChannels)));
+    return toJIntArray(env, currentEngine()->getChannelScopeTextState(static_cast<int>(maxChannels)));
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getChannelScopeDataSerial(JNIEnv*, jobject) {
-    return audioEngine == nullptr ? 0L : static_cast<jlong>(audioEngine->getDecoderSerial());
+    return currentEngine() == nullptr ? 0L : static_cast<jlong>(currentEngine()->getDecoderSerial());
 }
 
 extern "C" JNIEXPORT jintArray JNICALL
@@ -1589,1077 +1426,1077 @@ Java_com_flopster101_siliconplayer_NativeBridge_resetChannelScopeTriggers(JNIEnv
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmGameName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVgmGameName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVgmGameName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmSystemName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVgmSystemName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVgmSystemName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmReleaseDate(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVgmReleaseDate();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVgmReleaseDate();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmEncodedBy(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVgmEncodedBy();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVgmEncodedBy();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmNotes(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVgmNotes();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVgmNotes();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmFileVersion(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVgmFileVersion();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVgmFileVersion();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmDeviceCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getVgmDeviceCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getVgmDeviceCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAudioSessionId(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getAudioSessionId());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getAudioSessionId());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmUsedChipList(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVgmUsedChipList();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVgmUsedChipList();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVgmHasLoopPoint(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getVgmHasLoopPoint() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getVgmHasLoopPoint() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFfmpegCodecName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFfmpegCodecName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFfmpegCodecName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFfmpegContainerName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFfmpegContainerName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFfmpegContainerName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFfmpegSampleFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFfmpegSampleFormatName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFfmpegSampleFormatName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFfmpegChannelLayoutName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFfmpegChannelLayoutName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFfmpegChannelLayoutName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFfmpegEncoderName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFfmpegEncoderName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFfmpegEncoderName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeSystemName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getGmeSystemName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getGmeSystemName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeGameName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getGmeGameName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getGmeGameName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeCopyright(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getGmeCopyright();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getGmeCopyright();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeComment(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getGmeComment();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getGmeComment();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeDumper(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getGmeDumper();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getGmeDumper();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeTrackCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getGmeTrackCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getGmeTrackCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeVoiceCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getGmeVoiceCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getGmeVoiceCount());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeHasLoopPoint(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getGmeHasLoopPoint() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getGmeHasLoopPoint() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeLoopStartMs(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getGmeLoopStartMs());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getGmeLoopStartMs());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getGmeLoopLengthMs(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getGmeLoopLengthMs());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getGmeLoopLengthMs());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLazyUsf2GameName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLazyUsf2GameName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLazyUsf2GameName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLazyUsf2Copyright(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLazyUsf2Copyright();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLazyUsf2Copyright();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLazyUsf2Year(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLazyUsf2Year();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLazyUsf2Year();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLazyUsf2UsfBy(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLazyUsf2UsfBy();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLazyUsf2UsfBy();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLazyUsf2LengthTag(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLazyUsf2LengthTag();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLazyUsf2LengthTag();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLazyUsf2FadeTag(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLazyUsf2FadeTag();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLazyUsf2FadeTag();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLazyUsf2EnableCompare(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getLazyUsf2EnableCompare() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getLazyUsf2EnableCompare() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLazyUsf2EnableFifoFull(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getLazyUsf2EnableFifoFull() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getLazyUsf2EnableFifoFull() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVio2sfGameName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVio2sfGameName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVio2sfGameName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVio2sfCopyright(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVio2sfCopyright();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVio2sfCopyright();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVio2sfYear(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVio2sfYear();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVio2sfYear();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVio2sfComment(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVio2sfComment();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVio2sfComment();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVio2sfLengthTag(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVio2sfLengthTag();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVio2sfLengthTag();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVio2sfFadeTag(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getVio2sfFadeTag();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getVio2sfFadeTag();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLibupseGameName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLibupseGameName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLibupseGameName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLibupseCopyright(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLibupseCopyright();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLibupseCopyright();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLibupseYear(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLibupseYear();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLibupseYear();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLibupseComment(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLibupseComment();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLibupseComment();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLibupseLengthTag(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLibupseLengthTag();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLibupseLengthTag();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getLibupseFadeTag(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getLibupseFadeTag();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getLibupseFadeTag();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getViogsfGameName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getViogsfGameName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getViogsfGameName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getViogsfCopyright(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getViogsfCopyright();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getViogsfCopyright();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getViogsfYear(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getViogsfYear();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getViogsfYear();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getViogsfComment(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getViogsfComment();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getViogsfComment();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getViogsfLengthTag(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getViogsfLengthTag();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getViogsfLengthTag();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getViogsfFadeTag(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getViogsfFadeTag();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getViogsfFadeTag();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getNezplugppCopyright(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getNezplugppCopyright();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getNezplugppCopyright();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getNezplugppDetail(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getNezplugppDetail();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getNezplugppDetail();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getNezplugppFormat(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getNezplugppFormat();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getNezplugppFormat();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getNezplugppSongVoices(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getNezplugppSongVoices();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getNezplugppSongVoices();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getNezplugppSubtuneInfo(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getNezplugppSubtuneInfo();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getNezplugppSubtuneInfo();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFluidsynthFormat(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFluidsynthFormat();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFluidsynthFormat();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFluidsynthSoundfont(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFluidsynthSoundfont();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFluidsynthSoundfont();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFluidsynthDivision(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFluidsynthDivision();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFluidsynthDivision();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFluidsynthChannelsUsed(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFluidsynthChannelsUsed();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFluidsynthChannelsUsed();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFluidsynthLoopInfo(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getFluidsynthLoopInfo();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getFluidsynthLoopInfo();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFluidsynthTracks(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return audioEngine->getFluidsynthTracks();
+    if (currentEngine() == nullptr) return 0;
+    return currentEngine()->getFluidsynthTracks();
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidFormatName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidFormatName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidClockName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidClockName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidClockName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidSpeedName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidSpeedName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidSpeedName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidCompatibilityName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidCompatibilityName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidCompatibilityName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidBackendName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidBackendName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidBackendName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidChipCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getSidChipCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getSidChipCount());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidModelSummary(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidModelSummary();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidModelSummary();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidCurrentModelSummary(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidCurrentModelSummary();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidCurrentModelSummary();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidBaseAddressSummary(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidBaseAddressSummary();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidBaseAddressSummary();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSidCommentSummary(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSidCommentSummary();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSidCommentSummary();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68FormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68FormatName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68FormatName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68HardwareName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68HardwareName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68HardwareName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68PlatformName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68PlatformName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68PlatformName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68ReplayName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68ReplayName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68ReplayName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68ReplayRateHz(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getSc68ReplayRateHz());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getSc68ReplayRateHz());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68TrackCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getSc68TrackCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getSc68TrackCount());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68AlbumName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68AlbumName();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68AlbumName();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68Year(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68Year();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68Year();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68Ripper(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68Ripper();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68Ripper();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68Converter(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68Converter();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68Converter();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68Timer(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getSc68Timer();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getSc68Timer();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68CanAsid(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getSc68CanAsid() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getSc68CanAsid() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68UsesYm(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getSc68UsesYm() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getSc68UsesYm() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68UsesSte(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getSc68UsesSte() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getSc68UsesSte() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSc68UsesAmiga(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getSc68UsesAmiga() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getSc68UsesAmiga() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugDescription(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getAdplugDescription();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getAdplugDescription();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugPatternCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getAdplugPatternCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getAdplugPatternCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugCurrentPattern(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getAdplugCurrentPattern());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getAdplugCurrentPattern());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugOrderCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getAdplugOrderCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getAdplugOrderCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugCurrentOrder(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getAdplugCurrentOrder());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getAdplugCurrentOrder());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugCurrentRow(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getAdplugCurrentRow());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getAdplugCurrentRow());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugCurrentSpeed(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getAdplugCurrentSpeed());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getAdplugCurrentSpeed());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugInstrumentCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getAdplugInstrumentCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getAdplugInstrumentCount());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAdplugInstrumentNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    std::string value = audioEngine->getAdplugInstrumentNames();
+    if (currentEngine() == nullptr) return toJString(env, "");
+    std::string value = currentEngine()->getAdplugInstrumentNames();
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getHivelyFormatName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getHivelyFormatName());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyFormatVersion(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getHivelyFormatVersion());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getHivelyFormatVersion());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyPositionCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getHivelyPositionCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getHivelyPositionCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyRestartPosition(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getHivelyRestartPosition());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getHivelyRestartPosition());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyTrackLengthRows(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getHivelyTrackLengthRows());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getHivelyTrackLengthRows());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyTrackCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getHivelyTrackCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getHivelyTrackCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyInstrumentCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getHivelyInstrumentCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getHivelyInstrumentCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelySpeedMultiplier(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getHivelySpeedMultiplier());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getHivelySpeedMultiplier());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyCurrentPosition(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getHivelyCurrentPosition());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getHivelyCurrentPosition());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyCurrentRow(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getHivelyCurrentRow());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getHivelyCurrentRow());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyCurrentTempo(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getHivelyCurrentTempo());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getHivelyCurrentTempo());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyMixGainPercent(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getHivelyMixGainPercent());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getHivelyMixGainPercent());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getHivelyInstrumentNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getHivelyInstrumentNames());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getHivelyInstrumentNames());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getKlystrackFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getKlystrackFormatName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getKlystrackFormatName());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getKlystrackTrackCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getKlystrackTrackCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getKlystrackTrackCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getKlystrackInstrumentCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getKlystrackInstrumentCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getKlystrackInstrumentCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getKlystrackSongLengthRows(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getKlystrackSongLengthRows());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getKlystrackSongLengthRows());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getKlystrackCurrentRow(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getKlystrackCurrentRow());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getKlystrackCurrentRow());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getKlystrackInstrumentNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getKlystrackInstrumentNames());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getKlystrackInstrumentNames());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerInstrumentNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getDnfamitrackerInstrumentNames());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getDnfamitrackerInstrumentNames());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerSampleNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getDnfamitrackerSampleNames());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getDnfamitrackerSampleNames());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getDnfamitrackerFormatName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getDnfamitrackerFormatName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerSystemName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getDnfamitrackerSystemName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getDnfamitrackerSystemName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerExpansionChips(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getDnfamitrackerExpansionChips());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getDnfamitrackerExpansionChips());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerCurrentSongTitle(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getDnfamitrackerCurrentSongTitle());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getDnfamitrackerCurrentSongTitle());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerSongChannelCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getDnfamitrackerSongChannelCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getDnfamitrackerSongChannelCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerSongCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getDnfamitrackerSongCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getDnfamitrackerSongCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerFrameCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getDnfamitrackerFrameCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getDnfamitrackerFrameCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerRowsPerPattern(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getDnfamitrackerRowsPerPattern());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getDnfamitrackerRowsPerPattern());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerSongSpeed(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getDnfamitrackerSongSpeed());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getDnfamitrackerSongSpeed());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerSongTempo(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getDnfamitrackerSongTempo());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getDnfamitrackerSongTempo());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerCurrentFrame(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getDnfamitrackerCurrentFrame());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getDnfamitrackerCurrentFrame());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDnfamitrackerCurrentRow(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getDnfamitrackerCurrentRow());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getDnfamitrackerCurrentRow());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceInstrumentNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getFurnaceInstrumentNames());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getFurnaceInstrumentNames());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceSampleNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getFurnaceSampleNames());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getFurnaceSampleNames());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getFurnaceFormatName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getFurnaceFormatName());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceSongVersion(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceSongVersion());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceSongVersion());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceSystemName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getFurnaceSystemName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getFurnaceSystemName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceSystemNames(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getFurnaceSystemNames());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getFurnaceSystemNames());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceSystemCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceSystemCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceSystemCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceSongChannelCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceSongChannelCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceSongChannelCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceInstrumentCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceInstrumentCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceInstrumentCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceWavetableCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceWavetableCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceWavetableCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceSampleCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceSampleCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceSampleCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceOrderCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceOrderCount());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceOrderCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceRowsPerPattern(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceRowsPerPattern());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceRowsPerPattern());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceCurrentOrder(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getFurnaceCurrentOrder());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getFurnaceCurrentOrder());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceCurrentRow(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getFurnaceCurrentRow());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getFurnaceCurrentRow());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceCurrentTick(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return -1;
-    return static_cast<jint>(audioEngine->getFurnaceCurrentTick());
+    if (currentEngine() == nullptr) return -1;
+    return static_cast<jint>(currentEngine()->getFurnaceCurrentTick());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceCurrentSpeed(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceCurrentSpeed());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceCurrentSpeed());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceGrooveLength(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getFurnaceGrooveLength());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getFurnaceGrooveLength());
 }
 
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getFurnaceCurrentHz(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0.0f;
-    return static_cast<jfloat>(audioEngine->getFurnaceCurrentHz());
+    if (currentEngine() == nullptr) return 0.0f;
+    return static_cast<jfloat>(currentEngine()->getFurnaceCurrentHz());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadeFormatName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadeFormatName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeModuleName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadeModuleName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadeModuleName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadePlayerName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadePlayerName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadePlayerName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeModuleFileName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadeModuleFileName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadeModuleFileName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadePlayerFileName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadePlayerFileName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadePlayerFileName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeModuleMd5(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadeModuleMd5());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadeModuleMd5());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeDetectionExtension(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadeDetectionExtension());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadeDetectionExtension());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeDetectedFormatName(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadeDetectedFormatName());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadeDetectedFormatName());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeDetectedFormatVersion(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) return toJString(env, "");
-    return toJString(env, audioEngine->getUadeDetectedFormatVersion());
+    if (currentEngine() == nullptr) return toJString(env, "");
+    return toJString(env, currentEngine()->getUadeDetectedFormatVersion());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeDetectionByContent(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getUadeDetectionByContent() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getUadeDetectionByContent() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeDetectionIsCustom(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->getUadeDetectionIsCustom() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->getUadeDetectionIsCustom() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeSubsongMin(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getUadeSubsongMin());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getUadeSubsongMin());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeSubsongMax(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getUadeSubsongMax());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getUadeSubsongMax());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeSubsongDefault(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getUadeSubsongDefault());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getUadeSubsongDefault());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeCurrentSubsong(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jint>(audioEngine->getUadeCurrentSubsong());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jint>(currentEngine()->getUadeCurrentSubsong());
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeModuleBytes(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jlong>(audioEngine->getUadeModuleBytes());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jlong>(currentEngine()->getUadeModuleBytes());
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeSongBytes(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jlong>(audioEngine->getUadeSongBytes());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jlong>(currentEngine()->getUadeSongBytes());
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getUadeSubsongBytes(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jlong>(audioEngine->getUadeSubsongBytes());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jlong>(currentEngine()->getUadeSubsongBytes());
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_teardownOutputStream(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->teardownOutputStreamForSwitch();
+    currentEngine()->teardownOutputStreamForSwitch();
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -2669,8 +2506,8 @@ Java_com_flopster101_siliconplayer_NativeBridge_startEngineNative(JNIEnv* env, j
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_startEngineWithPauseResumeFadeNative(JNIEnv*, jobject) {
-    ensureEngine();
-    audioEngine->startWithPauseResumeFade(100, 16.0f);
+    sp_engine_ensure();
+    currentEngine()->startWithPauseResumeFade(100, 16.0f);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -2680,28 +2517,28 @@ Java_com_flopster101_siliconplayer_NativeBridge_stopEngineNative(JNIEnv* env, jo
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_stopEngineWithPauseResumeFadeNative(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->stopWithPauseResumeFade(100, 16.0f);
+    currentEngine()->stopWithPauseResumeFade(100, 16.0f);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_reconfigureStream(JNIEnv*, jobject, jboolean resumePlayback) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->reconfigureStream(resumePlayback);
+    currentEngine()->reconfigureStream(resumePlayback);
 }
 
 extern "C" void silicon_vis_projectm_clear_last_preset();
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_releaseCurrentDecoderNative(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->releaseCurrentDecoder();
+    currentEngine()->releaseCurrentDecoder();
     silicon_vis_projectm_clear_last_preset();
 }
 
@@ -2718,11 +2555,11 @@ Java_com_flopster101_siliconplayer_NativeBridge_loadAudio(JNIEnv* env, jobject t
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_loadAudioWithDecoder(
         JNIEnv* env, jobject, jstring path, jstring decoderName) {
-    ensureEngine();
+    sp_engine_ensure();
     const char* nativePath = env->GetStringUTFChars(path, 0);
     const char* nativeDecoder = env->GetStringUTFChars(decoderName, 0);
     try {
-        audioEngine->setUrl(nativePath, nativeDecoder);
+        currentEngine()->setUrl(nativePath, nativeDecoder);
     } catch (const std::exception& e) {
         LOGE("loadAudioWithDecoder: decoder threw: %s", e.what());
     } catch (...) {
@@ -2777,8 +2614,8 @@ Java_com_flopster101_siliconplayer_NativeBridge_setFastTrackSwitchStartupHint(
         JNIEnv*,
         jobject,
         jboolean enabled) {
-    ensureEngine();
-    audioEngine->setFastTrackSwitchStartupHint(enabled == JNI_TRUE);
+    sp_engine_ensure();
+    currentEngine()->setFastTrackSwitchStartupHint(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
@@ -2934,52 +2771,52 @@ Java_com_flopster101_siliconplayer_NativeBridge_getCurrentDecoderNameImpl(JNIEnv
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSubtuneCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getSubtuneCount());
+    return static_cast<jint>(currentEngine()->getSubtuneCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getCurrentSubtuneIndex(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return static_cast<jint>(audioEngine->getCurrentSubtuneIndex());
+    return static_cast<jint>(currentEngine()->getCurrentSubtuneIndex());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_selectSubtune(JNIEnv*, jobject, jint index) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->selectSubtune(static_cast<int>(index)) ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->selectSubtune(static_cast<int>(index)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSubtuneTitle(JNIEnv* env, jobject, jint index) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    const std::string value = audioEngine->getSubtuneTitle(static_cast<int>(index));
+    const std::string value = currentEngine()->getSubtuneTitle(static_cast<int>(index));
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSubtuneArtist(JNIEnv* env, jobject, jint index) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "");
     }
-    const std::string value = audioEngine->getSubtuneArtist(static_cast<int>(index));
+    const std::string value = currentEngine()->getSubtuneArtist(static_cast<int>(index));
     return toJString(env, value);
 }
 
 extern "C" JNIEXPORT jdouble JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSubtuneDurationSeconds(JNIEnv*, jobject, jint index) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0.0;
     }
-    return static_cast<jdouble>(audioEngine->getSubtuneDurationSeconds(static_cast<int>(index)));
+    return static_cast<jdouble>(currentEngine()->getSubtuneDurationSeconds(static_cast<int>(index)));
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -2994,63 +2831,63 @@ Java_com_flopster101_siliconplayer_NativeBridge_getOutputStreamSampleRateHz(JNIE
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getTrackBitrate(JNIEnv* env, jobject thiz) {
-    if (audioEngine == nullptr) return 0;
-    return static_cast<jlong>(audioEngine->getTrackBitrate());
+    if (currentEngine() == nullptr) return 0;
+    return static_cast<jlong>(currentEngine()->getTrackBitrate());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_isTrackVBR(JNIEnv* env, jobject thiz) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    return audioEngine->isTrackVBR() ? JNI_TRUE : JNI_FALSE;
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    return currentEngine()->isTrackVBR() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getAudioBackendLabel(JNIEnv* env, jobject thiz) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, "(inactive)");
     }
-    return toJString(env, audioEngine->getAudioBackendLabel());
+    return toJString(env, currentEngine()->getAudioBackendLabel());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getStreamBurstFrames(JNIEnv* env, jobject thiz) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0;
     }
-    return audioEngine->getStreamBurstFrames();
+    return currentEngine()->getStreamBurstFrames();
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setBitPerfectMode(JNIEnv* env, jobject thiz, jboolean enabled) {
-    if (audioEngine != nullptr) {
-        audioEngine->setBitPerfectMode(enabled == JNI_TRUE);
+    if (currentEngine() != nullptr) {
+        currentEngine()->setBitPerfectMode(enabled == JNI_TRUE);
     }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setUacSettlePilotTone(JNIEnv* env, jobject thiz, jboolean enabled) {
-    if (audioEngine != nullptr) {
-        audioEngine->setUacSettlePilotTone(enabled == JNI_TRUE);
+    if (currentEngine() != nullptr) {
+        currentEngine()->setUacSettlePilotTone(enabled == JNI_TRUE);
     }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_isBitPerfectActive(JNIEnv* env, jobject thiz) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->isBitPerfectModeEnabled() ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->isBitPerfectModeEnabled() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVisualizationWaveformScope(
         JNIEnv* env, jobject, jint channelIndex, jint windowMs, jint triggerMode) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return env->NewFloatArray(0);
     }
     return toJFloatArray(
             env,
-            audioEngine->getVisualizationWaveformScope(
+            currentEngine()->getVisualizationWaveformScope(
                     static_cast<int>(channelIndex),
                     static_cast<int>(windowMs),
                     static_cast<int>(triggerMode)
@@ -3060,36 +2897,36 @@ Java_com_flopster101_siliconplayer_NativeBridge_getVisualizationWaveformScope(
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVisualizationBars(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return env->NewFloatArray(0);
     }
-    return toJFloatArray(env, audioEngine->getVisualizationBars());
+    return toJFloatArray(env, currentEngine()->getVisualizationBars());
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVisualizationVuLevels(JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return env->NewFloatArray(0);
     }
-    return toJFloatArray(env, audioEngine->getVisualizationVuLevels());
+    return toJFloatArray(env, currentEngine()->getVisualizationVuLevels());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getVisualizationChannelCount(JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 2;
     }
-    return static_cast<jint>(audioEngine->getVisualizationChannelCount());
+    return static_cast<jint>(currentEngine()->getVisualizationChannelCount());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_renderOfflineAudioFrames(
         JNIEnv* env, jobject, jfloatArray output, jint numFrames, jint sampleRateHz) {
-    if (!audioEngine || !output || numFrames <= 0 ||
+    if (!currentEngine() || !output || numFrames <= 0 ||
         env->GetArrayLength(output) < numFrames * 2) return -1;
     jfloat* samples = env->GetFloatArrayElements(output, nullptr);
     if (!samples) return -1;
-    const int rendered = audioEngine->renderOfflineAudioFrames(samples, numFrames, sampleRateHz);
+    const int rendered = currentEngine()->renderOfflineAudioFrames(samples, numFrames, sampleRateHz);
     env->ReleaseFloatArrayElements(output, samples, 0);
     return rendered;
 }
@@ -3097,36 +2934,35 @@ Java_com_flopster101_siliconplayer_NativeBridge_renderOfflineAudioFrames(
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setOfflineLoopPointRepeatPasses(
         JNIEnv*, jobject, jint passes) {
-    if (audioEngine) audioEngine->setOfflineLoopPointRepeatPasses(passes);
+    if (currentEngine()) currentEngine()->setOfflineLoopPointRepeatPasses(passes);
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getOfflineLoopPointWrapCount(JNIEnv*, jobject) {
-    return audioEngine ? audioEngine->getOfflineLoopPointWrapCount() : 0;
+    return currentEngine() ? currentEngine()->getOfflineLoopPointWrapCount() : 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setOfflineRenderMode(
         JNIEnv*, jobject, jboolean enabled) {
-    offlineRenderModeRequested = enabled == JNI_TRUE;
-    if (audioEngine) audioEngine->setOfflineRenderMode(offlineRenderModeRequested);
+    sp_engine_set_offline_render_mode(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_attachAudioEngineToVisualizer(
         JNIEnv*, jobject, jlong visHandle) {
     if (!visHandle) return;
-    std::lock_guard<std::mutex> lock(engineMutex);
-    if (!audioEngine) return;
-    silicon_vis_set_audio_provider(reinterpret_cast<SiliconVisHandle>(visHandle), audioEngine);
+    AudioEngine* engine = currentEngine();
+    if (!engine) return;
+    silicon_vis_set_audio_provider(reinterpret_cast<SiliconVisHandle>(visHandle), engine);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setChannelScopeVisualizerActive(
         JNIEnv*, jobject, jboolean active) {
-    std::lock_guard<std::mutex> lock(engineMutex);
-    if (!audioEngine) return;
-    audioEngine->setChannelScopeVisualizerActive(active == JNI_TRUE);
+    AudioEngine* engine = currentEngine();
+    if (!engine) return;
+    engine->setChannelScopeVisualizerActive(active == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -3200,8 +3036,8 @@ Java_com_flopster101_siliconplayer_NativeBridge_setBackgroundPlaybackMode(
         JNIEnv*,
         jobject,
         jboolean enabled) {
-    ensureEngine();
-    audioEngine->setBackgroundPlaybackMode(enabled == JNI_TRUE);
+    sp_engine_ensure();
+    currentEngine()->setBackgroundPlaybackMode(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -3226,22 +3062,22 @@ Java_com_flopster101_siliconplayer_NativeBridge_setEndFadeCurve(
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setMasterGain(
         JNIEnv* env, jobject thiz, jfloat gainDb) {
-    ensureEngine();
-    audioEngine->setMasterGain(static_cast<float>(gainDb));
+    sp_engine_ensure();
+    currentEngine()->setMasterGain(static_cast<float>(gainDb));
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setPluginGain(
         JNIEnv* env, jobject thiz, jfloat gainDb) {
-    ensureEngine();
-    audioEngine->setPluginGain(static_cast<float>(gainDb));
+    sp_engine_ensure();
+    currentEngine()->setPluginGain(static_cast<float>(gainDb));
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setSongGain(
         JNIEnv* env, jobject thiz, jfloat gainDb) {
-    ensureEngine();
-    audioEngine->setSongGain(static_cast<float>(gainDb));
+    sp_engine_ensure();
+    currentEngine()->setSongGain(static_cast<float>(gainDb));
 }
 
 namespace {
@@ -3349,7 +3185,7 @@ void updateLegacyNodeParamsIfPresentLocked(
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setEffectChain(
         JNIEnv* env, jobject, jstring chainJson) {
-    ensureEngine();
+    sp_engine_ensure();
     std::string jsonStr;
     if (chainJson != nullptr) {
         const char* utf = env->GetStringUTFChars(chainJson, nullptr);
@@ -3363,22 +3199,22 @@ Java_com_flopster101_siliconplayer_NativeBridge_setEffectChain(
         std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
         syncShimDefaultsFromSpecLocked(spec);
     }
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getEffectChain(
         JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, siliconplayer::effects::serializeEffectChainJson({}));
     }
-    return toJString(env, audioEngine->getEffectChainJson());
+    return toJString(env, currentEngine()->getEffectChainJson());
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setSpatializerConfig(
         JNIEnv* env, jobject, jstring configJson) {
-    ensureEngine();
+    sp_engine_ensure();
     std::string jsonStr;
     if (configJson != nullptr) {
         const char* utf = env->GetStringUTFChars(configJson, nullptr);
@@ -3387,18 +3223,18 @@ Java_com_flopster101_siliconplayer_NativeBridge_setSpatializerConfig(
             env->ReleaseStringUTFChars(configJson, utf);
         }
     }
-    audioEngine->setSpatializerConfig(siliconplayer::spatial::parseSpatializerConfigJson(jsonStr));
+    currentEngine()->setSpatializerConfig(siliconplayer::spatial::parseSpatializerConfigJson(jsonStr));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSpatializerConfig(
         JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return toJString(env, siliconplayer::spatial::serializeSpatializerConfigJson({}));
     }
     return toJString(
             env,
-            siliconplayer::spatial::serializeSpatializerConfigJson(audioEngine->getSpatializerConfig())
+            siliconplayer::spatial::serializeSpatializerConfigJson(currentEngine()->getSpatializerConfig())
     );
 }
 
@@ -3411,232 +3247,232 @@ Java_com_flopster101_siliconplayer_NativeBridge_getEffectDescriptorsJson(
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setForceMono(
         JNIEnv*, jobject, jboolean enabled) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
     gLegacyDspShim.forceMono = (enabled == JNI_TRUE);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     spec.masterOptions.mono = gLegacyDspShim.forceMono;
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setOutputLimiterEnabled(
         JNIEnv*, jobject, jboolean enabled) {
-    ensureEngine();
-    audioEngine->setOutputLimiterEnabled(enabled == JNI_TRUE);
+    sp_engine_ensure();
+    currentEngine()->setOutputLimiterEnabled(enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setLookaheadClipperMode(
         JNIEnv*, jobject, jint mode) {
-    ensureEngine();
-    audioEngine->setLookaheadClipperMode(static_cast<int>(mode));
+    sp_engine_ensure();
+    currentEngine()->setLookaheadClipperMode(static_cast<int>(mode));
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setMultiChannelOutputMode(
         JNIEnv*, jobject, jint mode) {
-    ensureEngine();
-    audioEngine->setMultiChannelOutputMode(static_cast<int>(mode));
+    sp_engine_ensure();
+    currentEngine()->setMultiChannelOutputMode(static_cast<int>(mode));
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspBassEnabled(
         JNIEnv*, jobject, jboolean enabled) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     upsertOrRemoveLegacyNodeLocked(
             spec,
             "openmpt.bass",
             enabled == JNI_TRUE,
             { static_cast<float>(gLegacyDspShim.bassDepth), static_cast<float>(gLegacyDspShim.bassRange) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspBassDepth(
         JNIEnv*, jobject, jint depth) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
     gLegacyDspShim.bassDepth = std::clamp(static_cast<int>(depth), 0, 4);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     updateLegacyNodeParamsIfPresentLocked(
             spec,
             "openmpt.bass",
             { static_cast<float>(gLegacyDspShim.bassDepth), static_cast<float>(gLegacyDspShim.bassRange) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspBassRange(
         JNIEnv*, jobject, jint range) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
     gLegacyDspShim.bassRange = std::clamp(static_cast<int>(range), 0, 4);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     updateLegacyNodeParamsIfPresentLocked(
             spec,
             "openmpt.bass",
             { static_cast<float>(gLegacyDspShim.bassDepth), static_cast<float>(gLegacyDspShim.bassRange) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspSurroundEnabled(
         JNIEnv*, jobject, jboolean enabled) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     upsertOrRemoveLegacyNodeLocked(
             spec,
             "openmpt.surround",
             enabled == JNI_TRUE,
             { static_cast<float>(gLegacyDspShim.surroundDepth), static_cast<float>(gLegacyDspShim.surroundDelayMs) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspSurroundDepth(
         JNIEnv*, jobject, jint depth) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
     gLegacyDspShim.surroundDepth = std::clamp(static_cast<int>(depth), 1, 16);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     updateLegacyNodeParamsIfPresentLocked(
             spec,
             "openmpt.surround",
             { static_cast<float>(gLegacyDspShim.surroundDepth), static_cast<float>(gLegacyDspShim.surroundDelayMs) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspSurroundDelayMs(
         JNIEnv*, jobject, jint delayMs) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
     const int clamped = std::clamp(static_cast<int>(delayMs), 5, 45);
     gLegacyDspShim.surroundDelayMs = 5 + (((clamped - 5) + 2) / 5) * 5;
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     updateLegacyNodeParamsIfPresentLocked(
             spec,
             "openmpt.surround",
             { static_cast<float>(gLegacyDspShim.surroundDepth), static_cast<float>(gLegacyDspShim.surroundDelayMs) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspReverbEnabled(
         JNIEnv*, jobject, jboolean enabled) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     upsertOrRemoveLegacyNodeLocked(
             spec,
             "openmpt.reverb",
             enabled == JNI_TRUE,
             { static_cast<float>(gLegacyDspShim.reverbDepth), static_cast<float>(gLegacyDspShim.reverbPreset) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspReverbDepth(
         JNIEnv*, jobject, jint depth) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
     gLegacyDspShim.reverbDepth = std::clamp(static_cast<int>(depth), 1, 16);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     updateLegacyNodeParamsIfPresentLocked(
             spec,
             "openmpt.reverb",
             { static_cast<float>(gLegacyDspShim.reverbDepth), static_cast<float>(gLegacyDspShim.reverbPreset) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspReverbPreset(
         JNIEnv*, jobject, jint preset) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
     gLegacyDspShim.reverbPreset = std::clamp(static_cast<int>(preset), 0, 28);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     updateLegacyNodeParamsIfPresentLocked(
             spec,
             "openmpt.reverb",
             { static_cast<float>(gLegacyDspShim.reverbDepth), static_cast<float>(gLegacyDspShim.reverbPreset) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspBitCrushEnabled(
         JNIEnv*, jobject, jboolean enabled) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     upsertOrRemoveLegacyNodeLocked(
             spec,
             "openmpt.bitcrush",
             enabled == JNI_TRUE,
             { static_cast<float>(gLegacyDspShim.bitCrushBits) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDspBitCrushBits(
         JNIEnv*, jobject, jint bits) {
-    ensureEngine();
+    sp_engine_ensure();
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
     gLegacyDspShim.bitCrushBits = std::clamp(static_cast<int>(bits), 1, 24);
-    auto spec = audioEngine->getEffectChainSpec();
+    auto spec = currentEngine()->getEffectChainSpec();
     updateLegacyNodeParamsIfPresentLocked(
             spec,
             "openmpt.bitcrush",
             { static_cast<float>(gLegacyDspShim.bitCrushBits) });
-    audioEngine->setEffectChainSpec(spec);
+    currentEngine()->setEffectChainSpec(spec);
 }
 
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getMasterGain(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0.0f;
     }
-    return static_cast<jfloat>(audioEngine->getMasterGain());
+    return static_cast<jfloat>(currentEngine()->getMasterGain());
 }
 
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getPluginGain(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0.0f;
     }
-    return static_cast<jfloat>(audioEngine->getPluginGain());
+    return static_cast<jfloat>(currentEngine()->getPluginGain());
 }
 
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getSongGain(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return 0.0f;
     }
-    return static_cast<jfloat>(audioEngine->getSongGain());
+    return static_cast<jfloat>(currentEngine()->getSongGain());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getForceMono(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
         return gLegacyDspShim.forceMono ? JNI_TRUE : JNI_FALSE;
     }
-    return audioEngine->getEffectChainSpec().masterOptions.mono ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->getEffectChainSpec().masterOptions.mono ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspBassEnabled(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    const auto spec = currentEngine()->getEffectChainSpec();
     return findActiveNode(spec, "openmpt.bass") != nullptr ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -3644,8 +3480,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspBassDepth(
         JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    if (audioEngine != nullptr) {
-        const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() != nullptr) {
+        const auto spec = currentEngine()->getEffectChainSpec();
         if (const auto* node = findActiveNode(spec, "openmpt.bass"); node && node->params.size() >= 1) {
             return static_cast<jint>(std::lrint(node->params[0]));
         }
@@ -3657,8 +3493,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspBassRange(
         JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    if (audioEngine != nullptr) {
-        const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() != nullptr) {
+        const auto spec = currentEngine()->getEffectChainSpec();
         if (const auto* node = findActiveNode(spec, "openmpt.bass"); node && node->params.size() >= 2) {
             return static_cast<jint>(std::lrint(node->params[1]));
         }
@@ -3669,8 +3505,8 @@ Java_com_flopster101_siliconplayer_NativeBridge_getDspBassRange(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspSurroundEnabled(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    const auto spec = currentEngine()->getEffectChainSpec();
     return findActiveNode(spec, "openmpt.surround") != nullptr ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -3678,8 +3514,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspSurroundDepth(
         JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    if (audioEngine != nullptr) {
-        const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() != nullptr) {
+        const auto spec = currentEngine()->getEffectChainSpec();
         if (const auto* node = findActiveNode(spec, "openmpt.surround"); node && node->params.size() >= 1) {
             return static_cast<jint>(std::lrint(node->params[0]));
         }
@@ -3691,8 +3527,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspSurroundDelayMs(
         JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    if (audioEngine != nullptr) {
-        const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() != nullptr) {
+        const auto spec = currentEngine()->getEffectChainSpec();
         if (const auto* node = findActiveNode(spec, "openmpt.surround"); node && node->params.size() >= 2) {
             return static_cast<jint>(std::lrint(node->params[1]));
         }
@@ -3703,8 +3539,8 @@ Java_com_flopster101_siliconplayer_NativeBridge_getDspSurroundDelayMs(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspReverbEnabled(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    const auto spec = currentEngine()->getEffectChainSpec();
     return findActiveNode(spec, "openmpt.reverb") != nullptr ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -3712,8 +3548,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspReverbDepth(
         JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    if (audioEngine != nullptr) {
-        const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() != nullptr) {
+        const auto spec = currentEngine()->getEffectChainSpec();
         if (const auto* node = findActiveNode(spec, "openmpt.reverb"); node && node->params.size() >= 1) {
             return static_cast<jint>(std::lrint(node->params[0]));
         }
@@ -3725,8 +3561,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspReverbPreset(
         JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    if (audioEngine != nullptr) {
-        const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() != nullptr) {
+        const auto spec = currentEngine()->getEffectChainSpec();
         if (const auto* node = findActiveNode(spec, "openmpt.reverb"); node && node->params.size() >= 2) {
             return static_cast<jint>(std::lrint(node->params[1]));
         }
@@ -3737,8 +3573,8 @@ Java_com_flopster101_siliconplayer_NativeBridge_getDspReverbPreset(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspBitCrushEnabled(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) return JNI_FALSE;
-    const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() == nullptr) return JNI_FALSE;
+    const auto spec = currentEngine()->getEffectChainSpec();
     return findActiveNode(spec, "openmpt.bitcrush") != nullptr ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -3746,8 +3582,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDspBitCrushBits(
         JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gLegacyDspShimMutex);
-    if (audioEngine != nullptr) {
-        const auto spec = audioEngine->getEffectChainSpec();
+    if (currentEngine() != nullptr) {
+        const auto spec = currentEngine()->getEffectChainSpec();
         if (const auto* node = findActiveNode(spec, "openmpt.bitcrush"); node && !node->params.empty()) {
             return static_cast<jint>(std::lrint(node->params[0]));
         }
@@ -3758,69 +3594,69 @@ Java_com_flopster101_siliconplayer_NativeBridge_getDspBitCrushBits(
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setMasterChannelMute(
         JNIEnv*, jobject, jint channelIndex, jboolean enabled) {
-    ensureEngine();
-    audioEngine->setMasterChannelMute(static_cast<int>(channelIndex), enabled == JNI_TRUE);
+    sp_engine_ensure();
+    currentEngine()->setMasterChannelMute(static_cast<int>(channelIndex), enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setMasterChannelSolo(
         JNIEnv*, jobject, jint channelIndex, jboolean enabled) {
-    ensureEngine();
-    audioEngine->setMasterChannelSolo(static_cast<int>(channelIndex), enabled == JNI_TRUE);
+    sp_engine_ensure();
+    currentEngine()->setMasterChannelSolo(static_cast<int>(channelIndex), enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getMasterChannelMute(
         JNIEnv*, jobject, jint channelIndex) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->getMasterChannelMute(static_cast<int>(channelIndex)) ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->getMasterChannelMute(static_cast<int>(channelIndex)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getMasterChannelSolo(
         JNIEnv*, jobject, jint channelIndex) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->getMasterChannelSolo(static_cast<int>(channelIndex)) ? JNI_TRUE : JNI_FALSE;
+    return currentEngine()->getMasterChannelSolo(static_cast<int>(channelIndex)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDecoderToggleChannelNames(
         JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return env->NewObjectArray(0, env->FindClass("java/lang/String"), nullptr);
     }
-    return toJStringArray(env, audioEngine->getDecoderToggleChannelNames());
+    return toJStringArray(env, currentEngine()->getDecoderToggleChannelNames());
 }
 
 extern "C" JNIEXPORT jbooleanArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDecoderToggleChannelAvailability(
         JNIEnv* env, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return env->NewBooleanArray(0);
     }
-    return toJBooleanArray(env, audioEngine->getDecoderToggleChannelAvailability());
+    return toJBooleanArray(env, currentEngine()->getDecoderToggleChannelAvailability());
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_setDecoderToggleChannelMuted(
         JNIEnv*, jobject, jint channelIndex, jboolean enabled) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->setDecoderToggleChannelMuted(static_cast<int>(channelIndex), enabled == JNI_TRUE);
+    currentEngine()->setDecoderToggleChannelMuted(static_cast<int>(channelIndex), enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_getDecoderToggleChannelMuted(
         JNIEnv*, jobject, jint channelIndex) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return JNI_FALSE;
     }
-    return audioEngine->getDecoderToggleChannelMuted(static_cast<int>(channelIndex))
+    return currentEngine()->getDecoderToggleChannelMuted(static_cast<int>(channelIndex))
            ? JNI_TRUE
            : JNI_FALSE;
 }
@@ -3828,10 +3664,10 @@ Java_com_flopster101_siliconplayer_NativeBridge_getDecoderToggleChannelMuted(
 extern "C" JNIEXPORT void JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_clearDecoderToggleChannelMutes(
         JNIEnv*, jobject) {
-    if (audioEngine == nullptr) {
+    if (currentEngine() == nullptr) {
         return;
     }
-    audioEngine->clearDecoderToggleChannelMutes();
+    currentEngine()->clearDecoderToggleChannelMutes();
 }
 
 // ============================================================================
@@ -3972,8 +3808,8 @@ Java_com_flopster101_siliconplayer_NativeBridge_getChannelScopeTextCapabilities(
         JNIEnv* env, jobject thiz, jstring decoderName) {
     const char* name = env->GetStringUTFChars(decoderName, 0);
     int caps = DecoderRegistry::getInstance().getChannelScopeTextCapabilities(name);
-    if (caps != 0 && audioEngine) {
-        const int current = audioEngine->getCurrentChannelScopeTextCapabilities(name);
+    if (caps != 0 && currentEngine()) {
+        const int current = currentEngine()->getCurrentChannelScopeTextCapabilities(name);
         if (current >= 0) caps &= current;
     }
     env->ReleaseStringUTFChars(decoderName, name);
@@ -4000,68 +3836,42 @@ Java_com_flopster101_siliconplayer_NativeBridge_probeTrackMetadata(
         return nullptr;
     }
 
-    auto decoder = DecoderRegistry::getInstance().createDecoder(path);
-    if (!decoder || !decoder->open(path)) {
-        env->ReleaseStringUTFChars(pathStr, path);
+    SpProbeMetadata meta;
+    const bool ok = sp_probe_track_metadata(path, static_cast<int>(subtuneIndex), meta);
+    env->ReleaseStringUTFChars(pathStr, path);
+    if (!ok) {
         return nullptr;
     }
 
-    std::string title;
-    std::string artist;
-    std::string album = decoder->getAlbum();
-    double duration = 0.0;
-
-    int numSubtunes = decoder->getSubtuneCount();
-    if (subtuneIndex >= 0 && subtuneIndex < numSubtunes) {
-        decoder->selectSubtune(subtuneIndex);
-        title = decoder->getSubtuneTitle(subtuneIndex);
-        artist = decoder->getSubtuneArtist(subtuneIndex);
-        duration = decoder->getSubtuneDurationSeconds(subtuneIndex);
-    }
-    if (title.empty()) {
-        title = decoder->getTitle();
-    }
-    if (artist.empty()) {
-        artist = decoder->getArtist();
-    }
-    if (duration <= 0.0) {
-        duration = decoder->getDuration();
-    }
-    const bool hasReliableDuration = (decoder->getPlaybackCapabilities() & AudioDecoder::PLAYBACK_CAP_RELIABLE_DURATION) != 0;
-    if (!hasReliableDuration) {
-        duration = 0.0;
-    }
-    decoder->close();
-    env->ReleaseStringUTFChars(pathStr, path);
-
     jclass stringClass = env->FindClass("java/lang/String");
     jobjectArray result = env->NewObjectArray(4, stringClass, nullptr);
-    if (!title.empty()) {
-        jstring jTitle = env->NewStringUTF(title.c_str());
+    if (result == nullptr) {
+        return nullptr;
+    }
+    if (!meta.title.empty()) {
+        jstring jTitle = toJString(env, meta.title);
         env->SetObjectArrayElement(result, 0, jTitle);
         env->DeleteLocalRef(jTitle);
     }
-    if (!artist.empty()) {
-        jstring jArtist = env->NewStringUTF(artist.c_str());
+    if (!meta.artist.empty()) {
+        jstring jArtist = toJString(env, meta.artist);
         env->SetObjectArrayElement(result, 1, jArtist);
         env->DeleteLocalRef(jArtist);
     }
-    if (!album.empty()) {
-        jstring jAlbum = env->NewStringUTF(album.c_str());
+    if (!meta.album.empty()) {
+        jstring jAlbum = toJString(env, meta.album);
         env->SetObjectArrayElement(result, 2, jAlbum);
         env->DeleteLocalRef(jAlbum);
     }
-    if (std::isfinite(duration) && duration > 0.0) {
-        std::string durStr = std::to_string(duration);
-        jstring jDur = env->NewStringUTF(durStr.c_str());
+    if (std::isfinite(meta.durationSeconds) && meta.durationSeconds > 0.0) {
+        std::string durStr = std::to_string(meta.durationSeconds);
+        jstring jDur = toJString(env, durStr);
         env->SetObjectArrayElement(result, 3, jDur);
         env->DeleteLocalRef(jDur);
     }
     return result;
 }
 
-// Embedded cover art comes from the container header, so probing a remote file
-// reads only that much and never the body.
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_flopster101_siliconplayer_NativeBridge_probeTrackArtwork(
         JNIEnv* env, jobject, jstring pathStr) {
@@ -4074,15 +3884,9 @@ Java_com_flopster101_siliconplayer_NativeBridge_probeTrackArtwork(
     }
 
     std::vector<uint8_t> artwork;
-    auto decoder = DecoderRegistry::getInstance().createDecoderByName("FFmpeg");
-    if (decoder && decoder->open(path)) {
-        artwork = decoder->getArtworkBytes();
-        decoder->close();
-    }
+    const bool ok = sp_probe_track_artwork(path, artwork);
     env->ReleaseStringUTFChars(pathStr, path);
-
-    constexpr size_t kMaxArtworkBytes = 8 * 1024 * 1024;
-    if (artwork.empty() || artwork.size() > kMaxArtworkBytes) {
+    if (!ok) {
         return nullptr;
     }
     jbyteArray result = env->NewByteArray(static_cast<jsize>(artwork.size()));
@@ -4096,4 +3900,35 @@ Java_com_flopster101_siliconplayer_NativeBridge_probeTrackArtwork(
             reinterpret_cast<const jbyte*>(artwork.data())
     );
     return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_flopster101_siliconplayer_NativeBridge_setUadeRuntimePaths(
+        JNIEnv* env,
+        jobject,
+        jstring baseDir,
+        jstring uadeCorePath) {
+    if (baseDir == nullptr) {
+        sp_uade_clear_runtime_paths();
+        return;
+    }
+    const char* nativeBaseDir = env->GetStringUTFChars(baseDir, 0);
+    const char* nativeUadeCorePath = nullptr;
+    if (uadeCorePath != nullptr) {
+        nativeUadeCorePath = env->GetStringUTFChars(uadeCorePath, 0);
+    }
+    if (nativeBaseDir != nullptr) {
+        sp_uade_set_runtime_paths(
+                nativeBaseDir,
+                nativeUadeCorePath != nullptr ? nativeUadeCorePath : ""
+        );
+    } else {
+        sp_uade_clear_runtime_paths();
+    }
+    if (nativeUadeCorePath != nullptr) {
+        env->ReleaseStringUTFChars(uadeCorePath, nativeUadeCorePath);
+    }
+    if (nativeBaseDir != nullptr) {
+        env->ReleaseStringUTFChars(baseDir, nativeBaseDir);
+    }
 }
