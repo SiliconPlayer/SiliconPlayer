@@ -16,6 +16,9 @@
 local.properties
 .kotlin/
 
+# Rust core build output
+rust/target/
+
 # Android Module Build
 app/build/
 app/src/main/cpp/prebuilt/
