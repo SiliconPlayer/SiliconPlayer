@@ -54,6 +54,12 @@ import com.flopster101.siliconplayer.VisualizationRenderBackend
 import com.flopster101.siliconplayer.VisualizationVuAnchor
 import com.flopster101.siliconplayer.ui.theme.AccentHarmony
 import com.flopster101.siliconplayer.ui.visualization.deriveArtworkVisualizationColor
+import com.flopster101.siliconplayer.ui.visualization.deriveVuLabelColor
+import com.flopster101.siliconplayer.ui.visualization.deriveVuTrackColor
+import com.flopster101.siliconplayer.ui.visualization.resolveChannelScopeTextPalette
+import com.flopster101.siliconplayer.ui.visualization.resolveChannelScopeVuColor
+import com.flopster101.siliconplayer.ui.visualization.resolveOscColor
+import com.flopster101.siliconplayer.ui.visualization.gl.AndroidNativeGlFramePayload
 import com.flopster101.siliconplayer.ui.visualization.gl.BarsGlTextureVisualization
 import com.flopster101.siliconplayer.ui.visualization.gl.OscilloscopeGlTextureVisualization
 import com.flopster101.siliconplayer.ui.visualization.gl.VuMetersGlTextureVisualization
@@ -355,8 +361,10 @@ fun BasicVisualizationOverlay(
             surfaceColorArgb = surfaceVariantColor.toArgb(),
             contrastScrimColorArgb = contrastScrimColor.toArgb(),
             placeholderIconType = placeholderIconType,
-            placeholderIconResId = placeholderIconResId,
-            artworkBitmap = artwork?.asAndroidBitmap(),
+            payload = AndroidNativeGlFramePayload(
+                artworkBitmap = artwork?.asAndroidBitmap(),
+                placeholderIconResId = placeholderIconResId
+            ),
             showArtworkBackground = true,
             visualAlpha = visualAlpha
         )
@@ -517,14 +525,7 @@ fun BasicVisualizationOverlay(
                     lineColorArgb = channelScopeLineColor.toArgb(),
                     lineWidthPx = (channelScopeLineWidthDp * density).coerceAtLeast(1f),
                     vuColorArgb = channelScopeVuColor.toArgb(),
-                    textPalette = com.flopster101.siliconplayer.ui.visualization.channel.GlChannelScopeTextPalette(
-                        channelArgb = channelScopeTextPalette.channel.toArgb(),
-                        noteArgb = channelScopeTextPalette.note.toArgb(),
-                        volumeArgb = channelScopeTextPalette.volume.toArgb(),
-                        effectArgb = channelScopeTextPalette.effect.toArgb(),
-                        instrumentOrSampleArgb = channelScopeTextPalette.instrumentOrSample.toArgb(),
-                        separatorArgb = channelScopeTextPalette.separator.toArgb()
-                    ),
+                    textPalette = channelScopeTextPalette,
                     shadowEnabled = channelScopeTextShadowEnabled,
                     hideWhenOverflow = channelScopeTextHideWhenOverflow,
                     contrastMode = channelScopeContrastMode,
@@ -715,90 +716,5 @@ fun BasicVisualizationOverlay(
 
             else -> Unit
         }
-    }
-}
-
-private data class ChannelScopeTextPalette(
-    val channel: Color,
-    val note: Color,
-    val volume: Color,
-    val effect: Color,
-    val instrumentOrSample: Color,
-    val separator: Color
-)
-
-private fun resolveChannelScopeTextPalette(
-    mode: VisualizationChannelScopeTextColorMode,
-    monetColor: Color,
-    customColor: Color
-): ChannelScopeTextPalette {
-    val uniform = when (mode) {
-        VisualizationChannelScopeTextColorMode.Monet -> monetColor.copy(alpha = 0.93f)
-        VisualizationChannelScopeTextColorMode.White -> Color.White
-        VisualizationChannelScopeTextColorMode.Custom -> customColor
-        VisualizationChannelScopeTextColorMode.OpenMptInspired -> Color.Unspecified
-    }
-    if (mode != VisualizationChannelScopeTextColorMode.OpenMptInspired) {
-        return ChannelScopeTextPalette(
-            channel = uniform,
-            note = uniform,
-            volume = uniform,
-            effect = uniform,
-            instrumentOrSample = uniform,
-            separator = uniform.copy(alpha = 0.86f)
-        )
-    }
-    // Inspired by OpenMPT pattern syntax-highlight groups (dark schemes).
-    return when (mode) {
-        VisualizationChannelScopeTextColorMode.OpenMptInspired -> ChannelScopeTextPalette(
-            channel = Color(0xFFBABDB6),
-            note = Color(0xFF729FCF),
-            volume = Color(0xFF8AE234),
-            effect = Color(0xFFFCAF3E),
-            instrumentOrSample = Color.White,
-            separator = Color.White.copy(alpha = 0.78f)
-        )
-        else -> error("Unhandled channel scope text color mode: $mode")
-    }
-}
-
-private fun deriveVuTrackColor(accent: Color): Color {
-    val neutral = if (accent.luminance() > 0.56f) Color.Black else Color.White
-    // Tonal track variant: tied to accent with contrast-aware neutral shift.
-    return lerp(accent, neutral, 0.72f).copy(alpha = 0.62f)
-}
-
-private fun resolveChannelScopeVuColor(
-    mode: VisualizationChannelScopeTextColorMode,
-    monetColor: Color,
-    customColor: Color
-): Color {
-    return when (mode) {
-        VisualizationChannelScopeTextColorMode.Monet -> monetColor.copy(alpha = 0.92f)
-        VisualizationChannelScopeTextColorMode.OpenMptInspired -> Color(0xFF8AE234)
-        VisualizationChannelScopeTextColorMode.White -> Color.White
-        VisualizationChannelScopeTextColorMode.Custom -> customColor
-    }
-}
-
-private fun deriveVuLabelColor(accent: Color): Color {
-    // Label should match the filled VU color.
-    return accent
-}
-
-private fun resolveOscColor(
-    hasArtwork: Boolean,
-    noArtworkMode: VisualizationOscColorMode,
-    withArtworkMode: VisualizationOscColorMode,
-    artworkColor: Color,
-    monetColor: Color,
-    customColor: Color
-): Color {
-    val mode = if (hasArtwork) withArtworkMode else noArtworkMode
-    return when (mode) {
-        VisualizationOscColorMode.Artwork -> artworkColor
-        VisualizationOscColorMode.Monet -> monetColor
-        VisualizationOscColorMode.White -> Color.White.copy(alpha = monetColor.alpha)
-        VisualizationOscColorMode.Custom -> customColor
     }
 }

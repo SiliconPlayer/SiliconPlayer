@@ -5,7 +5,9 @@ import com.flopster101.siliconplayer.onSizeChangedDeferred
 import com.flopster101.siliconplayer.VisualizationPerformanceMode
 import com.flopster101.siliconplayer.resolveEffectiveVisualizationPerformanceMode
 import com.flopster101.siliconplayer.ui.visualization.AndroidChannelScopeNameSource
+import com.flopster101.siliconplayer.ui.visualization.VisualizationLivePalette
 import com.flopster101.siliconplayer.ui.visualization.extractArtworkAccentColor
+import com.flopster101.siliconplayer.ui.visualization.resolveChannelScopeBackground
 import com.flopster101.siliconplayer.ui.visualization.channel.resolveChannelGrid
 import android.content.Context
 import android.graphics.Bitmap
@@ -67,7 +69,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
@@ -86,7 +87,6 @@ import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.VisualizationChannelScopeLayout
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextAnchor
-import com.flopster101.siliconplayer.VisualizationChannelScopeBackgroundMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextColorMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeTextFont
 import com.flopster101.siliconplayer.VisualizationMode
@@ -2028,7 +2028,9 @@ internal fun AlbumArtPlaceholder(
         }
     }
     val themePrimaryColor = MaterialTheme.colorScheme.primary
-    val themeSurfaceIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val themeTertiaryColor = MaterialTheme.colorScheme.tertiary
+    val themeSurfaceColor = MaterialTheme.colorScheme.surface
+    val themeSurfaceIsLight = themeSurfaceColor.luminance() > 0.5f
     val scopeCeilingColor = MaterialTheme.colorScheme.surfaceBright
     val scopeFloorColor = MaterialTheme.colorScheme.surfaceDim
     val useScopeArtworkBackground =
@@ -2037,6 +2039,7 @@ internal fun AlbumArtPlaceholder(
                 channelScopePrefs.showArtworkBackground &&
                     channelScopePrefs.renderBackend != VisualizationRenderBackend.OpenGlSurface
                 )
+    // Keep it dark for scope contrast, but avoid collapsing to plain black.
     val scopeBackgroundColor = remember(
         artwork,
         themePrimaryColor,
@@ -2046,22 +2049,20 @@ internal fun AlbumArtPlaceholder(
         channelScopePrefs.backgroundMode,
         channelScopePrefs.customBackgroundColorArgb
     ) {
-        when (channelScopePrefs.backgroundMode) {
-            VisualizationChannelScopeBackgroundMode.Custom -> Color(channelScopePrefs.customBackgroundColorArgb)
-            VisualizationChannelScopeBackgroundMode.Black -> Color.Black
-            VisualizationChannelScopeBackgroundMode.AutoDarkAccent -> {
-                val accent = extractArtworkAccentColor(artwork)
-                    ?: themePrimaryColor.copy(alpha = 1f)
-                if (themeSurfaceIsLight) {
-                    val lightTint = lerp(accent, Color.White, 0.62f)
-                    lerp(scopeCeilingColor, lightTint, 0.70f).copy(alpha = 1f)
-                } else {
-                    // Keep it dark for scope contrast, but avoid collapsing to plain black.
-                    val darkTint = lerp(accent, Color.Black, 0.62f)
-                    lerp(scopeFloorColor, darkTint, 0.70f).copy(alpha = 1f)
-                }
-            }
-        }
+        Color(
+            resolveChannelScopeBackground(
+                channelScopePrefs,
+                VisualizationLivePalette(
+                    primary = themePrimaryColor,
+                    tertiary = themeTertiaryColor,
+                    surface = themeSurfaceColor,
+                    surfaceDim = scopeFloorColor,
+                    surfaceBright = scopeCeilingColor,
+                    isLight = themeSurfaceIsLight,
+                    artworkAccent = extractArtworkAccentColor(artwork)
+                )
+            )
+        )
     }
     val oscStereoActive = oscStereo && visChannelCount > 1
     val vuTopAnchor = vuAnchor == VisualizationVuAnchor.Top

@@ -800,7 +800,7 @@ internal class SiliconNativeVkRenderThread(
                 }
             }
 
-            val art = frame.artworkBitmap
+            val art = (frame.payload as? AndroidNativeGlFramePayload)?.artworkBitmap
             if (art !== lastArtworkBitmap) {
                 lastArtworkBitmap = art
                 if (art != null && !art.isRecycled) {
@@ -832,12 +832,13 @@ internal class SiliconNativeVkRenderThread(
                 }
             }
 
-            if (frame.placeholderIconResId != 0 &&
-                (frame.placeholderIconResId != lastIconResId || frame.primaryColorArgb != lastIconTintArgb)
+            val iconResId = (frame.payload as? AndroidNativeGlFramePayload)?.placeholderIconResId ?: 0
+            if (iconResId != 0 &&
+                (iconResId != lastIconResId || frame.primaryColorArgb != lastIconTintArgb)
             ) {
-                lastIconResId = frame.placeholderIconResId
+                lastIconResId = iconResId
                 lastIconTintArgb = frame.primaryColorArgb
-                val drawable = ContextCompat.getDrawable(context, frame.placeholderIconResId)
+                val drawable = ContextCompat.getDrawable(context, iconResId)
                 if (drawable != null) {
                     drawable.setTint(frame.primaryColorArgb)
                     val sizePx = 256

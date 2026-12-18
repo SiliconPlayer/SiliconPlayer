@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -85,75 +86,25 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import com.flopster101.siliconplayer.ui.visualization.VisualizationDebugOverlay
+import com.flopster101.siliconplayer.ui.visualization.VisualizationLivePalette
+import com.flopster101.siliconplayer.ui.visualization.deriveArtworkVisualizationColor
+import com.flopster101.siliconplayer.ui.visualization.deriveVuLabelColor
+import com.flopster101.siliconplayer.ui.visualization.deriveVuTrackColor
+import com.flopster101.siliconplayer.ui.visualization.extractArtworkAccentColor
+import com.flopster101.siliconplayer.ui.visualization.resolveChannelScopeBackground
+import com.flopster101.siliconplayer.ui.visualization.resolveChannelScopeTextPalette
+import com.flopster101.siliconplayer.ui.visualization.resolveChannelScopeVuColor
+import com.flopster101.siliconplayer.ui.visualization.resolveOscColor
 import com.flopster101.siliconplayer.ui.visualization.channel.GlChannelScopeTextPalette
 import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMaps
 import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMapsWhenReady
+import com.flopster101.siliconplayer.ui.visualization.gl.DesktopNativeGlFramePayload
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconNativeGlDesktopVisualization
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconNativeGlFrame
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import com.flopster101.siliconplayer.visualizationRenderBackendForMode
 import java.io.File
 import kotlinx.coroutines.delay
-
-private fun resolveOscColor(
-    hasArtwork: Boolean,
-    noArtworkMode: VisualizationOscColorMode,
-    withArtworkMode: VisualizationOscColorMode,
-    monetColor: Color,
-    customColor: Color
-): Color {
-    val mode = if (hasArtwork) withArtworkMode else noArtworkMode
-    return when (mode) {
-        VisualizationOscColorMode.Artwork -> monetColor
-        VisualizationOscColorMode.Monet -> monetColor
-        VisualizationOscColorMode.White -> Color.White
-        VisualizationOscColorMode.Custom -> customColor
-    }
-}
-
-private fun resolveChannelScopeTextPalette(
-    mode: VisualizationChannelScopeTextColorMode,
-    monetColor: Color,
-    customColor: Color
-): GlChannelScopeTextPalette {
-    return when (mode) {
-        VisualizationChannelScopeTextColorMode.Monet -> {
-            val c = monetColor.toArgb()
-            GlChannelScopeTextPalette(c, c, c, c, c, c)
-        }
-        VisualizationChannelScopeTextColorMode.White -> {
-            val c = Color.White.toArgb()
-            GlChannelScopeTextPalette(c, c, c, c, c, c)
-        }
-        VisualizationChannelScopeTextColorMode.Custom -> {
-            val c = customColor.toArgb()
-            GlChannelScopeTextPalette(c, c, c, c, c, c)
-        }
-        VisualizationChannelScopeTextColorMode.OpenMptInspired -> {
-            GlChannelScopeTextPalette(
-                channelArgb = 0xFFBABDB6.toInt(),
-                noteArgb = 0xFF729FCF.toInt(),
-                volumeArgb = 0xFF8AE234.toInt(),
-                effectArgb = 0xFFFCAF3E.toInt(),
-                instrumentOrSampleArgb = 0xFFFFFFFF.toInt(),
-                separatorArgb = 0xC6FFFFFF.toInt()
-            )
-        }
-    }
-}
-
-private fun resolveChannelScopeVuColor(
-    mode: VisualizationChannelScopeTextColorMode,
-    monetColor: Color,
-    customColor: Color
-): Color {
-    return when (mode) {
-        VisualizationChannelScopeTextColorMode.Monet -> monetColor.copy(alpha = 0.92f)
-        VisualizationChannelScopeTextColorMode.OpenMptInspired -> Color(0xFF8AE234)
-        VisualizationChannelScopeTextColorMode.White -> Color.White
-        VisualizationChannelScopeTextColorMode.Custom -> customColor
-    }
-}
 
 @Composable
 private fun rememberArtworkBlurFill(artwork: ImageBitmap?): ImageBitmap? = remember(artwork) {
@@ -349,7 +300,14 @@ internal fun AlbumArtPlaceholder(
     val customAccent = { argb: Int -> AccentHarmony.harmonize(Color(argb), themePrimary) }
     val themeTertiary = MaterialTheme.colorScheme.tertiary
     val themeSurface = MaterialTheme.colorScheme.surface
+    val themeSurfaceDim = MaterialTheme.colorScheme.surfaceDim
+    val themeSurfaceBright = MaterialTheme.colorScheme.surfaceBright
+    val themeIsLight = themeSurface.luminance() > 0.5f
     val hasArtwork = artwork != null
+    val artworkBaseColor = remember(artwork) {
+        deriveArtworkVisualizationColor(artwork)
+    }
+    val artworkAccentColor = remember(artwork) { extractArtworkAccentColor(artwork) }
 
     val vectorPainter = rememberVectorPainter(placeholderIcon)
     val placeholderIconImage = remember(placeholderIcon, themePrimary) {
@@ -377,15 +335,62 @@ internal fun AlbumArtPlaceholder(
         }
     }
 
-    val barColor = if (barUseThemeColor) themePrimary.copy(alpha = 0.85f) else themeTertiary.copy(alpha = 0.85f)
-    val oscColor = resolveOscColor(hasArtwork, oscLineColorModeNoArtwork, oscLineColorModeWithArtwork, themePrimary.copy(alpha = 0.92f), customAccent(oscCustomLineColorArgb))
-    val gridColor = resolveOscColor(hasArtwork, oscGridColorModeNoArtwork, oscGridColorModeWithArtwork, themePrimary.copy(alpha = 0.34f), customAccent(oscCustomGridColorArgb))
-    val vuColor = if (vuUseThemeColor) themePrimary.copy(alpha = 0.9f) else themeTertiary.copy(alpha = 0.9f)
-    val vuLabelColor = vuColor
-    val vuBackgroundColor = themeSurface.copy(alpha = 0.6f)
+    val monetBarColor = if (barUseThemeColor) themePrimary.copy(alpha = 0.85f) else themeTertiary.copy(alpha = 0.85f)
+    val monetOscLineColor = themePrimary.copy(alpha = 0.92f)
+    val monetOscGridColor = themePrimary.copy(alpha = 0.34f)
+    val oscArtworkColor = artworkBaseColor ?: monetOscLineColor
+    val barColor = resolveOscColor(
+        hasArtwork = hasArtwork,
+        noArtworkMode = barColorModeNoArtwork,
+        withArtworkMode = barColorModeWithArtwork,
+        artworkColor = oscArtworkColor.copy(alpha = monetBarColor.alpha),
+        monetColor = monetBarColor,
+        customColor = customAccent(barCustomColorArgb).copy(alpha = monetBarColor.alpha)
+    )
+    val oscColor = resolveOscColor(
+        hasArtwork = hasArtwork,
+        noArtworkMode = oscLineColorModeNoArtwork,
+        withArtworkMode = oscLineColorModeWithArtwork,
+        artworkColor = oscArtworkColor,
+        monetColor = monetOscLineColor,
+        customColor = customAccent(oscCustomLineColorArgb)
+    )
+    val gridColor = resolveOscColor(
+        hasArtwork = hasArtwork,
+        noArtworkMode = oscGridColorModeNoArtwork,
+        withArtworkMode = oscGridColorModeWithArtwork,
+        artworkColor = oscArtworkColor.copy(alpha = 0.34f),
+        monetColor = monetOscGridColor,
+        customColor = customAccent(oscCustomGridColorArgb)
+    )
+    val monetVuColor = if (vuUseThemeColor) themePrimary.copy(alpha = 0.9f) else themeTertiary.copy(alpha = 0.9f)
+    val vuColor = resolveOscColor(
+        hasArtwork = hasArtwork,
+        noArtworkMode = vuColorModeNoArtwork,
+        withArtworkMode = vuColorModeWithArtwork,
+        artworkColor = oscArtworkColor.copy(alpha = monetVuColor.alpha),
+        monetColor = monetVuColor,
+        customColor = customAccent(vuCustomColorArgb).copy(alpha = monetVuColor.alpha)
+    )
+    val vuLabelColor = deriveVuLabelColor(vuColor)
+    val vuBackgroundColor = deriveVuTrackColor(vuColor)
 
-    val channelScopeLineColor = resolveOscColor(hasArtwork, channelScopePrefs.lineColorModeNoArtwork, channelScopePrefs.lineColorModeWithArtwork, themePrimary.copy(alpha = 0.92f), customAccent(channelScopePrefs.customLineColorArgb))
-    val channelScopeGridColor = resolveOscColor(hasArtwork, channelScopePrefs.gridColorModeNoArtwork, channelScopePrefs.gridColorModeWithArtwork, themePrimary.copy(alpha = 0.34f), customAccent(channelScopePrefs.customGridColorArgb))
+    val channelScopeLineColor = resolveOscColor(
+        hasArtwork = hasArtwork,
+        noArtworkMode = channelScopePrefs.lineColorModeNoArtwork,
+        withArtworkMode = channelScopePrefs.lineColorModeWithArtwork,
+        artworkColor = oscArtworkColor,
+        monetColor = monetOscLineColor,
+        customColor = customAccent(channelScopePrefs.customLineColorArgb)
+    )
+    val channelScopeGridColor = resolveOscColor(
+        hasArtwork = hasArtwork,
+        noArtworkMode = channelScopePrefs.gridColorModeNoArtwork,
+        withArtworkMode = channelScopePrefs.gridColorModeWithArtwork,
+        artworkColor = oscArtworkColor.copy(alpha = 0.34f),
+        monetColor = monetOscGridColor,
+        customColor = customAccent(channelScopePrefs.customGridColorArgb)
+    )
     val channelScopeTextPalette = resolveChannelScopeTextPalette(
         mode = channelScopePrefs.textColorMode,
         monetColor = themePrimary.copy(alpha = 0.92f),
@@ -408,7 +413,21 @@ internal fun AlbumArtPlaceholder(
     }
 
     val primaryColorArgb = themePrimary.toArgb()
-    val surfaceColorArgb = themeSurface.toArgb()
+    val livePalette = VisualizationLivePalette(
+        primary = themePrimary,
+        tertiary = themeTertiary,
+        surface = themeSurface,
+        surfaceDim = themeSurfaceDim,
+        surfaceBright = themeSurfaceBright,
+        isLight = themeIsLight,
+        artworkColor = artworkBaseColor,
+        artworkAccent = artworkAccentColor
+    )
+    val surfaceColorArgb = if (visualizationMode == VisualizationMode.ChannelScope) {
+        resolveChannelScopeBackground(channelScopePrefs, livePalette)
+    } else {
+        themeSurface.toArgb()
+    }
 
     val basicVisualizationMode =
         visualizationMode == VisualizationMode.Bars ||
@@ -517,12 +536,14 @@ internal fun AlbumArtPlaceholder(
         scopeNameMaps
     ) {
         SiliconNativeGlFrame(
-            backend = activeRenderBackend,
             mode = nativeMode,
             isPlaying = isPlaying,
             trackKey = file?.absolutePath,
-            artworkImage = artwork,
-            placeholderIconImage = placeholderIconImage,
+            payload = DesktopNativeGlFramePayload(
+                backend = activeRenderBackend,
+                artworkImage = artwork,
+                placeholderIconImage = placeholderIconImage
+            ),
             showArtworkBackground = when (visualizationMode) {
                 VisualizationMode.Bars -> barOverlayArtwork
                 VisualizationMode.ChannelScope -> channelScopePrefs.showArtworkBackground
