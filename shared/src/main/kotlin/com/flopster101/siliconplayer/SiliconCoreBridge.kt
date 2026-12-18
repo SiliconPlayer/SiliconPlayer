@@ -79,4 +79,25 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun migrationStatus(configDir: String): String
+
+    @JvmStatic
+    external fun playbackRepeatFromStorage(value: String?): String
+
+    @JvmStatic
+    external fun playbackRepeatNativeValue(value: String?): Int
+
+    @JvmStatic
+    external fun playbackRepeatFlagsForExtension(extension: String?): Int
+
+    @JvmStatic
+    external fun playbackRepeatAvailableModesJson(flags: Int, includeSubtune: Boolean, includeTrack: Boolean): String
+
+    @JvmStatic
+    external fun playbackRepeatResolveForFlags(preferred: String?, flags: Int, includeSubtune: Boolean, includeTrack: Boolean): String
+
+    @JvmStatic
+    external fun playbackRepeatCycle(active: String?, flags: Int, includeSubtune: Boolean, includeTrack: Boolean): String?
+
+    @JvmStatic
+    external fun playbackResolveAdjacentIndex(currentIndex: Int, offset: Int, size: Int, wrap: Boolean): Int
 }

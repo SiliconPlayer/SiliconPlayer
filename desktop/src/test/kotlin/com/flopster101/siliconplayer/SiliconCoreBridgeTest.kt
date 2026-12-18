@@ -49,6 +49,24 @@ class SiliconCoreBridgeTest {
     }
 
     @Test
+    fun playbackRepeatAndQueueHelpersAnswerFromRustCore() {
+        assertEquals("none", SiliconCoreBridge.playbackRepeatFromStorage("bogus"))
+        assertEquals("loop_point", SiliconCoreBridge.playbackRepeatFromStorage("loop_point"))
+        assertEquals(2, SiliconCoreBridge.playbackRepeatNativeValue("loop_point"))
+        assertEquals(0, SiliconCoreBridge.playbackRepeatNativeValue("playlist"))
+        assertEquals(3, SiliconCoreBridge.playbackRepeatFlagsForExtension("xm"))
+        assertEquals(1, SiliconCoreBridge.playbackRepeatFlagsForExtension("mp3"))
+        assertEquals(
+            """["none","track","playlist"]""",
+            SiliconCoreBridge.playbackRepeatAvailableModesJson(1, false, true)
+        )
+        assertEquals("track", SiliconCoreBridge.playbackRepeatResolveForFlags("loop_point", 1, false, true))
+        assertEquals("playlist", SiliconCoreBridge.playbackRepeatCycle("track", 1, false, true))
+        assertEquals(0, SiliconCoreBridge.playbackResolveAdjacentIndex(4, 1, 5, true))
+        assertEquals(Int.MIN_VALUE, SiliconCoreBridge.playbackResolveAdjacentIndex(4, 1, 5, false))
+    }
+
+    @Test
     fun migrationRunsOnceAndReportsStatus() {
         val dir = Files.createTempDirectory("silicon-core-migration-").toFile()
         try {

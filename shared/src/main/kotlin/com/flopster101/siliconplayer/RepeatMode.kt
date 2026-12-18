@@ -15,38 +15,36 @@ const val REPEAT_CAP_ALL = REPEAT_CAP_TRACK or REPEAT_CAP_LOOP_POINT
 enum class RepeatMode(
     val storageValue: String,
     val label: String,
-    // Engine setRepeatMode value (0..3); Playlist is UI-level so native sees no-repeat.
-    val nativeValue: Int
 ) {
     None(
         storageValue = "none",
         label = "No repeat",
-        nativeValue = 0
     ),
     Track(
         storageValue = "track",
         label = "Repeat track",
-        nativeValue = 1
     ),
     Subtune(
         storageValue = "subtune",
         label = "Repeat subtune",
-        nativeValue = 3
     ),
     Playlist(
         storageValue = "playlist",
         label = "Repeat playlist",
-        nativeValue = 0
     ),
     LoopPoint(
         storageValue = "loop_point",
         label = "Repeat at loop point",
-        nativeValue = 2
     );
+
+    // Engine setRepeatMode value (0..3); Playlist is UI-level so native sees no-repeat.
+    val nativeValue: Int
+        get() = SiliconCoreBridge.playbackRepeatNativeValue(storageValue)
 
     companion object {
         fun fromStorage(value: String?): RepeatMode {
-            return entries.firstOrNull { it.storageValue == value } ?: None
+            val storage = SiliconCoreBridge.playbackRepeatFromStorage(value)
+            return entries.firstOrNull { it.storageValue == storage } ?: None
         }
     }
 }
@@ -70,10 +68,7 @@ fun availableRepeatModesForFile(file: File?): List<RepeatMode> {
 }
 
 fun repeatModeCapabilitiesFlagsForFileFallback(file: File?): Int {
-    val capabilities = repeatCapabilitiesForFile(file)
-    var flags = REPEAT_CAP_TRACK
-    if (capabilities.supportsLoopPointRepeat) flags = flags or REPEAT_CAP_LOOP_POINT
-    return flags
+    return SiliconCoreBridge.playbackRepeatFlagsForExtension(file?.extension)
 }
 
 fun availableRepeatModesForFlags(
@@ -81,20 +76,12 @@ fun availableRepeatModesForFlags(
     includeSubtuneRepeat: Boolean = false,
     includeTrackRepeat: Boolean = true
 ): List<RepeatMode> {
-    val supportsLoopPointRepeat = (flags and REPEAT_CAP_LOOP_POINT) != 0
-    return buildList {
-        add(RepeatMode.None)
-        if (includeTrackRepeat) {
-            add(RepeatMode.Track)
-        }
-        if (includeSubtuneRepeat) {
-            add(RepeatMode.Subtune)
-        }
-        add(RepeatMode.Playlist)
-        if (supportsLoopPointRepeat) {
-            add(RepeatMode.LoopPoint)
-        }
-    }
+    val json = SiliconCoreBridge.playbackRepeatAvailableModesJson(
+        flags,
+        includeSubtuneRepeat,
+        includeTrackRepeat
+    )
+    return parseRepeatModeList(json)
 }
 
 fun resolveRepeatModeForFile(preferredMode: RepeatMode, file: File?): RepeatMode {
@@ -124,14 +111,13 @@ fun cycleRepeatModeValue(
     includeSubtuneRepeat: Boolean = false,
     includeTrackRepeat: Boolean = true
 ): RepeatMode? {
-    val modes = availableRepeatModesForFlags(
-        flags = repeatModeCapabilitiesFlags,
-        includeSubtuneRepeat = includeSubtuneRepeat,
-        includeTrackRepeat = includeTrackRepeat
-    )
-    if (modes.isEmpty()) return null
-    val currentIndex = modes.indexOf(activeRepeatMode).let { if (it < 0) 0 else it }
-    return modes[(currentIndex + 1) % modes.size]
+    val storage = SiliconCoreBridge.playbackRepeatCycle(
+        activeRepeatMode.storageValue,
+        repeatModeCapabilitiesFlags,
+        includeSubtuneRepeat,
+        includeTrackRepeat
+    ) ?: return null
+    return RepeatMode.fromStorage(storage)
 }
 
 fun resolveRepeatModeForFlags(
@@ -140,36 +126,21 @@ fun resolveRepeatModeForFlags(
     includeSubtuneRepeat: Boolean = false,
     includeTrackRepeat: Boolean = true
 ): RepeatMode {
-    val supportsLoopPointRepeat = (flags and REPEAT_CAP_LOOP_POINT) != 0
-    return when (preferredMode) {
-        RepeatMode.None -> RepeatMode.None
-        RepeatMode.Track -> {
-            if (includeTrackRepeat) {
-                RepeatMode.Track
-            } else {
-                RepeatMode.Playlist
-            }
-        }
-        RepeatMode.Subtune -> {
-            if (includeSubtuneRepeat) {
-                RepeatMode.Subtune
-            } else if (includeTrackRepeat) {
-                RepeatMode.Track
-            } else {
-                RepeatMode.Playlist
-            }
-        }
-        RepeatMode.Playlist -> {
-            RepeatMode.Playlist
-        }
-        RepeatMode.LoopPoint -> {
-            if (supportsLoopPointRepeat) {
-                RepeatMode.LoopPoint
-            } else if (includeTrackRepeat) {
-                RepeatMode.Track
-            } else {
-                RepeatMode.Playlist
-            }
+    val storage = SiliconCoreBridge.playbackRepeatResolveForFlags(
+        preferredMode.storageValue,
+        flags,
+        includeSubtuneRepeat,
+        includeTrackRepeat
+    )
+    return RepeatMode.fromStorage(storage)
+}
+
+private fun parseRepeatModeList(json: String): List<RepeatMode> {
+    if (json.isBlank()) return emptyList()
+    val array = org.json.JSONArray(json)
+    return buildList {
+        for (index in 0 until array.length()) {
+            add(RepeatMode.fromStorage(array.optString(index)))
         }
     }
 }

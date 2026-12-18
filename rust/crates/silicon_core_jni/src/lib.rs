@@ -500,3 +500,132 @@ fn new_jstring(env: &mut JNIEnv<'_>, value: &str) -> jstring {
         Err(_) => std::ptr::null_mut::<jni::sys::_jobject>(),
     }
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRepeatFromStorage<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    value: JString<'local>,
+) -> jstring {
+    let value = jstring_arg(&mut env, &value);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playback::from_storage(value.as_deref())
+            .storage_value()
+            .to_string()
+    }))
+    .unwrap_or_else(|_| "none".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRepeatNativeValue<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    value: JString<'local>,
+) -> jint {
+    let value = jstring_arg(&mut env, &value);
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playback::from_storage(value.as_deref()).native_value()
+    }))
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRepeatFlagsForExtension<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    extension: JString<'local>,
+) -> jint {
+    let extension = jstring_arg(&mut env, &extension).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playback::flags_for_extension(&extension)
+    }))
+    .unwrap_or(silicon_core::playback::REPEAT_CAP_TRACK)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRepeatAvailableModesJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    flags: jint,
+    include_subtune: jboolean,
+    include_track: jboolean,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let modes = silicon_core::playback::available_modes(
+            flags,
+            include_subtune != 0,
+            include_track != 0,
+        );
+        let values: Vec<&str> = modes.iter().map(|mode| mode.storage_value()).collect();
+        serde_json::to_string(&values).unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRepeatResolveForFlags<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    preferred_storage: JString<'local>,
+    flags: jint,
+    include_subtune: jboolean,
+    include_track: jboolean,
+) -> jstring {
+    let preferred = jstring_arg(&mut env, &preferred_storage);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let preferred = silicon_core::playback::from_storage(preferred.as_deref());
+        silicon_core::playback::resolve_for_flags(
+            preferred,
+            flags,
+            include_subtune != 0,
+            include_track != 0,
+        )
+        .storage_value()
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "none".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRepeatCycle<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    active_storage: JString<'local>,
+    flags: jint,
+    include_subtune: jboolean,
+    include_track: jboolean,
+) -> jstring {
+    let active = jstring_arg(&mut env, &active_storage);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let active = silicon_core::playback::from_storage(active.as_deref());
+        silicon_core::playback::cycle(
+            active,
+            flags,
+            include_subtune != 0,
+            include_track != 0,
+        )
+        .map(|mode| mode.storage_value().to_string())
+        .unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackResolveAdjacentIndex<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    current_index: jint,
+    offset: jint,
+    size: jint,
+    wrap: jboolean,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playback::resolve_adjacent_index(current_index, offset, size, wrap != 0)
+            .unwrap_or(i32::MIN)
+    }))
+    .unwrap_or(i32::MIN)
+}

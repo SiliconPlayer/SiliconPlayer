@@ -3,6 +3,7 @@
 pub mod config;
 pub mod library;
 pub mod migration;
+pub mod playback;
 
 pub const CORE_NAME: &str = "silicon_core";
 
