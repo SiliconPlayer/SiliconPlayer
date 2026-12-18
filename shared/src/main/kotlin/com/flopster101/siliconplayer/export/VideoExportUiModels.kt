@@ -76,6 +76,7 @@ internal enum class VideoExportContainer(
 internal data class VideoExportTiming(
     val loopType: AudioExportLoopType = AudioExportLoopType.Duration,
     val repeatCount: Int = 1,
+    val repeatMode: AudioExportRepeatMode = AudioExportRepeatMode.LoopPoint,
     val loopDurationSeconds: Double? = null,
     val durationCapSeconds: Double? = null,
     val endFadeDurationMs: Int = 0,
@@ -105,8 +106,34 @@ internal const val MAX_VIDEO_EXPORT_REPEATS = 100
 internal data class VideoExportSchedule(
     val passFrames: Long,
     val totalFrames: Long,
-    val fadeFrames: Long
+    val fadeFrames: Long,
+    /** Loop-point renders run continuously; pass boundaries never reload the track. */
+    val continuousPlayback: Boolean = false
 )
+
+/** Probed loop-render length in video frames, or null when the decoder never wrapped enough. */
+internal fun videoLoopPointProbeFrames(
+    probedFrames: Long,
+    wrapCount: Int,
+    requiredWraps: Int,
+    trackFrames: Long,
+    sampleRateHz: Int,
+    fps: Int
+): Long? {
+    require(sampleRateHz > 0 && fps > 0) { "Sample rate and frame rate must be positive." }
+    if (wrapCount < requiredWraps || probedFrames < trackFrames) return null
+    return (probedFrames * fps + sampleRateHz - 1) / sampleRateHz
+}
+
+/** Continuous schedule spanning the probed counted passes plus any next-loop fade head. */
+internal fun VideoExportSchedule.withProbedLoopPoint(
+    probedFrames: Long,
+    timing: VideoExportTiming
+): VideoExportSchedule {
+    val extension = if (timing.endFadePlacement == AudioExportFadePlacement.NextLoop) fadeFrames else 0L
+    val total = probedFrames + extension
+    return copy(passFrames = total, totalFrames = total, continuousPlayback = true)
+}
 
 /**
  * One pick in the video codec list: a format plus the component that encodes it.

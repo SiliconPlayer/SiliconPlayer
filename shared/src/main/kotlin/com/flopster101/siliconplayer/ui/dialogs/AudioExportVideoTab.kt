@@ -28,6 +28,7 @@ import com.flopster101.siliconplayer.export.AudioExportEncoder
 import com.flopster101.siliconplayer.export.AudioExportFadePlacement
 import com.flopster101.siliconplayer.export.AudioExportLoopType
 import com.flopster101.siliconplayer.export.AudioExportPlatformAdapter
+import com.flopster101.siliconplayer.export.AudioExportRepeatMode
 import com.flopster101.siliconplayer.export.MAX_VIDEO_EXPORT_REPEATS
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
@@ -88,6 +89,7 @@ internal class VideoExportTabState(
         if (source.durationReliable) AudioExportLoopType.Repeat else AudioExportLoopType.Duration
     )
     var repeatCountText by mutableStateOf("1")
+    var repeatMode by mutableStateOf(AudioExportRepeatMode.LoopPoint)
     var loopDurationText by mutableStateOf(formatTime(source.durationSeconds))
     var customDuration by mutableStateOf(false)
     var durationText by mutableStateOf("60")
@@ -156,6 +158,7 @@ internal class VideoExportTabState(
         get() = VideoExportTiming(
             loopType = loopType,
             repeatCount = repeatCount ?: 1,
+            repeatMode = repeatMode,
             loopDurationSeconds = if (loopType == AudioExportLoopType.Duration) {
                 loopDurationSeconds ?: videoExportTrackSeconds(source).takeIf { it > 0.0 }
             } else {
@@ -545,27 +548,37 @@ internal fun VideoExportTabContent(
                     modifier = Modifier.weight(1f)
                 )
             }
-            AudioExportInputField(
-                label = if (state.loopType == AudioExportLoopType.Repeat) {
-                    "Repeats"
-                } else {
-                    "Loop duration in seconds"
-                },
-                value = if (state.loopType == AudioExportLoopType.Repeat) {
-                    state.repeatCountText
-                } else {
-                    state.loopDurationText
-                },
-                onValueChange = { value ->
-                    if (state.loopType == AudioExportLoopType.Repeat) {
-                        if (value.all(Char::isDigit)) state.repeatCountText = value
-                    } else if (value.all { it.isDigit() || it == '.' }) {
-                        state.loopDurationText = value
-                    }
-                },
-                isError = state.invalidRepeat || state.invalidLoopDuration,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AudioExportInputField(
+                    label = if (state.loopType == AudioExportLoopType.Repeat) {
+                        "Repeats"
+                    } else {
+                        "Loop duration in seconds"
+                    },
+                    value = if (state.loopType == AudioExportLoopType.Repeat) {
+                        state.repeatCountText
+                    } else {
+                        state.loopDurationText
+                    },
+                    onValueChange = { value ->
+                        if (state.loopType == AudioExportLoopType.Repeat) {
+                            if (value.all(Char::isDigit)) state.repeatCountText = value
+                        } else if (value.all { it.isDigit() || it == '.' }) {
+                            state.loopDurationText = value
+                        }
+                    },
+                    isError = state.invalidRepeat || state.invalidLoopDuration,
+                    modifier = Modifier.weight(1f)
+                )
+                AudioExportDropdown(
+                    label = "Repeat mode",
+                    value = state.repeatMode,
+                    values = AudioExportRepeatMode.entries,
+                    valueLabel = { it.label },
+                    onValueChange = { state.repeatMode = it },
+                    modifier = Modifier.weight(1f)
+                )
+            }
             if (state.customDuration) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

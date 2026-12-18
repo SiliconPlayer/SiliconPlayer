@@ -3,6 +3,7 @@ package com.flopster101.siliconplayer
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportFadePlacement
 import com.flopster101.siliconplayer.export.AudioExportLoopType
+import com.flopster101.siliconplayer.export.AudioExportRepeatMode
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportTiming
 import com.flopster101.siliconplayer.export.formatVideoExportBitrate
@@ -13,8 +14,11 @@ import com.flopster101.siliconplayer.export.suggestedVideoExportFileName
 import com.flopster101.siliconplayer.export.videoExportFrameCount
 import com.flopster101.siliconplayer.export.videoExportSchedule
 import com.flopster101.siliconplayer.export.videoExportTrackSeconds
+import com.flopster101.siliconplayer.export.videoLoopPointProbeFrames
+import com.flopster101.siliconplayer.export.withProbedLoopPoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoExportUiModelsTest {
@@ -96,6 +100,58 @@ class VideoExportUiModelsTest {
         )
         assertEquals(300L, schedule.passFrames)
         assertEquals(300L, schedule.totalFrames)
+    }
+
+    @Test
+    fun defaultsToLoopPointRepeatMode() {
+        assertEquals(AudioExportRepeatMode.LoopPoint, VideoExportTiming().repeatMode)
+        assertEquals(AudioExportRepeatMode.LoopPoint, VideoExportTiming().repeatMode)
+    }
+
+    @Test
+    fun probedLoopPointSpansCountedPassesPlusFadeHead() {
+        val track = 42.0
+        val timing = VideoExportTiming(
+            loopType = AudioExportLoopType.Repeat,
+            repeatCount = 2,
+            endFadeDurationMs = 3_000,
+            endFadePlacement = AudioExportFadePlacement.NextLoop
+        )
+        val schedule = videoExportSchedule(track, timing, 30)
+        // 42s intro + 20s loop section, rendered twice with native wraps.
+        val probeFrames = videoLoopPointProbeFrames(
+            probedFrames = 62L * 48_000 * 2,
+            wrapCount = 2,
+            requiredWraps = 2,
+            trackFrames = (42.0 * 48_000).toLong(),
+            sampleRateHz = 48_000,
+            fps = 30
+        ) ?: error("probe expected frames")
+        assertEquals(3_720L, probeFrames)
+        val continuous = schedule.withProbedLoopPoint(probeFrames, timing)
+        assertTrue(continuous.continuousPlayback)
+        assertEquals(3_810L, continuous.totalFrames)
+
+        assertNull(
+            videoLoopPointProbeFrames(
+                probedFrames = 62L * 48_000,
+                wrapCount = 1,
+                requiredWraps = 2,
+                trackFrames = (42.0 * 48_000).toLong(),
+                sampleRateHz = 48_000,
+                fps = 30
+            )
+        )
+        assertNull(
+            videoLoopPointProbeFrames(
+                probedFrames = 10L * 48_000,
+                wrapCount = 2,
+                requiredWraps = 2,
+                trackFrames = (42.0 * 48_000).toLong(),
+                sampleRateHz = 48_000,
+                fps = 30
+            )
+        )
     }
 
     @Test

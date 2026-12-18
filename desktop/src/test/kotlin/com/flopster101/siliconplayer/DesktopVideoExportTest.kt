@@ -4,6 +4,7 @@ import com.flopster101.siliconplayer.desktop.buildDesktopVideoExportArguments
 import com.flopster101.siliconplayer.desktop.parseVideoExportOptions
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.AudioExportEncoder
+import com.flopster101.siliconplayer.export.AudioExportRepeatMode
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
 import com.flopster101.siliconplayer.export.VideoExportContainer
@@ -49,6 +50,7 @@ class DesktopVideoExportTest {
         assertEquals("false", arguments.valueAfter("--useGain"))
         assertEquals("false", arguments.valueAfter("--useEffects"))
         assertEquals("15.5", arguments.valueAfter("--duration"))
+        assertEquals("loop_point", arguments.valueAfter("--repeatMode"))
         assertEquals("ffmpeg-custom", arguments.valueAfter("--ffmpeg"))
         assertFalse(arguments.contains("--force"))
     }
@@ -98,6 +100,19 @@ class DesktopVideoExportTest {
         assertEquals(720, defaults.height)
         assertEquals("6M", defaults.videoBitrate)
         assertEquals(VisualizationMode.ChannelScope, defaults.visualizationMode)
+        assertEquals(AudioExportRepeatMode.LoopPoint, defaults.timing.repeatMode)
+
+        val trackRepeated = parseVideoExportOptions(
+            arrayOf(
+                "--song", input.absolutePath,
+                "--output", "/tmp/out.mp4",
+                "--loopType", "Repeat",
+                "--repeats", "3",
+                "--repeatMode", "track"
+            )
+        )
+        assertEquals(AudioExportRepeatMode.Track, trackRepeated.timing.repeatMode)
+        assertEquals(3, trackRepeated.timing.repeatCount)
         assertTrue(defaults.preferVulkan)
         assertEquals(VideoExportCodec.H264, defaults.videoCodec)
         assertEquals(VideoExportAudioCodec.Aac, defaults.audioCodec)

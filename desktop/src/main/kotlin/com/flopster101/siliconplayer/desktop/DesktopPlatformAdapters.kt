@@ -614,6 +614,8 @@ internal fun buildDesktopVideoExportArguments(request: VideoExportUiRequest): Li
     add(request.timing.loopType.name)
     add("--repeats")
     add(request.timing.repeatCount.toString())
+    add("--repeatMode")
+    add(request.timing.repeatMode.storageValue)
     request.timing.loopDurationSeconds?.let {
         add("--loopDuration")
         add(it.toString())

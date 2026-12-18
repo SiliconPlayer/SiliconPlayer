@@ -21,6 +21,7 @@ import com.flopster101.siliconplayer.EndFadeCurve
 import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.REPEAT_CAP_LOOP_POINT
 import com.flopster101.siliconplayer.RepeatMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationMode
@@ -29,11 +30,14 @@ import com.flopster101.siliconplayer.VolumeDatabase
 import com.flopster101.siliconplayer.applyStoredPluginConfigurationsToNative
 import com.flopster101.siliconplayer.export.AudioExportFadePlacement
 import com.flopster101.siliconplayer.export.AudioExportLoopType
+import com.flopster101.siliconplayer.export.AudioExportRepeatMode
 import com.flopster101.siliconplayer.export.VideoExportSchedule
 import com.flopster101.siliconplayer.export.VideoExportTiming
 import com.flopster101.siliconplayer.export.applyAudioExportFade
 import com.flopster101.siliconplayer.export.videoExportFadeGain
 import com.flopster101.siliconplayer.export.videoExportSchedule
+import com.flopster101.siliconplayer.export.videoLoopPointProbeFrames
+import com.flopster101.siliconplayer.export.withProbedLoopPoint
 import com.flopster101.siliconplayer.hasReliableDuration
 import com.flopster101.siliconplayer.isVisualizationModeSupported
 import com.flopster101.siliconplayer.loadArtworkForFile
@@ -130,6 +134,17 @@ class AndroidVideoExportService : Service() {
             pushStoredCoreOptionsToNative(prefs)
             pushStoredCorePreferencesToNative(prefs)
 
+            var repeatPassLimit = request.timing.repeatCount
+            var useLoopPointPlayback = false
+            fun applyExportRepeatMode() {
+                if (useLoopPointPlayback) {
+                    NativeBridge.setRepeatMode(RepeatMode.LoopPoint.nativeValue)
+                    NativeBridge.setOfflineLoopPointRepeatPasses(repeatPassLimit)
+                } else {
+                    NativeBridge.setRepeatMode(RepeatMode.None.nativeValue)
+                    NativeBridge.setOfflineLoopPointRepeatPasses(0)
+                }
+            }
             fun loadSong(): String {
                 pushStoredAndroidTrackOptions(prefs, unknownDurationSeconds = null)
                 NativeBridge.stopEngineSyncNative()
@@ -146,7 +161,7 @@ class AndroidVideoExportService : Service() {
                     useActiveGain = request.useActiveGain,
                     useActiveEffects = request.useActiveEffects
                 )
-                NativeBridge.setRepeatMode(RepeatMode.None.nativeValue)
+                applyExportRepeatMode()
                 return decoderName
             }
 
@@ -163,7 +178,61 @@ class AndroidVideoExportService : Service() {
             check(trackDurationSeconds.isFinite() && trackDurationSeconds > 0.0) {
                 "Could not determine a positive track duration."
             }
-            val schedule = videoExportSchedule(trackDurationSeconds, request.timing, request.fps)
+            var schedule = videoExportSchedule(trackDurationSeconds, request.timing, request.fps)
+            val loopPointSupported =
+                NativeBridge.getRepeatModeCapabilities() and REPEAT_CAP_LOOP_POINT != 0
+            val wantsCountedLoopPasses = request.timing.loopType == AudioExportLoopType.Repeat &&
+                (request.timing.repeatCount > 1 || schedule.fadeFrames > 0L) &&
+                request.timing.repeatMode == AudioExportRepeatMode.LoopPoint &&
+                loopPointSupported
+            val wantsDurationLoopPasses = request.timing.loopType == AudioExportLoopType.Duration &&
+                request.timing.repeatMode == AudioExportRepeatMode.LoopPoint &&
+                loopPointSupported
+            if (wantsCountedLoopPasses) {
+                useLoopPointPlayback = true
+                applyExportRepeatMode()
+                val trackFrames = ceil(trackDurationSeconds * EXPORT_AUDIO_RATE).toLong()
+                var probedFrames = 0L
+                val probeSamples = FloatArray(4096 * 2)
+                while (probedFrames < trackFrames * request.timing.repeatCount) {
+                    val frames = minOf(
+                        4096L,
+                        trackFrames * request.timing.repeatCount - probedFrames
+                    ).toInt()
+                    val rendered = NativeBridge.renderOfflineAudioFrames(
+                        probeSamples, frames, EXPORT_AUDIO_RATE
+                    )
+                    check(rendered >= 0) { "Probing loop point failed." }
+                    if (rendered == 0) break
+                    probedFrames += rendered
+                    if (probedFrames >= trackFrames &&
+                        NativeBridge.getOfflineLoopPointWrapCount() == 0) break
+                }
+                val probedVideoFrames = videoLoopPointProbeFrames(
+                    probedFrames = probedFrames,
+                    wrapCount = NativeBridge.getOfflineLoopPointWrapCount(),
+                    requiredWraps = request.timing.repeatCount,
+                    trackFrames = trackFrames,
+                    sampleRateHz = EXPORT_AUDIO_RATE,
+                    fps = request.fps
+                )
+                if (probedVideoFrames != null) {
+                    schedule = schedule.withProbedLoopPoint(probedVideoFrames, request.timing)
+                    if (schedule.fadeFrames > 0L &&
+                        request.timing.endFadePlacement == AudioExportFadePlacement.NextLoop) {
+                        repeatPassLimit = Math.addExact(request.timing.repeatCount, 1)
+                    }
+                    loadSong()
+                } else {
+                    useLoopPointPlayback = false
+                    loadSong()
+                }
+            } else if (wantsDurationLoopPasses) {
+                useLoopPointPlayback = true
+                repeatPassLimit = 0
+                applyExportRepeatMode()
+                schedule = schedule.copy(continuousPlayback = true)
+            }
             val frameCount = schedule.totalFrames
             val durationSeconds = frameCount.toDouble() / request.fps
             check(frameCount in 1..Int.MAX_VALUE.toLong()) {
@@ -219,7 +288,8 @@ class AndroidVideoExportService : Service() {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) {
                             throw CancellationException("Video export cancelled")
                         }
-                        if (frame > 0 && frame.toLong() % schedule.passFrames == 0L) loadSong()
+                        if (!schedule.continuousPlayback && frame > 0 &&
+                            frame.toLong() % schedule.passFrames == 0L) loadSong()
                         val frameFade = if (request.timing.fadeVideo) {
                             videoExportFadeGain(
                                 frameIndex = frame.toLong(),
@@ -505,11 +575,15 @@ class AndroidVideoExportService : Service() {
             var written = 0L
             var passIndex = 0L
             while (written < totalFrames) {
-                val passEnd = minOf(
-                    totalFrames,
-                    audioFramesForVideoFrames((passIndex + 1) * schedule.passFrames, fps)
-                )
-                if (passIndex > 0) reloadTrack()
+                val passEnd = if (schedule.continuousPlayback) {
+                    totalFrames
+                } else {
+                    minOf(
+                        totalFrames,
+                        audioFramesForVideoFrames((passIndex + 1) * schedule.passFrames, fps)
+                    )
+                }
+                if (!schedule.continuousPlayback && passIndex > 0) reloadTrack()
                 while (written < passEnd) {
                     val frames = minOf(4096L, passEnd - written).toInt()
                     val samples = FloatArray(frames * 2)
@@ -654,6 +728,7 @@ private fun Intent.putVideoExportRequest(request: VideoExportUiRequest): Intent 
     putExtra("loopType", request.timing.loopType.name)
     putExtra("loopDuration", request.timing.loopDurationSeconds ?: 0.0)
     putExtra("repeats", request.timing.repeatCount)
+    putExtra("repeatMode", request.timing.repeatMode.storageValue)
     putExtra("fadeMs", request.timing.endFadeDurationMs)
     putExtra("fadeCurve", request.timing.endFadeCurve.name)
     putExtra("fadePlacement", request.timing.endFadePlacement.name)
@@ -703,6 +778,9 @@ private fun Intent.readVideoExportRequest(): VideoExportUiRequest {
                 getStringExtra("loopType") ?: AudioExportLoopType.Duration.name
             ),
             repeatCount = getIntExtra("repeats", 1),
+            repeatMode = getStringExtra("repeatMode")
+                ?.let { raw -> AudioExportRepeatMode.entries.firstOrNull { it.storageValue == raw } }
+                ?: AudioExportRepeatMode.LoopPoint,
             loopDurationSeconds = getDoubleExtra("loopDuration", 0.0).takeIf { it > 0.0 },
             durationCapSeconds = getDoubleExtra("durationCap", 0.0).takeIf { it > 0.0 },
             endFadeDurationMs = getIntExtra("fadeMs", 0),

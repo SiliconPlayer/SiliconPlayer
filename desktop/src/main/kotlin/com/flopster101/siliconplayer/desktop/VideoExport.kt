@@ -5,12 +5,15 @@ import com.flopster101.siliconplayer.DomainStoreDirs
 import com.flopster101.siliconplayer.EndFadeCurve
 import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.REPEAT_CAP_LOOP_POINT
+import com.flopster101.siliconplayer.RepeatMode
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscTriggerMode
 import com.flopster101.siliconplayer.export.AudioExportFadePlacement
 import com.flopster101.siliconplayer.export.AudioExportLoopType
 import com.flopster101.siliconplayer.export.AudioExportMetadata
+import com.flopster101.siliconplayer.export.AudioExportRepeatMode
 import com.flopster101.siliconplayer.export.MAX_VIDEO_EXPORT_REPEATS
 import com.flopster101.siliconplayer.export.VideoExportAudioCodec
 import com.flopster101.siliconplayer.export.VideoExportCodec
@@ -25,6 +28,8 @@ import com.flopster101.siliconplayer.export.resolveVideoEncoder
 import com.flopster101.siliconplayer.export.videoExportContainerOf
 import com.flopster101.siliconplayer.export.videoExportFadeGain
 import com.flopster101.siliconplayer.export.videoExportSchedule
+import com.flopster101.siliconplayer.export.videoLoopPointProbeFrames
+import com.flopster101.siliconplayer.export.withProbedLoopPoint
 import com.flopster101.siliconplayer.isVisualizationModeSupported
 import com.flopster101.siliconplayer.ui.visualization.OffscreenVisualizationRenderer
 import java.io.BufferedOutputStream
@@ -36,6 +41,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.ceil
 import kotlin.system.exitProcess
 
 private const val EXPORT_AUDIO_RATE = 48_000
@@ -138,7 +144,7 @@ internal fun runVideoExport(
             "$decoder does not support ${options.visualizationMode.label} visualization."
         }
         applyOfflineTrackGainToNative(prefs, song.absolutePath, decoder, options.useActiveGain)
-        NativeBridge.setRepeatMode(0)
+        NativeBridge.setRepeatMode(RepeatMode.None.nativeValue)
 
         val trackDurationSeconds = if (session.hasReliableDuration && session.durationSeconds > 0.0) {
             session.durationSeconds
@@ -151,7 +157,69 @@ internal fun runVideoExport(
         check(trackDurationSeconds.isFinite() && trackDurationSeconds > 0.0) {
             "Could not determine a positive track duration."
         }
-        val schedule = videoExportSchedule(trackDurationSeconds, options.timing, options.fps)
+        var schedule = videoExportSchedule(trackDurationSeconds, options.timing, options.fps)
+        val loopPointSupported = NativeBridge.getRepeatModeCapabilities() and REPEAT_CAP_LOOP_POINT != 0
+        val wantsCountedLoopPasses = options.timing.loopType == AudioExportLoopType.Repeat &&
+            (options.timing.repeatCount > 1 || schedule.fadeFrames > 0L) &&
+            options.timing.repeatMode == AudioExportRepeatMode.LoopPoint &&
+            loopPointSupported
+        val wantsDurationLoopPasses = options.timing.loopType == AudioExportLoopType.Duration &&
+            options.timing.repeatMode == AudioExportRepeatMode.LoopPoint &&
+            loopPointSupported
+        var loopPassLimit = options.timing.repeatCount
+        if (wantsCountedLoopPasses) {
+            NativeBridge.setRepeatMode(RepeatMode.LoopPoint.nativeValue)
+            NativeBridge.setOfflineLoopPointRepeatPasses(loopPassLimit)
+            val trackFrames = ceil(trackDurationSeconds * EXPORT_AUDIO_RATE).toLong()
+            var probedFrames = 0L
+            val samples = FloatArray(4096 * EXPORT_AUDIO_CHANNELS)
+            while (probedFrames < trackFrames * options.timing.repeatCount) {
+                val frames = minOf(
+                    4096L,
+                    trackFrames * options.timing.repeatCount - probedFrames
+                ).toInt()
+                val rendered = NativeBridge.renderOfflineAudioFrames(
+                    samples, frames, EXPORT_AUDIO_RATE
+                )
+                check(rendered >= 0) { "Probing loop point failed." }
+                if (rendered == 0) break
+                probedFrames += rendered
+                if (probedFrames >= trackFrames &&
+                    NativeBridge.getOfflineLoopPointWrapCount() == 0) break
+            }
+            val probedVideoFrames = videoLoopPointProbeFrames(
+                probedFrames = probedFrames,
+                wrapCount = NativeBridge.getOfflineLoopPointWrapCount(),
+                requiredWraps = options.timing.repeatCount,
+                trackFrames = trackFrames,
+                sampleRateHz = EXPORT_AUDIO_RATE,
+                fps = options.fps
+            )
+            if (probedVideoFrames != null) {
+                schedule = schedule.withProbedLoopPoint(probedVideoFrames, options.timing)
+                if (schedule.fadeFrames > 0L &&
+                    options.timing.endFadePlacement == AudioExportFadePlacement.NextLoop) {
+                    loopPassLimit = Math.addExact(options.timing.repeatCount, 1)
+                }
+                check(session.loadFile(song, autoStart = false)) {
+                    "Could not reopen song for the probed loop rendering."
+                }
+                NativeBridge.setRepeatMode(RepeatMode.LoopPoint.nativeValue)
+                NativeBridge.setOfflineLoopPointRepeatPasses(loopPassLimit)
+            } else {
+                NativeBridge.setRepeatMode(RepeatMode.None.nativeValue)
+                NativeBridge.setOfflineLoopPointRepeatPasses(0)
+                check(session.loadFile(song, autoStart = false)) {
+                    "Could not reopen song after the loop probe."
+                }
+                NativeBridge.setRepeatMode(RepeatMode.None.nativeValue)
+            }
+        } else if (wantsDurationLoopPasses) {
+            NativeBridge.setRepeatMode(RepeatMode.LoopPoint.nativeValue)
+            NativeBridge.setOfflineLoopPointRepeatPasses(0)
+            schedule = schedule.copy(continuousPlayback = true)
+        }
+        val probedLoopPoint = schedule.continuousPlayback
         val frameCount = schedule.totalFrames
         check(frameCount in 1..Int.MAX_VALUE.toLong()) { "Track duration is too long to export." }
         val metadata = if (options.includeMetadata) readDecoderMetadata(session) else null
@@ -164,13 +232,25 @@ internal fun runVideoExport(
             check(session.loadFile(song, autoStart = false)) {
                 "Could not reopen song for the next repeat."
             }
-            NativeBridge.setRepeatMode(0)
+            if (probedLoopPoint) {
+                NativeBridge.setRepeatMode(RepeatMode.LoopPoint.nativeValue)
+                NativeBridge.setOfflineLoopPointRepeatPasses(loopPassLimit)
+            } else {
+                NativeBridge.setRepeatMode(RepeatMode.None.nativeValue)
+                NativeBridge.setOfflineLoopPointRepeatPasses(0)
+            }
         }
         writeAudioPass(audioFile, options.fps, schedule, options.timing, ::reloadTrack)
         check(session.loadFile(song, autoStart = false)) {
             "Could not reopen song for visualization rendering."
         }
-        NativeBridge.setRepeatMode(0)
+        if (probedLoopPoint) {
+            NativeBridge.setRepeatMode(RepeatMode.LoopPoint.nativeValue)
+            NativeBridge.setOfflineLoopPointRepeatPasses(loopPassLimit)
+        } else {
+            NativeBridge.setRepeatMode(RepeatMode.None.nativeValue)
+            NativeBridge.setOfflineLoopPointRepeatPasses(0)
+        }
         val temp = File.createTempFile(
             ".siliconplayer-video-", ".part.${options.container.extension}", outputDir
         )
@@ -224,7 +304,8 @@ internal fun runVideoExport(
             var pipeNs = 0L
             for (frame in 0 until frameCount.toInt()) {
                 if (isCancelled()) throw CancellationException("Video export cancelled.")
-                if (frame > 0 && frame.toLong() % schedule.passFrames == 0L) reloadTrack()
+                if (!schedule.continuousPlayback && frame > 0 &&
+                    frame.toLong() % schedule.passFrames == 0L) reloadTrack()
                 val audioStart = frame.toLong() * EXPORT_AUDIO_RATE / options.fps
                 val audioEnd = (frame + 1L) * EXPORT_AUDIO_RATE / options.fps
                 val frameFade = if (options.timing.fadeVideo) {
@@ -393,11 +474,15 @@ private fun writeAudioPass(
         var written = 0L
         var passIndex = 0L
         while (written < totalFrames) {
-            val passEnd = minOf(
-                totalFrames,
-                audioFramesForVideoFrames((passIndex + 1) * schedule.passFrames, fps)
-            )
-            if (passIndex > 0) reloadTrack()
+            val passEnd = if (schedule.continuousPlayback) {
+                totalFrames
+            } else {
+                minOf(
+                    totalFrames,
+                    audioFramesForVideoFrames((passIndex + 1) * schedule.passFrames, fps)
+                )
+            }
+            if (!schedule.continuousPlayback && passIndex > 0) reloadTrack()
             while (written < passEnd) {
                 val frames = minOf(4096L, passEnd - written).toInt()
                 val samples = FloatArray(frames * EXPORT_AUDIO_CHANNELS)
@@ -490,7 +575,7 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
             "song", "output", "fps", "width", "height", "bitrate", "duration",
             "visualizer", "antialias", "trigger", "backend",
             "container", "vcodec", "audioCodec", "audioBitrate", "metadata", "useGain",
-            "useEffects", "ffmpeg", "loopType", "repeats", "loopDuration", "fadeMs", "fadeCurve",
+            "useEffects", "ffmpeg", "loopType", "repeats", "repeatMode", "loopDuration", "fadeMs", "fadeCurve",
             "fadePlacement", "fadeVideo"
         )) { "Unknown option: --$name" }
         require(index + 1 < args.size) { "Missing value for --$name" }
@@ -541,6 +626,11 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
         }
     } ?: AudioExportLoopType.Duration
     val repeats = intValue("repeats") ?: 1
+    val repeatMode = values["repeatMode"]?.let { raw ->
+        requireNotNull(AudioExportRepeatMode.entries.firstOrNull { it.storageValue == raw }) {
+            "--repeatMode must be track or loop_point."
+        }
+    } ?: AudioExportRepeatMode.LoopPoint
     val loopDuration = values["loopDuration"]?.let { raw ->
         requireNotNull(raw.toDoubleOrNull()) { "--loopDuration must be a number." }
     }
@@ -610,6 +700,7 @@ internal fun parseVideoExportOptions(args: Array<String>): VideoExportOptions {
         timing = VideoExportTiming(
             loopType = loopType,
             repeatCount = repeats,
+            repeatMode = repeatMode,
             loopDurationSeconds = loopDuration,
             durationCapSeconds = duration,
             endFadeDurationMs = fadeMs,
