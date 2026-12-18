@@ -230,7 +230,7 @@ void KlystrackDecoder::syncToggleChannelsLocked() {
     toggleChannelNames.reserve(static_cast<size_t>(channelCount));
     toggleChannelMuted.reserve(static_cast<size_t>(channelCount));
     for (int i = 0; i < channelCount; ++i) {
-        toggleChannelNames.push_back("Channel " + std::to_string(i + 1));
+        toggleChannelNames.push_back("Ch " + std::to_string(i + 1));
         toggleChannelMuted.push_back(false);
     }
 }
