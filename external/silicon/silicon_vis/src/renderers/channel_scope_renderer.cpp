@@ -676,16 +676,15 @@ std::string ChannelScopeRenderer::applyHold(
         slot.holdUntil = {};
         return text;
     }
+    held = true;
     if (heldTextTimeoutMs_ <= 0) return text;
     if (!slot.holding) {
         if (slot.text.empty()) return text;
         slot.holding = true;
         slot.holdUntil = now + std::chrono::milliseconds(heldTextTimeoutMs_);
-        held = true;
         return slot.text;
     }
     if (now < slot.holdUntil) {
-        held = true;
         return slot.text;
     }
     slot.holding = false;
@@ -784,7 +783,7 @@ ChannelScopeRenderer::TextFields ChannelScopeRenderer::buildTextFields(
                 {formatNoteName(slot.note, noteFormat_), !slot.active});
         }
         if (fields.noteSegments.empty()) {
-            fields.noteSegments.push_back({"--", false});
+            fields.noteSegments.push_back({"--", true});
         }
     }
     if (showVolume_) {
