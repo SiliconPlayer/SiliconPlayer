@@ -156,6 +156,18 @@ impl SettingsStore {
         }
     }
 
+    pub fn put_json(&mut self, key: &str, value: Value) {
+        if value.is_null() {
+            self.values.remove(key);
+        } else {
+            self.values.insert(key.to_string(), value);
+        }
+    }
+
+    pub fn json_value(&self, key: &str) -> Option<Value> {
+        self.values.get(key).cloned()
+    }
+
     pub fn put(&mut self, key: &str, value: SettingValue) {
         match value {
             SettingValue::Null => {

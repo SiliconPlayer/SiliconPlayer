@@ -353,6 +353,25 @@ class MainActivity : ComponentActivity() {
         }
         NetworkCredentialStore.configDirProvider = { applicationContext.filesDir }
         DomainStoreDirs.configDir = applicationContext.filesDir
+        runCatching {
+            val settingsPrefs = applicationContext.getSharedPreferences(
+                AppPreferenceKeys.PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val libraryPrefs = applicationContext.getSharedPreferences(
+                "library_prefs",
+                Context.MODE_PRIVATE
+            )
+            val outcome = SiliconCoreBridge.migrationRun(
+                applicationContext.filesDir.absolutePath,
+                AndroidSettingsSnapshot.from(settingsPrefs),
+                AndroidSettingsSnapshot.from(libraryPrefs),
+                applicationContext.getDatabasePath("library.db").absolutePath
+            )
+            android.util.Log.i("SiliconCore", "Settings migration: $outcome")
+        }.onFailure { t ->
+            android.util.Log.e("SiliconCore", "Settings migration failed", t)
+        }
         pushStoredCoreOptionsToNative(
             com.flopster101.siliconplayer.platform.AndroidPreferencesProvider(applicationContext)
                 .getPreferences(AppPreferenceKeys.PREFS_NAME)

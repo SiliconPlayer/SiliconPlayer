@@ -7,6 +7,7 @@ use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use silicon_core::config;
 use silicon_core::library::{self, json as library_json, LibraryDatabase, LibrarySourceEntity};
+use silicon_core::migration;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -435,6 +436,59 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libr
     } else {
         JNI_FALSE
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_migrationRun<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_dir: JString<'local>,
+    settings_json: JString<'local>,
+    library_prefs_json: JString<'local>,
+    library_db_path: JString<'local>,
+) -> jstring {
+    let Some(dir) = jstring_arg(&mut env, &config_dir) else {
+        return new_jstring(&mut env, "{}");
+    };
+    let settings_raw = jstring_arg(&mut env, &settings_json);
+    let library_prefs_raw = jstring_arg(&mut env, &library_prefs_json);
+    let library_db_raw = jstring_arg(&mut env, &library_db_path);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let settings = settings_raw
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text).ok())
+            .unwrap_or_default();
+        let library_prefs = library_prefs_raw
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text).ok());
+        let db_path = library_db_raw
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(Path::new);
+        match migration::run_with_db(Path::new(&dir), &settings, library_prefs.as_ref(), db_path) {
+            Ok(outcome) => migration::outcome_to_json(&outcome),
+            Err(err) => serde_json::json!({ "errors": [err.to_string()] }).to_string(),
+        }
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_migrationStatus<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_dir: JString<'local>,
+) -> jstring {
+    let Some(dir) = jstring_arg(&mut env, &config_dir) else {
+        return new_jstring(&mut env, "{}");
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        migration::status_json(Path::new(&dir)).unwrap_or_else(|_| "{}".to_string())
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
 }
 
 #[allow(dead_code)]

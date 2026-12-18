@@ -68,4 +68,15 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun librarySetSourceSynced(dbPath: String, id: String, syncedAtMs: Long): Boolean
+
+    @JvmStatic
+    external fun migrationRun(
+        configDir: String,
+        settingsJson: String,
+        libraryPrefsJson: String?,
+        libraryDbPath: String?
+    ): String
+
+    @JvmStatic
+    external fun migrationStatus(configDir: String): String
 }

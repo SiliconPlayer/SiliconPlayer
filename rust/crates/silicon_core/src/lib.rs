@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod library;
+pub mod migration;
 
 pub const CORE_NAME: &str = "silicon_core";
 

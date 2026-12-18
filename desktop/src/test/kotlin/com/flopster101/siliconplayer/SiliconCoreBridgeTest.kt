@@ -49,6 +49,25 @@ class SiliconCoreBridgeTest {
     }
 
     @Test
+    fun migrationRunsOnceAndReportsStatus() {
+        val dir = Files.createTempDirectory("silicon-core-migration-").toFile()
+        try {
+            val settings = """{"theme_mode":"dark","recent_played_files":"[{\"path\":\"/a.mp3\"}]"}"""
+            val first = SiliconCoreBridge.migrationRun(dir.absolutePath, settings, null, null)
+            assertTrue(first.contains("\"already_completed\":false"))
+            assertTrue(first.contains("\"imported_domains\":1"))
+            assertTrue(File(dir, "settings.json").isFile)
+            assertTrue(File(dir, "recent-files.json").isFile)
+            val second = SiliconCoreBridge.migrationRun(dir.absolutePath, settings, null, null)
+            assertTrue(second.contains("\"already_completed\":true"))
+            val status = SiliconCoreBridge.migrationStatus(dir.absolutePath)
+            assertTrue(status.contains("\"already_completed\":true"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun libraryDbSchemaRoundTripsAndDeduplicates() {
         val dir = Files.createTempDirectory("silicon-core-library-").toFile()
         try {
