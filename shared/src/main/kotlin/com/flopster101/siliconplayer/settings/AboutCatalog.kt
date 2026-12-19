@@ -440,25 +440,14 @@ internal object AboutCatalog {
             )
         ),
         AboutEntity(
-            id = "lib.smbj",
+            id = "lib.smb2",
             kind = AboutEntityKind.Library,
-            name = "SMBJ",
-            description = "SMB2/3 client for network share browsing and streaming.",
-            author = "Hierynomus and contributors",
-            license = "Apache-2.0",
+            name = "smb2",
+            description = "Rust SMB2/3 client for network share browsing and streaming.",
+            author = "David Veszelovszki and contributors",
+            license = "MIT OR Apache-2.0",
             links = listOf(
-                AboutEntityLink("Source", "https://github.com/hierynomus/smbj")
-            )
-        ),
-        AboutEntity(
-            id = "lib.smbj_rpc",
-            kind = AboutEntityKind.Library,
-            name = "SMBJ-RPC",
-            description = "DCE-RPC over SMB2 backing SMBJ share connections.",
-            author = "Rapid7 and contributors",
-            license = "BSD-3-Clause",
-            links = listOf(
-                AboutEntityLink("Source", "https://github.com/rapid7/smbj-rpc")
+                AboutEntityLink("Source", "https://github.com/vdavid/smb2")
             )
         ),
         AboutEntity(

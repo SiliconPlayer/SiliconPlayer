@@ -10,6 +10,15 @@ import org.junit.Test
 
 class SiliconCoreBridgeTest {
     @Test
+    fun smbBridgeRejectsClosedHandles() {
+        SiliconCoreBridge.smbClose(-1L)
+        assertEquals(-1, SiliconCoreBridge.smbRead(-1L, -1L, ByteArray(8), 0, 8))
+        assertTrue(runCatching {
+            SiliconCoreBridge.smbRead(-1L, 0L, ByteArray(8), 0, 8)
+        }.isFailure)
+    }
+
+    @Test
     fun healthCheckAnswersFromRustCore() {
         val result = SiliconCoreBridge.healthCheck()
         assertTrue(result.startsWith("ok:silicon_core "))

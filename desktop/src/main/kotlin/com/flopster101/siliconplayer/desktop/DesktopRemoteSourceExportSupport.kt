@@ -15,6 +15,8 @@ import com.flopster101.siliconplayer.RemoteExportRequest
 import com.flopster101.siliconplayer.RemoteLoadPhase
 import com.flopster101.siliconplayer.RemoteLoadUiState
 import com.flopster101.siliconplayer.SmbRemoteExportRequest
+import com.flopster101.siliconplayer.SmbProgressiveRandomAccessTransport
+import com.flopster101.siliconplayer.inputStream
 import com.flopster101.siliconplayer.SmbSourceSpec
 import com.flopster101.siliconplayer.HTTP_REDIRECT_PROTOCOLS
 import com.flopster101.siliconplayer.buildHttpRequestUri
@@ -29,12 +31,6 @@ import com.flopster101.siliconplayer.rememberSourceForCachedFile
 import com.flopster101.siliconplayer.sanitizeRemoteLeafName
 import com.flopster101.siliconplayer.stripRemoteCacheHashPrefix
 import com.flopster101.siliconplayer.stripUrlFragment
-import com.flopster101.siliconplayer.withAppSmbSession
-import com.hierynomus.msdtyp.AccessMask
-import com.hierynomus.msfscc.fileinformation.FileStandardInformation
-import com.hierynomus.mssmb2.SMB2CreateDisposition
-import com.hierynomus.mssmb2.SMB2ShareAccess
-import com.hierynomus.smbj.share.DiskShare
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -432,75 +428,57 @@ private class DesktopRemoteSourceExportSupport(
             )
         )
         return try {
-            withAppSmbSession(spec) { session ->
-                val share = session.connectShare(spec.share)
-                if (share !is DiskShare) {
-                    share.close()
-                    throw IllegalStateException("SMB share is not a disk share")
-                }
-                share.openFile(
-                    remotePath,
-                    setOf(AccessMask.GENERIC_READ),
-                    null,
-                    SMB2ShareAccess.ALL,
-                    SMB2CreateDisposition.FILE_OPEN,
-                    null
-                ).use { smbFile ->
-                    val expectedBytes = runCatching {
-                        smbFile.getFileInformation(FileStandardInformation::class.java)
-                            .getEndOfFile()
-                            .coerceAtLeast(0L)
-                    }.getOrNull()?.takeIf { it > 0L }
-                    BufferedInputStream(smbFile.inputStream).use { input ->
-                        FileOutputStream(temp).use { output ->
-                            val buffer = ByteArray(16 * 1024)
-                            var totalBytes = 0L
-                            var latestBytesPerSecond: Long? = null
-                            val startedAtMs = System.currentTimeMillis()
-                            var lastSpeedSampleBytes = 0L
-                            var lastSpeedSampleMs = startedAtMs
-                            var lastUiUpdateMs = 0L
+            SmbProgressiveRandomAccessTransport(spec, remotePath).use { smbFile ->
+                val expectedBytes = smbFile.sizeBytes.takeIf { it > 0L }
+                BufferedInputStream(smbFile.inputStream(), 256 * 1024).use { input ->
+                    FileOutputStream(temp).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var totalBytes = 0L
+                        var latestBytesPerSecond: Long? = null
+                        val startedAtMs = System.currentTimeMillis()
+                        var lastSpeedSampleBytes = 0L
+                        var lastSpeedSampleMs = startedAtMs
+                        var lastUiUpdateMs = 0L
 
-                            suspend fun publishDownloadStatus(force: Boolean = false) {
-                                val now = System.currentTimeMillis()
-                                if (!force && now - lastUiUpdateMs < 120L) return
-                                lastUiUpdateMs = now
-                                emitRemoteStatus(
-                                    onStatus = onStatus,
-                                    state = RemoteLoadUiState(
-                                        sourceId = sourceId,
-                                        phase = RemoteLoadPhase.Downloading,
-                                        downloadedBytes = totalBytes,
-                                        totalBytes = expectedBytes,
-                                        bytesPerSecond = latestBytesPerSecond,
-                                        percent = expectedBytes?.let { expected ->
-                                            ((totalBytes * 100L) / expected).toInt().coerceIn(0, 100)
-                                        },
-                                        indeterminate = expectedBytes == null
-                                    )
+                        suspend fun publishDownloadStatus(force: Boolean = false) {
+                            val now = System.currentTimeMillis()
+                            if (!force && now - lastUiUpdateMs < 120L) return
+                            lastUiUpdateMs = now
+                            emitRemoteStatus(
+                                onStatus = onStatus,
+                                state = RemoteLoadUiState(
+                                    sourceId = sourceId,
+                                    phase = RemoteLoadPhase.Downloading,
+                                    downloadedBytes = totalBytes,
+                                    totalBytes = expectedBytes,
+                                    bytesPerSecond = latestBytesPerSecond,
+                                    percent = expectedBytes?.let { expected ->
+                                        ((totalBytes * 100L) / expected).toInt().coerceIn(0, 100)
+                                    },
+                                    indeterminate = expectedBytes == null
                                 )
-                            }
-
-                            publishDownloadStatus(force = true)
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-                                output.write(buffer, 0, read)
-                                totalBytes += read
-                                val now = System.currentTimeMillis()
-                                val deltaMs = now - lastSpeedSampleMs
-                                if (deltaMs >= 350L) {
-                                    val deltaBytes = totalBytes - lastSpeedSampleBytes
-                                    latestBytesPerSecond = ((deltaBytes * 1000L) / deltaMs).coerceAtLeast(0L)
-                                    lastSpeedSampleBytes = totalBytes
-                                    lastSpeedSampleMs = now
-                                }
-                                publishDownloadStatus()
-                            }
-                            output.flush()
-                            publishDownloadStatus(force = true)
+                            )
                         }
+
+                        publishDownloadStatus(force = true)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            totalBytes += read
+                            val now = System.currentTimeMillis()
+                            val deltaMs = now - lastSpeedSampleMs
+                            if (deltaMs >= 350L) {
+                                val deltaBytes = totalBytes - lastSpeedSampleBytes
+                                latestBytesPerSecond = ((deltaBytes * 1000L) / deltaMs).coerceAtLeast(0L)
+                                lastSpeedSampleBytes = totalBytes
+                                lastSpeedSampleMs = now
+                            }
+                            publishDownloadStatus()
+                        }
+                        output.flush()
+                        publishDownloadStatus(force = true)
                     }
                 }
             }

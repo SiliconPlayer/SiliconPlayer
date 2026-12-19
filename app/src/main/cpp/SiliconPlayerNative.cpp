@@ -31,11 +31,6 @@ static AudioEngine* currentEngine() {
 static JavaVM* gJavaVm = nullptr;
 static jclass gNativeBridgeClass = nullptr;
 static jmethodID gResolveArchiveCompanionMethod = nullptr;
-static jmethodID gOpenSmbAvioHandleMethod = nullptr;
-static jmethodID gReadSmbAvioHandleMethod = nullptr;
-static jmethodID gGetSmbAvioHandleSizeMethod = nullptr;
-static jmethodID gCloseSmbAvioHandleMethod = nullptr;
-static jmethodID gCancelSmbAvioHandlesMethod = nullptr;
 
 namespace {
 inline jint attachCurrentThreadCompat(JavaVM* vm, JNIEnv** env, void* args) {
@@ -117,123 +112,9 @@ int jniResolveArchiveCompanion(
     return result;
 }
 
-int jniOpenSmbAvio(void*, const char* requestUri, int64_t* outHandleId) {
-    if (requestUri == nullptr || outHandleId == nullptr) return 0;
-    if (gNativeBridgeClass == nullptr || gOpenSmbAvioHandleMethod == nullptr) return 0;
-    AttachedEnv attached;
-    if (attached.env == nullptr) return 0;
-    JNIEnv* env = attached.env;
-    jstring jUri = env->NewStringUTF(requestUri);
-    if (jUri == nullptr) return 0;
-    const jlong handleId = env->CallStaticLongMethod(
-            gNativeBridgeClass,
-            gOpenSmbAvioHandleMethod,
-            jUri
-    );
-    env->DeleteLocalRef(jUri);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        return 0;
-    }
-    if (handleId <= 0) return 0;
-    *outHandleId = static_cast<int64_t>(handleId);
-    return 1;
-}
-
-int jniReadSmbAvio(void*, int64_t handleId, int64_t offset, uint8_t* buffer, int length) {
-    if (handleId <= 0 || buffer == nullptr || length <= 0) return -1;
-    if (gNativeBridgeClass == nullptr || gReadSmbAvioHandleMethod == nullptr) return -1;
-    AttachedEnv attached;
-    if (attached.env == nullptr) return -1;
-    JNIEnv* env = attached.env;
-    jbyteArray jBuffer = env->NewByteArray(length);
-    if (jBuffer == nullptr) return -1;
-    const jint readCount = env->CallStaticIntMethod(
-            gNativeBridgeClass,
-            gReadSmbAvioHandleMethod,
-            static_cast<jlong>(handleId),
-            static_cast<jlong>(offset),
-            jBuffer,
-            static_cast<jint>(length)
-    );
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        env->DeleteLocalRef(jBuffer);
-        return -1;
-    }
-    const int bytesRead = static_cast<int>(readCount);
-    if (bytesRead > 0) {
-        const int copyBytes = std::min(bytesRead, length);
-        env->GetByteArrayRegion(
-                jBuffer,
-                0,
-                static_cast<jsize>(copyBytes),
-                reinterpret_cast<jbyte*>(buffer)
-        );
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            env->DeleteLocalRef(jBuffer);
-            return -1;
-        }
-    }
-    env->DeleteLocalRef(jBuffer);
-    return std::max(0, bytesRead);
-}
-
-int64_t jniGetSmbAvioSize(void*, int64_t handleId) {
-    if (handleId <= 0) return -1;
-    if (gNativeBridgeClass == nullptr || gGetSmbAvioHandleSizeMethod == nullptr) return -1;
-    AttachedEnv attached;
-    if (attached.env == nullptr) return -1;
-    JNIEnv* env = attached.env;
-    const jlong sizeBytes = env->CallStaticLongMethod(
-            gNativeBridgeClass,
-            gGetSmbAvioHandleSizeMethod,
-            static_cast<jlong>(handleId)
-    );
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        return -1;
-    }
-    return static_cast<int64_t>(sizeBytes);
-}
-
-void jniCloseSmbAvio(void*, int64_t handleId) {
-    if (handleId <= 0) return;
-    if (gNativeBridgeClass == nullptr || gCloseSmbAvioHandleMethod == nullptr) return;
-    AttachedEnv attached;
-    if (attached.env == nullptr) return;
-    JNIEnv* env = attached.env;
-    env->CallStaticVoidMethod(
-            gNativeBridgeClass,
-            gCloseSmbAvioHandleMethod,
-            static_cast<jlong>(handleId)
-    );
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-    }
-}
-
-void jniCancelSmbAvio(void*) {
-    if (gNativeBridgeClass == nullptr || gCancelSmbAvioHandlesMethod == nullptr) return;
-    AttachedEnv attached;
-    if (attached.env == nullptr) return;
-    JNIEnv* env = attached.env;
-    env->CallStaticVoidMethod(gNativeBridgeClass, gCancelSmbAvioHandlesMethod);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-    }
-}
-
 SpIoProvider makeJniIoProvider() {
     SpIoProvider provider{};
-    provider.user_data = nullptr;
     provider.resolve_archive_companion = jniResolveArchiveCompanion;
-    provider.open_smb_avio = jniOpenSmbAvio;
-    provider.read_smb_avio = jniReadSmbAvio;
-    provider.get_smb_avio_size = jniGetSmbAvioSize;
-    provider.close_smb_avio = jniCloseSmbAvio;
-    provider.cancel_smb_avio = jniCancelSmbAvio;
     return provider;
 }
 } // namespace
@@ -267,22 +148,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
             "resolveArchiveCompanionPathForNative",
             "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
     );
-    gOpenSmbAvioHandleMethod = env->GetStaticMethodID(
-            gNativeBridgeClass, "openSmbAvioHandle", "(Ljava/lang/String;)J");
-    gReadSmbAvioHandleMethod = env->GetStaticMethodID(
-            gNativeBridgeClass, "readSmbAvioHandle", "(JJ[BI)I");
-    gGetSmbAvioHandleSizeMethod = env->GetStaticMethodID(
-            gNativeBridgeClass, "getSmbAvioHandleSize", "(J)J");
-    gCloseSmbAvioHandleMethod = env->GetStaticMethodID(
-            gNativeBridgeClass, "closeSmbAvioHandle", "(J)V");
-    gCancelSmbAvioHandlesMethod = env->GetStaticMethodID(
-            gNativeBridgeClass, "cancelActiveSmbAvioHandles", "()V");
-    if (gResolveArchiveCompanionMethod == nullptr ||
-        gOpenSmbAvioHandleMethod == nullptr ||
-        gReadSmbAvioHandleMethod == nullptr ||
-        gGetSmbAvioHandleSizeMethod == nullptr ||
-        gCloseSmbAvioHandleMethod == nullptr ||
-        gCancelSmbAvioHandlesMethod == nullptr) {
+    if (gResolveArchiveCompanionMethod == nullptr) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         return JNI_ERR;
     }
@@ -303,12 +169,23 @@ extern "C" JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void*) {
         gNativeBridgeClass = nullptr;
     }
     gResolveArchiveCompanionMethod = nullptr;
-    gOpenSmbAvioHandleMethod = nullptr;
-    gReadSmbAvioHandleMethod = nullptr;
-    gGetSmbAvioHandleSizeMethod = nullptr;
-    gCloseSmbAvioHandleMethod = nullptr;
-    gCancelSmbAvioHandlesMethod = nullptr;
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_flopster101_siliconplayer_NativeBridge_installRustSmbProvider(
+        JNIEnv* env, jobject, jlongArray addresses) {
+    if (addresses == nullptr || env->GetArrayLength(addresses) != 5) return;
+    jlong pointers[5]{};
+    env->GetLongArrayRegion(addresses, 0, 5, pointers);
+    if (env->ExceptionCheck()) return;
+    SpIoProvider provider = makeJniIoProvider();
+    provider.open_smb_avio = reinterpret_cast<decltype(provider.open_smb_avio)>(static_cast<uintptr_t>(pointers[0]));
+    provider.read_smb_avio = reinterpret_cast<decltype(provider.read_smb_avio)>(static_cast<uintptr_t>(pointers[1]));
+    provider.get_smb_avio_size = reinterpret_cast<decltype(provider.get_smb_avio_size)>(static_cast<uintptr_t>(pointers[2]));
+    provider.close_smb_avio = reinterpret_cast<decltype(provider.close_smb_avio)>(static_cast<uintptr_t>(pointers[3]));
+    provider.cancel_smb_avio = reinterpret_cast<decltype(provider.cancel_smb_avio)>(static_cast<uintptr_t>(pointers[4]));
+    siliconplayer_set_io_provider(&provider);
+}
+
 static jstring toJString(JNIEnv* env, std::string_view value);
 static jfloatArray toJFloatArray(JNIEnv* env, const std::vector<float>& values) {
     jfloatArray array = env->NewFloatArray(static_cast<jsize>(values.size()));

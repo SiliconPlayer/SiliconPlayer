@@ -154,6 +154,7 @@ internal object NetworkCredentialStore {
                 modelJson = SiliconCoreBridge.credentialsDecodeJson(null)
             }
         }
+        SiliconCoreBridge.smbUpdateCredentials(modelJson)
         loaded = true
     }
 
@@ -161,6 +162,7 @@ internal object NetworkCredentialStore {
         runCatching { preferencesProvider?.invoke() }.getOrNull()
 
     private fun persistLocked() {
+        SiliconCoreBridge.smbUpdateCredentials(modelJson)
         val file = configDirProvider?.invoke()?.let { File(it, NETWORK_CREDENTIALS_FILE_NAME) }
         if (file != null) {
             writeTextAtomic(file, modelJson)

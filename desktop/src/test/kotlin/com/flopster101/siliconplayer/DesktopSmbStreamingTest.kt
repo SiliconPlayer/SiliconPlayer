@@ -22,6 +22,25 @@ class DesktopSmbStreamingTest {
     }
 
     @Test
+    fun testSmbShareAndDirectoryListing() {
+        val uri = testSmbUri() ?: return
+        ensureCredentialStoreReady()
+        val spec = parseSmbSourceSpecFromInput(uri) ?: error("Invalid SMB test URI")
+        val path = spec.path ?: error("SMB test URI must point to a file")
+        val shares = readRustSmbEntries(spec, null)
+        assertTrue(shares.any { it.name == spec.share && it.isDirectory })
+        val parent = path.substringBeforeLast('/', "")
+        val entry = readRustSmbEntries(spec, parent).single { it.name == path.substringAfterLast('/') }
+        assertTrue(entry.sizeBytes > 0L)
+        SmbProgressiveRandomAccessTransport(spec, path).use { transport ->
+            assertEquals(entry.sizeBytes, transport.sizeBytes)
+            val bytes = ByteArray(32)
+            assertEquals(1, transport.readAt(entry.sizeBytes - 1, bytes, 4, bytes.size - 4))
+            assertEquals(0, transport.readAt(entry.sizeBytes, bytes, 0, bytes.size))
+        }
+    }
+
+    @Test
     fun testSmbAvioHandleRandomReads() {
         val uri = testSmbUri() ?: return
         ensureCredentialStoreReady()

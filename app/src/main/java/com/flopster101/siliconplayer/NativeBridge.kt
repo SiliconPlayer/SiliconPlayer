@@ -12,6 +12,7 @@ object NativeBridge {
 
     init {
         System.loadLibrary("siliconplayer")
+        installRustSmbProvider(SiliconCoreBridge.smbProviderAddresses())
     }
 
     @Volatile
@@ -19,6 +20,7 @@ object NativeBridge {
 
     fun installContext(context: Context) {
         appContext = context.applicationContext
+        SiliconCoreBridge.smbConfigure(context.cacheDir.absolutePath, context.filesDir.absolutePath)
         val runtimeBaseDir = UadeRuntimeSupport.ensureInstalled(appContext!!)
         val runtimeCorePath = UadeRuntimeSupport.resolveUadeCoreExecutablePath(appContext!!)
         setUadeRuntimePaths(runtimeBaseDir ?: "", runtimeCorePath ?: "")
@@ -27,6 +29,8 @@ object NativeBridge {
     internal fun requireAppContext(): Context {
         return checkNotNull(appContext) { "NativeBridge context is not installed" }
     }
+
+    private external fun installRustSmbProvider(addresses: LongArray)
 
     @JvmStatic
     fun resolveArchiveCompanionPathForNative(basePath: String?, requestedPath: String?): String? {
@@ -39,7 +43,7 @@ object NativeBridge {
 
     @JvmStatic
     fun openSmbAvioHandle(requestUri: String): Long =
-        SmbAvioBridge.openHandle(requestUri, requireAppContext().cacheDir)
+        SmbAvioBridge.openHandle(requestUri)
 
     @JvmStatic
     fun readSmbAvioHandle(handleId: Long, offset: Long, buffer: ByteArray, length: Int): Int {

@@ -41,42 +41,32 @@ internal suspend fun warmProgressiveSmbSourcePrefix(
 
     val normalizedMaxBytes = maxBytesToPrefetch?.coerceAtLeast(0L)
     val normalizedRateLimit = rateLimitBytesPerSecond?.coerceAtLeast(1L)
-    var cache: ProgressiveRandomAccessCache? = null
+    SiliconCoreBridge.smbConfigure(context.applicationContext.cacheDir.absolutePath, context.applicationContext.filesDir.absolutePath)
+    var handle = -1L
     return@withContext try {
-        cache = ProgressiveRandomAccessCache(
-            cacheDir = context.applicationContext.cacheDir,
-            transport = SmbProgressiveRandomAccessTransport(
-                spec = spec,
-                remotePath = remotePath
-            ),
-            prefetchTransportFactory = {
-                SmbProgressiveRandomAccessTransport(
-                    spec = spec,
-                    remotePath = remotePath
-                )
-            },
-            prefetchConfig = ProgressiveRandomAccessPrefetchConfig(
-                maxBytesToPrefetch = normalizedMaxBytes,
-                rateLimitBytesPerSecond = normalizedRateLimit
-            )
+        handle = SiliconCoreBridge.smbCachedOpen(
+            buildSmbRequestUri(spec),
+            normalizedMaxBytes ?: -1L,
+            normalizedRateLimit ?: -1L,
+            false
         )
-        val targetBytes = normalizedMaxBytes
-            ?.let { min(it, cache.sizeBytes) }
-            ?: cache.sizeBytes
-        if (targetBytes <= 0L) {
-            true
-        } else {
-            while (cache.cachedPrefixBytes < targetBytes) {
-                currentCoroutineContext().ensureActive()
-                delay(250L)
-            }
-            true
+        check(handle > 0L)
+        val size = SiliconCoreBridge.smbCachedSize(handle)
+        check(size >= 0L)
+        val targetBytes = normalizedMaxBytes?.let { min(it, size) } ?: size
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val prefix = SiliconCoreBridge.smbCachedPrefix(handle)
+            if (prefix < 0L) return@withContext false
+            if (prefix >= targetBytes) break
+            delay(250L)
         }
+        true
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
         false
     } finally {
-        cache?.close()
+        if (handle > 0L) SiliconCoreBridge.smbCachedClose(handle)
     }
 }

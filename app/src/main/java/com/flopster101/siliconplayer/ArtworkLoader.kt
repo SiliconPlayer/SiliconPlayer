@@ -8,8 +8,6 @@ import android.net.Uri
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import com.hierynomus.msfscc.fileinformation.FileDirectoryInformation
-import com.hierynomus.smbj.share.DiskShare
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -270,48 +268,9 @@ private fun loadFolderArtworkFromSmb(
     sourceId: String?
 ): Bitmap? {
     val spec = resolveCredentialedSmbSpec(requestUri) ?: return null
-    val normalizedPath = normalizeSmbPathForShare(spec.path).orEmpty()
-    if (spec.share.isBlank() || normalizedPath.isBlank()) return null
-    val parentPath = normalizedPath.substringBeforeLast('/', missingDelimiterValue = "").trim()
-    val credentialedSpec = NetworkCredentialStore.applyTo(spec)
-    return try {
-        withAppSmbSession(credentialedSpec) { session ->
-            val share = session.connectShare(credentialedSpec.share)
-            if (share !is DiskShare) {
-                runCatching { share.close() }
-                return@withAppSmbSession null
-            }
-            try {
-                val listPath = normalizeSmbPathForShare(parentPath).orEmpty()
-                val rawEntries = runCatching {
-                    share.list(listPath, FileDirectoryInformation::class.java)
-                }.getOrNull() ?: return@withAppSmbSession null
-
-                val fileNames = rawEntries.mapNotNull { entry ->
-                    val name = entry.fileName?.trim().orEmpty()
-                    if (name.isBlank() || name == "." || name == "..") null else name
-                }
-
-                val matchedName = FOLDER_ARTWORK_FILE_NAMES.firstNotNullOfOrNull { candidate ->
-                    fileNames.firstOrNull { it.equals(candidate, ignoreCase = true) }
-                } ?: return@withAppSmbSession null
-
-                val artworkPath = joinSmbRelativePath(parentPath, matchedName)
-                val bytes = readSmbFileBytes(share, artworkPath)
-                    ?: return@withAppSmbSession null
-                writeCachedSourceArtwork(
-                    sourceCacheRoot = File(context.cacheDir, REMOTE_SOURCE_CACHE_DIR),
-                    sourceId = sourceId,
-                    bytes = bytes
-                )
-                decodeScaledBitmapFromBytes(bytes)
-            } finally {
-                runCatching { share.close() }
-            }
-        }
-    } catch (_: Throwable) {
-        null
-    }
+    val bytes = readSmbFolderArtworkBytes(spec) ?: return null
+    writeCachedSourceArtwork(File(context.cacheDir, REMOTE_SOURCE_CACHE_DIR), sourceId, bytes)
+    return decodeScaledBitmapFromBytes(bytes)
 }
 
 private fun loadBitmapFromHttpUrl(url: String): Bitmap? {

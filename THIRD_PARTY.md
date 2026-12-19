@@ -36,8 +36,7 @@ package under `/usr/share/licenses/siliconplayer/`.
 | lib.miniaudio | Unlicense OR MIT-0 | 0.11.25-f9614af6 | `external/miniaudio` @ `f9614af67ef1` |
 | core.ayfly | GPL-2.0-or-later | 671f724d | `external/ayfly` @ `671f724d09e8` |
 | core.libxmp | MIT | xmp-4.0.6-4636feb0 | `external/libxmp` @ `4636feb01870` |
-| lib.smbj | Apache-2.0 | 0.14.0 | in-tree |
-| lib.smbj_rpc | BSD-3-Clause | 0.11.1.1 | in-tree |
+| lib.smb2 | MIT OR Apache-2.0 | 0.44.0 | in-tree |
 | lib.json | LicenseRef-JSON | 20240303 | in-tree |
 | lib.projectm | LGPL-2.1-or-later | v4.1.8-349b7cc2 | `external/projectm` @ `349b7cc2db31` |
 | lib.fftw | GPL-2.0-or-later | 3.3.10 | `external/furnace` @ `ba46d842807c` |
@@ -76,9 +75,7 @@ package under `/usr/share/licenses/siliconplayer/`.
 
 **core.ayfly**: No standalone license file upstream; the grant lives in the source headers.
 
-**lib.smbj**: JVM dependency; version pinned from gradle/libs.versions.toml.
-
-**lib.smbj_rpc**: JVM dependency; version pinned from gradle/libs.versions.toml.
+**lib.smb2**: Rust dependency; version pinned in rust/Cargo.lock.
 
 **lib.json**: Desktop bundles org.json:json; Android uses the framework copy.
 

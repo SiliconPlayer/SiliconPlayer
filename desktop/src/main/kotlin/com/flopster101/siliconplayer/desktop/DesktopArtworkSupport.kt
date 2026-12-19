@@ -6,6 +6,8 @@ import com.flopster101.siliconplayer.REMOTE_SOURCE_CACHE_DIR
 import com.flopster101.siliconplayer.buildHttpRequestUri
 import com.flopster101.siliconplayer.data.findExistingCachedFileForSource
 import com.flopster101.siliconplayer.httpBasicAuthorizationHeader
+import com.flopster101.siliconplayer.readRustSmbEntries
+import com.flopster101.siliconplayer.readSmbFileBytes
 import com.flopster101.siliconplayer.joinSmbRelativePath
 import com.flopster101.siliconplayer.normalizeHttpDirectoryPath
 import com.flopster101.siliconplayer.normalizeHttpPath
@@ -13,12 +15,6 @@ import com.flopster101.siliconplayer.normalizeSmbPathForShare
 import com.flopster101.siliconplayer.recentArtworkCacheKeyForSource
 import com.flopster101.siliconplayer.resolveCredentialedHttpSpec
 import com.flopster101.siliconplayer.resolveCredentialedSmbSpec
-import com.flopster101.siliconplayer.withAppSmbSession
-import com.hierynomus.msdtyp.AccessMask
-import com.hierynomus.msfscc.fileinformation.FileDirectoryInformation
-import com.hierynomus.mssmb2.SMB2CreateDisposition
-import com.hierynomus.mssmb2.SMB2ShareAccess
-import com.hierynomus.smbj.share.DiskShare
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.EOFException
@@ -218,28 +214,12 @@ internal object DesktopArtworkSupport {
         val parentPath = normalizedPath.substringBeforeLast('/', missingDelimiterValue = "").trim()
 
         return runCatching {
-            withAppSmbSession(spec) { session ->
-                val share = session.connectShare(spec.share)
-                if (share !is DiskShare) {
-                    runCatching { share.close() }
-                    return@withAppSmbSession null
-                }
-                try {
-                    val listPath = normalizeSmbPathForShare(parentPath).orEmpty()
-                    val fileNames = runCatching {
-                        share.list(listPath, FileDirectoryInformation::class.java)
-                    }.getOrNull().orEmpty().mapNotNull { entry ->
-                        entry.fileName?.trim()?.takeIf { it.isNotBlank() && it != "." && it != ".." }
-                    }
-                    val matchedName = COMPANION_ARTWORK_NAMES.firstNotNullOfOrNull { candidate ->
-                        fileNames.firstOrNull { it.equals(candidate, ignoreCase = true) }
-                    } ?: return@withAppSmbSession null
-                    val artworkPath = joinSmbRelativePath(parentPath, matchedName)
-                    readOpenSmbFile(share, artworkPath)?.let(::decodeArtworkBytes)
-                } finally {
-                    runCatching { share.close() }
-                }
-            }
+            val fileNames = readRustSmbEntries(spec, parentPath).filterNot { it.isDirectory }.map { it.name }
+            val matchedName = COMPANION_ARTWORK_NAMES.firstNotNullOfOrNull { candidate ->
+                fileNames.firstOrNull { it.equals(candidate, ignoreCase = true) }
+            } ?: return null
+            readSmbFileBytes(spec, joinSmbRelativePath(parentPath, matchedName), MAX_REMOTE_ARTWORK_BYTES, allowPartial = true)
+                ?.let(::decodeArtworkBytes)
         }.getOrNull()
     }
 
@@ -264,34 +244,7 @@ internal object DesktopArtworkSupport {
         val spec = resolveCredentialedSmbSpec(remoteRequest) ?: return null
         val remotePath = normalizeSmbPathForShare(spec.path).orEmpty()
         if (spec.share.isBlank() || remotePath.isBlank()) return null
-        return runCatching {
-            withAppSmbSession(spec) { session ->
-                val share = session.connectShare(spec.share)
-                if (share !is DiskShare) {
-                    runCatching { share.close() }
-                    return@withAppSmbSession null
-                }
-                try {
-                    readOpenSmbFile(share, remotePath)
-                } finally {
-                    runCatching { share.close() }
-                }
-            }
-        }.getOrNull()
-    }
-
-    private fun readOpenSmbFile(share: DiskShare, remotePath: String): ByteArray? {
-        val smbFile = share.openFile(
-            remotePath,
-            setOf(AccessMask.GENERIC_READ),
-            null,
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OPEN,
-            null
-        )
-        return smbFile.use { file ->
-            file.inputStream?.use { input -> readBounded(input) }
-        }
+        return readSmbFileBytes(spec, remotePath, MAX_REMOTE_ARTWORK_BYTES, allowPartial = true)
     }
 
     private fun readHttpBytes(url: String, byteRangePrefix: Boolean): ByteArray? {

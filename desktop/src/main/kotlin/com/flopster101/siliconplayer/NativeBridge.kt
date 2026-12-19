@@ -12,6 +12,8 @@ object NativeBridge {
 
     init {
         loadNativeLibraries()
+        SiliconCoreBridge.smbConfigure(DesktopPaths.cacheDir().absolutePath, DesktopPaths.configDir().absolutePath)
+        installRustSmbProvider(SiliconCoreBridge.smbProviderAddresses())
         initUadeRuntimePaths()
     }
 
@@ -99,6 +101,8 @@ object NativeBridge {
         }
     }
 
+    private external fun installRustSmbProvider(addresses: LongArray)
+
     @JvmStatic
     fun resolveArchiveCompanionPathForNative(basePath: String?, requestedPath: String?): String? {
         if (basePath == null || requestedPath == null) return null
@@ -113,7 +117,7 @@ object NativeBridge {
 
     @JvmStatic
     fun openSmbAvioHandle(requestUri: String): Long =
-        SmbAvioBridge.openHandle(requestUri, DesktopPaths.cacheDir())
+        SmbAvioBridge.openHandle(requestUri)
 
     @JvmStatic
     fun readSmbAvioHandle(handleId: Long, offset: Long, buffer: ByteArray, length: Int): Int {

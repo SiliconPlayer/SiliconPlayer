@@ -1,12 +1,6 @@
 package com.flopster101.siliconplayer
 
 import com.flopster101.siliconplayer.data.sha1Hex
-import com.hierynomus.msdtyp.AccessMask
-import com.hierynomus.msfscc.fileinformation.FileDirectoryInformation
-import com.hierynomus.mssmb2.SMB2CreateDisposition
-import com.hierynomus.mssmb2.SMB2ShareAccess
-import com.hierynomus.smbj.share.DiskShare
-import java.io.ByteArrayOutputStream
 import java.io.File
 
 // Adjacent artwork pulled from a remote folder is kept beside the cached
@@ -75,76 +69,33 @@ internal fun deleteCachedSourceArtwork(sourceCacheRoot: File, sourceId: String?)
 }
 
 internal fun readSmbFileBytes(
-    share: DiskShare,
+    spec: SmbSourceSpec,
     remotePath: String,
-    maxBytes: Int = MAX_CACHED_SOURCE_ARTWORK_BYTES
-): ByteArray? {
-    val normalizedPath = normalizeSmbPathForShare(remotePath).orEmpty()
-    if (normalizedPath.isBlank()) return null
-    return try {
-        val smbFile = share.openFile(
-            normalizedPath,
-            setOf(AccessMask.GENERIC_READ),
-            null,
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OPEN,
-            null
-        )
-        try {
-            val input = smbFile.inputStream ?: return null
-            try {
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(16 * 1024)
-                var total = 0
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    total += read
-                    if (total > maxBytes) return null
-                    output.write(buffer, 0, read)
-                }
-                output.toByteArray()
-            } finally {
-                runCatching { input.close() }
-            }
-        } finally {
-            runCatching { smbFile.close() }
+    maxBytes: Int = MAX_CACHED_SOURCE_ARTWORK_BYTES,
+    allowPartial: Boolean = false
+): ByteArray? = runCatching {
+    SmbProgressiveRandomAccessTransport(spec, remotePath).use { transport ->
+        if (!allowPartial && transport.sizeBytes > maxBytes) return null
+        val bytes = ByteArray(minOf(transport.sizeBytes, maxBytes.toLong()).toInt())
+        var offset = 0
+        while (offset < bytes.size) {
+            val read = transport.readAt(offset.toLong(), bytes, offset, bytes.size - offset)
+            if (read <= 0) break
+            offset += read
         }
-    } catch (_: Throwable) {
-        null
+        bytes.copyOf(offset)
     }
-}
+}.getOrNull()
 
-internal suspend fun readSmbFolderArtworkBytes(spec: SmbSourceSpec): ByteArray? {
+internal fun readSmbFolderArtworkBytes(spec: SmbSourceSpec): ByteArray? {
     val remotePath = normalizeSmbPathForShare(spec.path).orEmpty()
     if (spec.share.isBlank() || remotePath.isBlank()) return null
     val parentPath = remotePath.substringBeforeLast('/', missingDelimiterValue = "").trim()
-    val credentialedSpec = NetworkCredentialStore.applyTo(spec)
-    return try {
-        withAppSmbSession(credentialedSpec) { session ->
-            val share = session.connectShare(credentialedSpec.share)
-            if (share !is DiskShare) {
-                runCatching { share.close() }
-                return@withAppSmbSession null
-            }
-            try {
-                val listPath = normalizeSmbPathForShare(parentPath).orEmpty()
-                val rawEntries = runCatching {
-                    share.list(listPath, FileDirectoryInformation::class.java)
-                }.getOrNull() ?: return@withAppSmbSession null
-                val fileNames = rawEntries.mapNotNull { entry ->
-                    val name = entry.fileName?.trim().orEmpty()
-                    if (name.isBlank() || name == "." || name == "..") null else name
-                }
-                val matchedName = FOLDER_ARTWORK_FILE_NAMES.firstNotNullOfOrNull { candidate ->
-                    fileNames.firstOrNull { it.equals(candidate, ignoreCase = true) }
-                } ?: return@withAppSmbSession null
-                readSmbFileBytes(share, joinSmbRelativePath(parentPath, matchedName))
-            } finally {
-                runCatching { share.close() }
-            }
-        }
-    } catch (_: Throwable) {
-        null
-    }
+    return runCatching {
+        val fileNames = readRustSmbEntries(spec, parentPath).filterNot { it.isDirectory }.map { it.name }
+        val matchedName = FOLDER_ARTWORK_FILE_NAMES.firstNotNullOfOrNull { candidate ->
+            fileNames.firstOrNull { it.equals(candidate, ignoreCase = true) }
+        } ?: return null
+        readSmbFileBytes(spec, joinSmbRelativePath(parentPath, matchedName))
+    }.getOrNull()
 }

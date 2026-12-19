@@ -1,11 +1,5 @@
 package com.flopster101.siliconplayer
 
-import com.hierynomus.msfscc.FileAttributes
-import com.hierynomus.msfscc.fileinformation.FileDirectoryInformation
-import com.hierynomus.smbj.SmbConfig
-import com.hierynomus.smbj.share.DiskShare
-import com.rapid7.client.dcerpc.mssrvs.ServerService
-import com.rapid7.client.dcerpc.transport.SMBTransportFactories
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,80 +40,28 @@ internal data class SmbDiscoveredHost(
     val connectionHost: String
 )
 
+internal fun readRustSmbEntries(spec: SmbSourceSpec, path: String?): List<SmbBrowserEntry> {
+    val entries = rustSmbCall(if (path == null) "shares" else "list", spec.copy(path = path)) as org.json.JSONArray
+    return List(entries.length()) { index ->
+        val entry = entries.getJSONObject(index)
+        SmbBrowserEntry(entry.getString("name"), entry.getBoolean("isDirectory"), entry.getLong("sizeBytes"), entry.getBoolean("isHidden"))
+    }
+}
+
 internal suspend fun listSmbDirectoryEntries(
     spec: SmbSourceSpec,
     pathInsideShare: String?
 ): Result<List<SmbBrowserEntry>> = withContext(Dispatchers.IO) {
-    val normalizedPath = normalizeSmbPathForShare(pathInsideShare).orEmpty()
     runCatching {
-        val shareName = spec.share.trim()
-        if (shareName.isBlank()) {
-            throw IllegalStateException("SMB share name is required to list directories")
-        }
-        withAppSmbSession(spec) { session ->
-            val share = session.connectShare(shareName)
-            if (share !is DiskShare) {
-                share.close()
-                throw IllegalStateException("SMB share is not a disk share")
-            }
-            val diskShare = share
-            val rawEntries = diskShare.list(normalizedPath, FileDirectoryInformation::class.java)
-            rawEntries
-                .asSequence()
-                .mapNotNull { entry ->
-                    val name = entry.fileName?.trim().orEmpty()
-                    if (name.isBlank() || name == "." || name == "..") return@mapNotNull null
-                    val attributes = entry.fileAttributes
-                    val isDirectory = (attributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value) != 0L
-                    val isHidden = (attributes and FileAttributes.FILE_ATTRIBUTE_HIDDEN.value) != 0L
-                    val size = entry.endOfFile
-                    SmbBrowserEntry(
-                        name = name,
-                        isDirectory = isDirectory,
-                        sizeBytes = if (isDirectory) 0L else size,
-                        isHidden = isHidden
-                    )
-                }
-                .sortedWith(
-                    compareBy<SmbBrowserEntry> { !it.isDirectory }
-                        .thenBy { it.name.lowercase(Locale.ROOT) }
-                        .thenBy { it.name }
-                )
-                .toList()
-        }
+        require(spec.share.isNotBlank()) { "SMB share name is required to list directories" }
+        readRustSmbEntries(spec, normalizeSmbPathForShare(pathInsideShare).orEmpty())
     }
 }
 
 internal suspend fun listSmbHostShareEntries(
     spec: SmbSourceSpec
 ): Result<List<SmbBrowserEntry>> = withContext(Dispatchers.IO) {
-    runCatching {
-        withAppSmbSession(spec) { session ->
-            val transport = SMBTransportFactories.SRVSVC.getTransport(
-                session,
-                SmbConfig.createDefaultConfig()
-            )
-            ServerService(transport)
-                .getShares0()
-                .asSequence()
-                .mapNotNull { share ->
-                    val name = share.netName?.trim().orEmpty()
-                    if (name.isBlank()) return@mapNotNull null
-                    if (name.equals("IPC$", ignoreCase = true)) return@mapNotNull null
-                    SmbBrowserEntry(
-                        name = name,
-                        isDirectory = true,
-                        sizeBytes = 0L,
-                        isHidden = name.endsWith("$")
-                    )
-                }
-                .sortedWith(
-                    compareBy<SmbBrowserEntry> { it.name.lowercase(Locale.ROOT) }
-                        .thenBy { it.name }
-                )
-                .toList()
-        }
-    }
+    runCatching { readRustSmbEntries(spec, null) }
 }
 
 // Serializes SMB display-name resolution onto a single background thread so blocking
@@ -154,20 +96,6 @@ private suspend fun resolveSmbHostDisplayNameUncached(spec: SmbSourceSpec): Resu
                 normalizeDiscoveredHostCandidate(raw)?.let(candidates::add)
             }
 
-            runCatching {
-                withAppSmbSession(spec) { session ->
-                    val connection = session.connection
-                    val context = connection.connectionContext
-                    sequenceOf(
-                        context.serverName,
-                        context.netBiosName,
-                        connection.remoteHostname
-                    ).forEach { raw ->
-                        normalizeDiscoveredHostCandidate(raw)?.let(candidates::add)
-                    }
-                    querySrvsvcCanonicalHostName(session, spec)?.let(candidates::add)
-                }
-            }
             candidates.firstOrNull()
         }
     }
@@ -370,46 +298,6 @@ private fun intToIpv4(value: Int): String {
 private fun resolveIpv4Address(host: String): String? {
     val candidates = runCatching { InetAddress.getAllByName(host) }.getOrNull().orEmpty()
     return candidates.firstOrNull { it is Inet4Address }?.hostAddress
-}
-
-private fun querySrvsvcCanonicalHostName(
-    session: com.hierynomus.smbj.session.Session,
-    spec: SmbSourceSpec
-): String? {
-    val transport = runCatching {
-        SMBTransportFactories.SRVSVC.getTransport(
-            session,
-            SmbConfig.createDefaultConfig()
-        )
-    }.getOrNull() ?: return null
-    val service = runCatching { ServerService(transport) }.getOrNull() ?: return null
-    val queryCandidates = listOf(
-        "\\\\${spec.host}",
-        "\\\\${spec.host}\\",
-        spec.host
-    )
-    queryCandidates.forEach { query ->
-        val canonical = runCatching {
-            service.getCanonicalizedName(
-                query,
-                "",
-                "",
-                1024,
-                0,
-                0
-            )
-        }.getOrNull()
-            ?.trim()
-            .orEmpty()
-        if (canonical.isBlank()) return@forEach
-        val normalizedCanonical = canonical
-            .replace('\\', '/')
-            .trim('/')
-        val hostPart = normalizedCanonical.substringBefore('/').trim()
-        normalizeDiscoveredHostCandidate(hostPart)?.let { return it }
-        normalizeDiscoveredHostCandidate(canonical)?.let { return it }
-    }
-    return null
 }
 
 private fun buildNetBiosNodeStatusRequest(): ByteArray {
