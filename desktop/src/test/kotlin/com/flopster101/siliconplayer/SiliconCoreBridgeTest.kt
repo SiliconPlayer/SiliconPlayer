@@ -67,6 +67,45 @@ class SiliconCoreBridgeTest {
     }
 
     @Test
+    fun playlistDocumentCodecsAnswerFromRustCore() {
+        val raw = """
+            {"favorites":[{"source":"s","title":"t","subtune_index":3}],
+             "playlists":[{"id":"p1","title":"List","format":"m3u8","updated_at_ms":10,
+               "entries":[{"source":"a","title":"A"}]}],
+             "folders":[{"id":"f","title":"Folder","created_at_ms":1}]}
+        """.trimIndent()
+        val parsed = SiliconCoreBridge.playlistParseLibraryStateJson(raw)
+        assertTrue(parsed.contains("\"id\":\"p1\""))
+        assertTrue(parsed.contains("\"format\":\"m3u8\""))
+        assertTrue(parsed.contains("\"subtune_index\":3"))
+        assertEquals("[]", SiliconCoreBridge.playlistParseEntriesJson("nope"))
+        assertTrue(SiliconCoreBridge.playlistParseStoredJson("{\"id\":\"p\",\"title\":\"  \"}").isEmpty())
+        assertTrue(
+            SiliconCoreBridge.playlistParseStoredJson("{\"id\":\"p\",\"title\":\"T\"}")
+                .contains("\"format\":\"internal\"")
+        )
+        val playlistFile = """{"id":"stale","title":"P","entries":[]}"""
+        val fromIndex = SiliconCoreBridge.playlistParseIndex(
+            """{"folders":[],"playlists":[{"id":"p1","file":"p1.json"}]}""",
+            """[{"source":"fav","title":"Fav"}]""",
+            """["p1.json"]""",
+            org.json.JSONArray(listOf(playlistFile)).toString()
+        )
+        assertTrue(fromIndex.contains("\"id\":\"p1\""))
+        assertTrue(fromIndex.contains("\"source\":\"fav\""))
+        val sorted = SiliconCoreBridge.playlistSortEntriesJson(
+            """[{"id":"a","source":"s","title":"b","added_at_ms":5},{"id":"b","source":"s","title":"a","added_at_ms":9}]""",
+            "recently_added"
+        )
+        assertTrue(sorted.indexOf("\"id\":\"b\"") < sorted.indexOf("\"id\":\"a\""))
+        val playlistsSorted = SiliconCoreBridge.playlistSortPlaylistsJson(
+            """[{"id":"p1","title":"B","updated_at_ms":100,"entries":[]},{"id":"p2","title":"A","updated_at_ms":500,"entries":[]}]""",
+            "recently_updated"
+        )
+        assertTrue(playlistsSorted.indexOf("\"id\":\"p2\"") < playlistsSorted.indexOf("\"id\":\"p1\""))
+    }
+
+    @Test
     fun migrationRunsOnceAndReportsStatus() {
         val dir = Files.createTempDirectory("silicon-core-migration-").toFile()
         try {

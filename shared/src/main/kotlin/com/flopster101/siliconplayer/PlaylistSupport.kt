@@ -864,51 +864,9 @@ internal fun sortPlaylistEntries(
     sortMode: PlaylistEntrySortMode
 ): List<PlaylistTrackEntry> {
     if (entries.size <= 1 || sortMode == PlaylistEntrySortMode.Custom) return entries
-    val indexedEntries = entries.withIndex()
-    return when (sortMode) {
-        PlaylistEntrySortMode.Custom -> entries
-        PlaylistEntrySortMode.Title -> {
-            indexedEntries
-                .sortedWith(
-                    compareBy<IndexedValue<PlaylistTrackEntry>> { it.value.title.lowercase(Locale.ROOT) }
-                        .thenBy { sortablePlaylistText(it.value.artist) }
-                        .thenBy { sortablePlaylistText(it.value.album) }
-                        .thenBy { it.index }
-                )
-                .map { it.value }
-        }
-
-        PlaylistEntrySortMode.Artist -> {
-            indexedEntries
-                .sortedWith(
-                    compareBy<IndexedValue<PlaylistTrackEntry>> { sortablePlaylistText(it.value.artist) }
-                        .thenBy { it.value.title.lowercase(Locale.ROOT) }
-                        .thenBy { sortablePlaylistText(it.value.album) }
-                        .thenBy { it.index }
-                )
-                .map { it.value }
-        }
-
-        PlaylistEntrySortMode.Album -> {
-            indexedEntries
-                .sortedWith(
-                    compareBy<IndexedValue<PlaylistTrackEntry>> { sortablePlaylistText(it.value.album) }
-                        .thenBy { sortablePlaylistText(it.value.artist) }
-                        .thenBy { it.value.title.lowercase(Locale.ROOT) }
-                        .thenBy { it.index }
-                )
-                .map { it.value }
-        }
-
-        PlaylistEntrySortMode.RecentlyAdded -> {
-            indexedEntries
-                .sortedWith(
-                    compareByDescending<IndexedValue<PlaylistTrackEntry>> { it.value.addedAtMs }
-                        .thenBy { it.index }
-                )
-                .map { it.value }
-        }
-    }
+    val encoded = encodePlaylistTrackEntries(entries)
+    val sorted = SiliconCoreBridge.playlistSortEntriesJson(encoded, sortMode.storageValue)
+    return decodePlaylistTrackEntries(sorted)
 }
 
 private fun sortablePlaylistText(value: String?): String {
@@ -939,35 +897,7 @@ internal fun sortStoredPlaylists(
     sortMode: PlaylistSortMode
 ): List<StoredPlaylist> {
     if (playlists.size <= 1) return playlists
-    return when (sortMode) {
-        PlaylistSortMode.Custom -> playlists
-        PlaylistSortMode.RecentlyUpdated -> {
-            val indexed = playlists.withIndex()
-            indexed.sortedWith(
-                compareByDescending<IndexedValue<StoredPlaylist>> { it.value.updatedAtMs }
-                    .thenBy { it.index }
-            ).map { it.value }
-        }
-        PlaylistSortMode.AlphabeticalAsc -> {
-            val indexed = playlists.withIndex()
-            indexed.sortedWith(
-                compareBy<IndexedValue<StoredPlaylist>> { it.value.title.lowercase(Locale.ROOT) }
-                    .thenBy { it.index }
-            ).map { it.value }
-        }
-        PlaylistSortMode.AlphabeticalDesc -> {
-            val indexed = playlists.withIndex()
-            indexed.sortedWith(
-                compareByDescending<IndexedValue<StoredPlaylist>> { it.value.title.lowercase(Locale.ROOT) }
-                    .thenBy { it.index }
-            ).map { it.value }
-        }
-        PlaylistSortMode.TrackCount -> {
-            val indexed = playlists.withIndex()
-            indexed.sortedWith(
-                compareByDescending<IndexedValue<StoredPlaylist>> { it.value.entries.size }
-                    .thenBy { it.index }
-            ).map { it.value }
-        }
-    }
+    val encoded = encodeStoredPlaylistsJson(playlists)
+    val sorted = SiliconCoreBridge.playlistSortPlaylistsJson(encoded, sortMode.storageValue)
+    return decodeStoredPlaylistsJson(sorted)
 }

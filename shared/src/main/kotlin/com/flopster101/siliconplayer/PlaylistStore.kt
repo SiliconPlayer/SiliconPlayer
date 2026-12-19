@@ -43,27 +43,30 @@ internal fun readPlaylistLibraryState(prefs: AppPreferences): PlaylistLibrarySta
 }
 
 internal fun decodePlaylistLibraryState(raw: String?): PlaylistLibraryState {
-    val normalized = raw?.trim().takeUnless { it.isNullOrBlank() }
-        ?: return emptyPlaylistLibraryState()
     return runCatching {
-        val root = JSONObject(normalized)
-        val favorites = root.optJSONArray(PLAYLIST_LIBRARY_FAVORITES_KEY)
-            ?.let(::readPlaylistTrackEntries)
-            .orEmpty()
-        val playlists = root.optJSONArray(PLAYLIST_LIBRARY_PLAYLISTS_KEY)
-            ?.let(::readStoredPlaylists)
-            .orEmpty()
-        val folders = root.optJSONArray(PLAYLIST_LIBRARY_FOLDERS_KEY)
-            ?.let(::readPlaylistFolders)
-            .orEmpty()
-        PlaylistLibraryState(
-            favorites = favorites,
-            playlists = playlists,
-            folders = folders
-        )
+        val canonical = SiliconCoreBridge.playlistParseLibraryStateJson(raw)
+        decodeCanonicalLibraryState(canonical)
     }.getOrElse {
         emptyPlaylistLibraryState()
     }
+}
+
+private fun decodeCanonicalLibraryState(canonical: String): PlaylistLibraryState {
+    val root = JSONObject(canonical)
+    val favorites = root.optJSONArray(PLAYLIST_LIBRARY_FAVORITES_KEY)
+        ?.let(::readPlaylistTrackEntries)
+        .orEmpty()
+    val playlists = root.optJSONArray(PLAYLIST_LIBRARY_PLAYLISTS_KEY)
+        ?.let(::readStoredPlaylists)
+        .orEmpty()
+    val folders = root.optJSONArray(PLAYLIST_LIBRARY_FOLDERS_KEY)
+        ?.let(::readPlaylistFolders)
+        .orEmpty()
+    return PlaylistLibraryState(
+        favorites = favorites,
+        playlists = playlists,
+        folders = folders
+    )
 }
 
 internal fun writePlaylistLibraryState(
@@ -509,9 +512,10 @@ internal fun readPlaylistBackupIndex(raw: String): PlaylistLibraryState? {
 }
 
 internal fun readStoredPlaylistFromJson(raw: String?): StoredPlaylist? {
-    val normalized = raw?.trim().takeUnless { it.isNullOrBlank() } ?: return null
     return runCatching {
-        readStoredPlaylist(JSONObject(normalized))
+        val canonical = SiliconCoreBridge.playlistParseStoredJson(raw)
+        if (canonical.isBlank()) return null
+        readStoredPlaylist(JSONObject(canonical))
     }.getOrNull()
 }
 
@@ -815,9 +819,20 @@ internal fun encodePlaylistTrackEntries(entries: List<PlaylistTrackEntry>): Stri
     }.toString()
 }
 
+internal fun encodeStoredPlaylistsJson(playlists: List<StoredPlaylist>): String {
+    return JSONArray().apply { playlists.forEach { put(writeStoredPlaylist(it)) } }.toString()
+}
+
+internal fun decodeStoredPlaylistsJson(raw: String?): List<StoredPlaylist> {
+    val text = raw?.trim().takeUnless { it.isNullOrBlank() } ?: return emptyList()
+    return runCatching { readStoredPlaylists(JSONArray(text)) }.getOrElse { emptyList() }
+}
+
 internal fun decodePlaylistTrackEntries(raw: String?): List<PlaylistTrackEntry> {
-    val normalized = raw?.trim().takeUnless { it.isNullOrBlank() } ?: return emptyList()
-    return runCatching { readPlaylistTrackEntries(JSONArray(normalized)) }.getOrElse { emptyList() }
+    return runCatching {
+        val canonical = SiliconCoreBridge.playlistParseEntriesJson(raw)
+        readPlaylistTrackEntries(JSONArray(canonical))
+    }.getOrElse { emptyList() }
 }
 
 internal fun readPlaylistLibraryState(
@@ -922,26 +937,31 @@ private fun writePlaylistLibraryStateFresh(
 }
 
 private fun encodePlaylistLibraryIndex(state: PlaylistLibraryState): String {
-    return JSONObject()
-        .put(
-            PLAYLIST_LIBRARY_FOLDERS_KEY,
-            JSONArray().apply {
-                state.folders.forEach { put(writePlaylistFolder(it)) }
-            }
+    val playlists = JSONArray().apply {
+        state.playlists.forEach { put(writeStoredPlaylist(it)) }
+    }
+    val folders = JSONArray().apply {
+        state.folders.forEach { put(writePlaylistFolder(it)) }
+    }
+    return buildPlaylistLibraryIndex(playlists, folders)
+}
+
+private fun buildPlaylistLibraryIndex(playlists: JSONArray, folders: JSONArray): String {
+    val index = JSONObject()
+        .put(PLAYLIST_LIBRARY_FOLDERS_KEY, folders)
+        .put(PLAYLIST_INDEX_PLAYLISTS_KEY, JSONArray())
+    val roster = index.getJSONArray(PLAYLIST_INDEX_PLAYLISTS_KEY)
+    for (position in 0 until playlists.length()) {
+        val playlist = playlists.optJSONObject(position) ?: continue
+        val id = playlist.optString(STORED_PLAYLIST_ID_KEY).trim()
+        if (id.isBlank()) continue
+        roster.put(
+            JSONObject()
+                .put(PLAYLIST_INDEX_ID_KEY, id)
+                .put(PLAYLIST_INDEX_FILE_KEY, playlistFileName(id))
         )
-        .put(
-            PLAYLIST_INDEX_PLAYLISTS_KEY,
-            JSONArray().apply {
-                state.playlists.forEach { playlist ->
-                    put(
-                        JSONObject()
-                            .put(PLAYLIST_INDEX_ID_KEY, playlist.id)
-                            .put(PLAYLIST_INDEX_FILE_KEY, playlistFileName(playlist.id))
-                    )
-                }
-            }
-        )
-        .toString()
+    }
+    return index.toString()
 }
 
 private fun decodeIndexedPlaylistLibraryState(
@@ -951,39 +971,38 @@ private fun decodeIndexedPlaylistLibraryState(
 ): PlaylistLibraryState {
     return runCatching {
         val root = JSONObject(raw)
-        val folders = root.optJSONArray(PLAYLIST_LIBRARY_FOLDERS_KEY)
-            ?.let(::readPlaylistFolders)
-            .orEmpty()
         val roster = root.optJSONArray(PLAYLIST_INDEX_PLAYLISTS_KEY)
-        val playlists = mutableListOf<StoredPlaylist>()
+        val fileNames = JSONArray()
+        val fileTexts = JSONArray()
         if (roster != null) {
             for (index in 0 until roster.length()) {
                 val item = roster.optJSONObject(index) ?: continue
                 val id = item.optString(PLAYLIST_INDEX_ID_KEY).trim()
                 val fileName = item.optString(PLAYLIST_INDEX_FILE_KEY).trim()
                 if (id.isBlank() || fileName.isBlank()) continue
-                loadStoredPlaylistFile(File(dir, fileName))?.let { playlist ->
-                    playlists += if (playlist.id != id) playlist.copy(id = id) else playlist
-                }
+                fileNames.put(fileName)
+                fileTexts.put(
+                    firstParsableJson(
+                        readCandidateTexts(File(dir, fileName)),
+                        isObject = true
+                    )
+                )
             }
         }
-        val favorites = firstParsableJson(
+        val favoritesRaw = firstParsableJson(
             readCandidateTexts(File(configDir, PLAYLIST_FAVORITES_FILE_NAME)),
             isObject = false
-        )?.let(::decodePlaylistTrackEntries).orEmpty()
-        PlaylistLibraryState(
-            favorites = favorites,
-            playlists = playlists,
-            folders = folders
         )
+        val canonical = SiliconCoreBridge.playlistParseIndex(
+            indexRaw = raw,
+            favoritesRaw = favoritesRaw,
+            fileNamesJson = fileNames.toString(),
+            fileTextsJson = fileTexts.toString()
+        )
+        decodeCanonicalLibraryState(canonical)
     }.getOrElse {
         emptyPlaylistLibraryState()
     }
-}
-
-private fun loadStoredPlaylistFile(file: File): StoredPlaylist? {
-    val raw = firstParsableJson(readCandidateTexts(file), isObject = true) ?: return null
-    return readStoredPlaylistFromJson(raw)
 }
 
 internal fun deletePlaylistFolder(

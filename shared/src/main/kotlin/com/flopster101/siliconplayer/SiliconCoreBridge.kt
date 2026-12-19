@@ -100,4 +100,26 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun playbackResolveAdjacentIndex(currentIndex: Int, offset: Int, size: Int, wrap: Boolean): Int
-}
+
+    @JvmStatic
+    external fun playlistParseLibraryStateJson(raw: String?): String
+
+    @JvmStatic
+    external fun playlistParseEntriesJson(raw: String?): String
+
+    @JvmStatic
+    external fun playlistParseStoredJson(raw: String?): String
+
+    @JvmStatic
+    external fun playlistParseIndex(
+        indexRaw: String?,
+        favoritesRaw: String?,
+        fileNamesJson: String,
+        fileTextsJson: String
+    ): String
+
+    @JvmStatic
+    external fun playlistSortEntriesJson(entriesJson: String, sortMode: String): String
+
+    @JvmStatic
+    external fun playlistSortPlaylistsJson(playlistsJson: String, sortMode: String): String

@@ -629,3 +629,109 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_play
     }))
     .unwrap_or(i32::MIN)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistParseLibraryStateJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playlists::parse_library_state_json(raw.as_deref()).to_string()
+    }))
+    .unwrap_or_else(|_| r#"{"favorites":[],"playlists":[],"folders":[]}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistParseEntriesJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playlists::parse_playlist_entries_json(raw.as_deref()).to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistParseStoredJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playlists::parse_stored_playlist_json(raw.as_deref())
+            .map(|value| value.to_string())
+            .unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistParseIndex<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    index_raw: JString<'local>,
+    favorites_raw: JString<'local>,
+    file_names_json: JString<'local>,
+    file_texts_json: JString<'local>,
+) -> jstring {
+    let index_raw = jstring_arg(&mut env, &index_raw);
+    let favorites_raw = jstring_arg(&mut env, &favorites_raw);
+    let names_raw = jstring_arg(&mut env, &file_names_json).unwrap_or_else(|| "[]".to_string());
+    let texts_raw = jstring_arg(&mut env, &file_texts_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let names: Vec<String> = serde_json::from_str(&names_raw).unwrap_or_default();
+        let texts: Vec<Option<String>> = serde_json::from_str(&texts_raw).unwrap_or_default();
+        let files: Vec<(String, Option<String>)> = names.into_iter().zip(texts).collect();
+        silicon_core::playlists::parse_library_index(
+            index_raw.as_deref(),
+            favorites_raw.as_deref(),
+            &files,
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| r#"{"favorites":[],"playlists":[],"folders":[]}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistSortEntriesJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    entries_json: JString<'local>,
+    sort_mode: JString<'local>,
+) -> jstring {
+    let entries = jstring_arg(&mut env, &entries_json).unwrap_or_else(|| "[]".to_string());
+    let mode = jstring_arg(&mut env, &sort_mode).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let parsed = serde_json::from_str::<serde_json::Value>(&entries).unwrap_or(serde_json::json!([]));
+        silicon_core::playlists::sort_entries_by_mode(&parsed, &mode).to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistSortPlaylistsJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    playlists_json: JString<'local>,
+    sort_mode: JString<'local>,
+) -> jstring {
+    let playlists = jstring_arg(&mut env, &playlists_json).unwrap_or_else(|| "[]".to_string());
+    let mode = jstring_arg(&mut env, &sort_mode).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let parsed = serde_json::from_str::<serde_json::Value>(&playlists).unwrap_or(serde_json::json!([]));
+        silicon_core::playlists::sort_playlists_by_mode(&parsed, &mode).to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
