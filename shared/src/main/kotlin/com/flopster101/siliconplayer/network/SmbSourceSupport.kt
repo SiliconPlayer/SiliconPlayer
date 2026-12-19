@@ -52,9 +52,9 @@ private fun parseSmbSpecJson(raw: String): SmbSourceSpec? {
         SmbSourceSpec(
             host = json.optString("host"),
             share = json.optString("share"),
-            path = json.optString("path", "").ifBlank { null },
-            username = json.optString("username", "").ifBlank { null },
-            password = json.optString("password", "").ifBlank { null }
+            path = json.optNullableString("path"),
+            username = json.optNullableString("username"),
+            password = json.optNullableString("password")
         )
     }.getOrNull()
 }

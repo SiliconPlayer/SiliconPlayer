@@ -114,11 +114,11 @@ private fun readNetworkNodesFromJson(array: JSONArray): List<NetworkNode> {
                 }
                 val smbSpec = if (sourceKind == NetworkSourceKind.Smb) {
                     buildSmbSourceSpec(
-                        host = objectValue.optString("smbHost", "").trim(),
-                        share = objectValue.optString("smbShare", "").trim(),
-                        path = objectValue.optString("smbPath", "").trim().ifBlank { null },
-                        username = objectValue.optString("smbUsername", "").trim().ifBlank { null },
-                        password = objectValue.optString("smbPassword", "").trim().ifBlank { null }
+                        host = objectValue.optNullableString("smbHost").orEmpty().trim(),
+                        share = objectValue.optNullableString("smbShare").orEmpty().trim(),
+                        path = objectValue.optNullableString("smbPath")?.trim(),
+                        username = objectValue.optNullableString("smbUsername")?.trim(),
+                        password = objectValue.optNullableString("smbPassword")?.trim()
                     )?.also { spec ->
                         if (!spec.username.isNullOrBlank() || !spec.password.isNullOrBlank()) {
                             NetworkCredentialStore.remember(spec)
@@ -144,11 +144,11 @@ private fun readNetworkNodesFromJson(array: JSONArray): List<NetworkNode> {
                     smbPath = smbSpec?.path,
                     smbUsername = null,
                     smbPassword = null,
-                    httpRootPath = objectValue.optString("httpRootPath", "").ifBlank { null },
-                    smbDiscoveredHostName = objectValue.optString("smbDiscoveredHostName", "").ifBlank { null },
-                    httpDiscoveredSiteName = objectValue.optString("httpDiscoveredSiteName", "").ifBlank { null },
-                    metadataTitle = objectValue.optString("metadataTitle", "").ifBlank { null },
-                    metadataArtist = objectValue.optString("metadataArtist", "").ifBlank { null }
+                    httpRootPath = objectValue.optNullableString("httpRootPath"),
+                    smbDiscoveredHostName = objectValue.optNullableString("smbDiscoveredHostName"),
+                    httpDiscoveredSiteName = objectValue.optNullableString("httpDiscoveredSiteName"),
+                    metadataTitle = objectValue.optNullableString("metadataTitle"),
+                    metadataArtist = objectValue.optNullableString("metadataArtist")
                 )
             }
         }

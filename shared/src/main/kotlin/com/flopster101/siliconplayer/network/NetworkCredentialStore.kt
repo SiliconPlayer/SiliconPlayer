@@ -60,9 +60,9 @@ internal object NetworkCredentialStore {
             spec.copy(
                 host = json.optString("host", spec.host),
                 share = json.optString("share", spec.share),
-                path = json.optString("path", "").ifBlank { null },
-                username = json.optString("username", "").ifBlank { null },
-                password = json.optString("password", "").ifBlank { null }
+                path = json.optNullableString("path"),
+                username = json.optNullableString("username"),
+                password = json.optNullableString("password")
             )
         }.getOrElse { spec }
     }
@@ -79,9 +79,9 @@ internal object NetworkCredentialStore {
                 host = json.optString("host", spec.host),
                 port = json.optInt("port", -1).takeIf { it > 0 },
                 path = json.optString("path", spec.path),
-                query = json.optString("query", "").ifBlank { null },
-                username = json.optString("username", "").ifBlank { null },
-                password = json.optString("password", "").ifBlank { null }
+                query = json.optNullableString("query"),
+                username = json.optNullableString("username"),
+                password = json.optNullableString("password")
             )
         }.getOrElse { spec }
     }

@@ -169,16 +169,16 @@ pub fn decode_network_nodes(raw: Option<&str>) -> Value {
                     "title": title,
                     "source": normalized_source,
                     "sourceKind": if source_kind == NetworkSourceKind::Smb { "smb" } else { "generic" },
-                    "smbHost": smb_spec.as_ref().map(|spec| spec.host.clone()),
-                    "smbShare": smb_spec.as_ref().map(|spec| spec.share.clone()),
-                    "smbPath": smb_spec.as_ref().and_then(|spec| spec.path.clone()),
-                    "smbUsername": Value::Null,
-                    "smbPassword": Value::Null,
-                    "httpRootPath": http_root_path,
-                    "smbDiscoveredHostName": smb_discovered_host_name,
-                    "httpDiscoveredSiteName": http_discovered_site_name,
-                    "metadataTitle": metadata_title,
-                    "metadataArtist": metadata_artist,
+                    "smbHost": smb_spec.as_ref().map(|spec| spec.host.clone()).unwrap_or_default(),
+                    "smbShare": smb_spec.as_ref().map(|spec| spec.share.clone()).unwrap_or_default(),
+                    "smbPath": smb_spec.as_ref().and_then(|spec| spec.path.clone()).unwrap_or_default(),
+                    "smbUsername": "",
+                    "smbPassword": "",
+                    "httpRootPath": http_root_path.unwrap_or_default(),
+                    "smbDiscoveredHostName": smb_discovered_host_name.unwrap_or_default(),
+                    "httpDiscoveredSiteName": http_discovered_site_name.unwrap_or_default(),
+                    "metadataTitle": metadata_title.unwrap_or_default(),
+                    "metadataArtist": metadata_artist.unwrap_or_default(),
                 }));
             }
             _ => {}
@@ -652,5 +652,60 @@ pub fn http_root_directory(node: &Value) -> Option<String> {
     match resolve_node_http_root_path(node) {
         Value::String(text) => Some(text),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_emits_empty_strings_for_missing_optional_fields() {
+        let decoded = decode_network_nodes(Some(
+            r#"[{"id":1,"parentId":-1,"type":"remote_source","title":"Music","source":"smb://nas/music"}]"#,
+        ));
+        let node = &decoded[0];
+        assert_eq!(node["sourceKind"], "smb");
+        assert_eq!(node["source"], "smb://nas/music");
+        for key in [
+            "smbHost",
+            "smbShare",
+            "smbPath",
+            "smbUsername",
+            "smbPassword",
+            "httpRootPath",
+            "smbDiscoveredHostName",
+            "httpDiscoveredSiteName",
+            "metadataTitle",
+            "metadataArtist",
+        ] {
+            assert!(
+                node.get(key).map(Value::is_string).unwrap_or(false),
+                "{key} must be a string, got {:?}",
+                node.get(key)
+            );
+        }
+    }
+
+    #[test]
+    fn display_title_prefers_explicit_title_over_auto_name() {
+        let node = serde_json::json!({
+            "type": "remote_source",
+            "title": "Music",
+            "source": "smb://nas/music/song.mod",
+            "sourceKind": "smb",
+            "smbHost": "nas",
+            "smbShare": "music",
+        });
+        assert_eq!(resolve_node_display_title(&node), "Music");
+        let auto = serde_json::json!({
+            "type": "remote_source",
+            "title": "nas/music",
+            "source": "smb://nas/music",
+            "sourceKind": "smb",
+            "smbHost": "nas",
+            "smbShare": "music",
+        });
+        assert_eq!(resolve_node_display_title(&auto), "nas/music");
     }
 }

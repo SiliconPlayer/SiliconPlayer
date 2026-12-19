@@ -15,6 +15,11 @@ internal data class HttpSourceSpec(
     val password: String?
 )
 
+internal fun JSONObject.optNullableString(key: String): String? {
+    if (!has(key) || isNull(key)) return null
+    return optString(key, "").ifBlank { null }
+}
+
 internal fun httpSpecToJson(spec: HttpSourceSpec): String {
     return JSONObject()
         .put("scheme", spec.scheme)
@@ -36,9 +41,9 @@ private fun parseHttpSpecJson(raw: String): HttpSourceSpec? {
             host = json.optString("host"),
             port = json.optInt("port", -1).takeIf { it > 0 },
             path = json.optString("path", "/"),
-            query = json.optString("query", "").ifBlank { null },
-            username = json.optString("username", "").ifBlank { null },
-            password = json.optString("password", "").ifBlank { null }
+            query = json.optNullableString("query"),
+            username = json.optNullableString("username"),
+            password = json.optNullableString("password")
         )
     }.getOrNull()
 }
