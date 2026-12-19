@@ -6,6 +6,24 @@ import org.junit.Test
 class SmbDisplayResolutionTest {
 
     @Test
+    fun legacyNullCredentialsAreRemovedFromSmbRequests() {
+        val spec = parseSmbSourceSpecFromInput("smb://null:null@nas/music/song.mod")!!
+        assertEquals(null, spec.username)
+        assertEquals(null, spec.password)
+        assertEquals("smb://nas/music/song.mod", buildSmbRequestUri(spec))
+        val json = """{"host":"nas","share":"music","path":"song.mod","username":null,"password":null}"""
+        assertEquals("smb://nas/music/song.mod", SiliconCoreBridge.sourceBuildSmbRequestUri(json))
+        val decoded = org.json.JSONObject(SiliconCoreBridge.sourceParseSmbJson("smb://nas/music"))
+        assertEquals("", decoded.getString("username"))
+        assertEquals("", decoded.getString("password"))
+        val applied = org.json.JSONObject(SiliconCoreBridge.credentialsApplySmb(
+            SiliconCoreBridge.credentialsDecodeJson(null), json
+        ))
+        assertEquals("", applied.getString("username"))
+        assertEquals("", applied.getString("password"))
+    }
+
+    @Test
     fun resolveSmbDisplayHost_usesDiscoveredHostNameWhenAvailable() {
         val nodes = listOf(
             NetworkNode(

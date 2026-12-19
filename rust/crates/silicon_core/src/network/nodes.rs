@@ -140,6 +140,20 @@ pub fn decode_network_nodes(raw: Option<&str>) -> Value {
                         Some(password.as_str()),
                     )
                     .or_else(|| parse_smb_source_spec(&source))
+                    .map(|mut spec| {
+                        if let Some(embedded) = parse_smb_source_spec(&source)
+                            .filter(|embedded| embedded.host.eq_ignore_ascii_case(&spec.host) && embedded.share == spec.share)
+                        {
+                            let stored = super::credentials::StoredCredential {
+                                username: embedded.username,
+                                password: embedded.password,
+                            };
+                            (spec.username, spec.password) = super::credentials::merge_credentials(
+                                spec.username.as_deref(), spec.password.as_deref(), Some(&stored),
+                            );
+                        }
+                        spec
+                    })
                 } else {
                     None
                 };
@@ -172,8 +186,8 @@ pub fn decode_network_nodes(raw: Option<&str>) -> Value {
                     "smbHost": smb_spec.as_ref().map(|spec| spec.host.clone()).unwrap_or_default(),
                     "smbShare": smb_spec.as_ref().map(|spec| spec.share.clone()).unwrap_or_default(),
                     "smbPath": smb_spec.as_ref().and_then(|spec| spec.path.clone()).unwrap_or_default(),
-                    "smbUsername": "",
-                    "smbPassword": "",
+                    "smbUsername": smb_spec.as_ref().and_then(|spec| spec.username.clone()).unwrap_or_default(),
+                    "smbPassword": smb_spec.as_ref().and_then(|spec| spec.password.clone()).unwrap_or_default(),
                     "httpRootPath": http_root_path.unwrap_or_default(),
                     "smbDiscoveredHostName": smb_discovered_host_name.unwrap_or_default(),
                     "httpDiscoveredSiteName": http_discovered_site_name.unwrap_or_default(),
@@ -685,6 +699,19 @@ mod tests {
                 node.get(key)
             );
         }
+    }
+
+    #[test]
+    fn decode_exposes_legacy_smb_credentials_for_migration() {
+        let decoded = decode_network_nodes(Some(
+            r#"[{"id":1,"type":"remote_source","source":"smb://user:secret@nas/music","smbHost":"nas","smbShare":"music","smbUsername":null,"smbPassword":null}]"#,
+        ));
+        assert_eq!(decoded[0]["source"], "smb://nas/music");
+        assert_eq!(decoded[0]["smbUsername"], "user");
+        assert_eq!(decoded[0]["smbPassword"], "secret");
+        let encoded = encode_network_nodes(&decoded);
+        assert_eq!(encoded[0]["smbUsername"], "");
+        assert_eq!(encoded[0]["smbPassword"], "");
     }
 
     #[test]

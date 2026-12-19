@@ -7,6 +7,7 @@ use crate::source::{
     normalize_http_directory_path, parse_http_source_spec, parse_smb_source_spec, smb_exact_key,
     smb_host_key, HttpSourceSpec, SmbSourceSpec,
 };
+use crate::source::smb::is_legacy_null_credentials;
 use serde_json::{json, Value};
 
 pub const CREDENTIALS_STORE_VERSION: i64 = 1;
@@ -103,10 +104,12 @@ impl CredentialStoreModel {
                     .unwrap_or("")
                     .trim()
                     .to_ascii_lowercase();
-                let credential = normalize_credential(
-                    object.get("username").and_then(Value::as_str),
-                    object.get("password").and_then(Value::as_str),
-                );
+                let username = object.get("username").and_then(Value::as_str);
+                let password = object.get("password").and_then(Value::as_str);
+                if is_legacy_null_credentials(username, password) {
+                    continue;
+                }
+                let credential = normalize_credential(username, password);
                 if credential.is_empty() {
                     continue;
                 }
@@ -217,10 +220,12 @@ impl CredentialStoreModel {
         username: Option<&str>,
         password: Option<&str>,
     ) {
-        let credential = normalize_credential(
-            username.or(spec.username.as_deref()),
-            password.or(spec.password.as_deref()),
-        );
+        let username = username.or(spec.username.as_deref());
+        let password = password.or(spec.password.as_deref());
+        if is_legacy_null_credentials(username, password) {
+            return;
+        }
+        let credential = normalize_credential(username, password);
         let exact_key = smb_exact_key(spec);
         let host_key = smb_host_key(spec);
         if credential.is_empty() {
@@ -280,11 +285,11 @@ impl CredentialStoreModel {
         let host_key = smb_host_key(spec);
         let stored = map_get(&self.smb_keys, &exact_key)
             .or_else(|| map_get(&self.smb_keys, &host_key));
-        let (username, password) = merge_credentials(
-            spec.username.as_deref(),
-            spec.password.as_deref(),
-            stored,
-        );
+        let (username, password) = if is_legacy_null_credentials(spec.username.as_deref(), spec.password.as_deref()) {
+            merge_credentials(None, None, stored)
+        } else {
+            merge_credentials(spec.username.as_deref(), spec.password.as_deref(), stored)
+        };
         SmbSourceSpec {
             username,
             password,
@@ -479,6 +484,24 @@ pub fn parse_credentialed_input_specs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_null_pair_does_not_override_saved_smb_credentials() {
+        let mut store = CredentialStoreModel::from_json(Some(
+            r#"{"version":1,"smb":[{"host":"nas","share":"music","username":"null","password":"null"},{"host":"nas","share":"","username":"user","password":"secret"}]}"#,
+        ));
+        let source = parse_smb_source_spec("smb://null:null@nas/music/song.mod").unwrap();
+        assert!(source.username.is_none());
+        assert!(source.password.is_none());
+        store.remember_smb(&source, Some("null"), Some("null"));
+        let applied = resolve_credentialed_smb_spec(&mut store, "smb://null:null@nas/music/song.mod", None).unwrap();
+        assert_eq!(applied.username.as_deref(), Some("user"));
+        assert_eq!(applied.password.as_deref(), Some("secret"));
+        let guest = CredentialStoreModel::default().apply_smb(&source);
+        assert_eq!(crate::source::build_smb_request_uri(&guest), "smb://nas/music/song.mod");
+        let valid = parse_smb_source_spec("smb://user:null@nas/music/song.mod").unwrap();
+        assert_eq!(valid.password.as_deref(), Some("null"));
+    }
 
     #[test]
     fn roundtrips_credentials_and_scopes() {

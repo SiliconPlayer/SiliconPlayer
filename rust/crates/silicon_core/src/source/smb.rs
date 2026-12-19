@@ -19,6 +19,10 @@ fn trim_to_option(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+pub(crate) fn is_legacy_null_credentials(username: Option<&str>, password: Option<&str>) -> bool {
+    username.map(str::trim) == Some("null") && password.map(str::trim) == Some("null")
+}
+
 pub fn normalize_smb_path_for_share(raw: Option<&str>) -> Option<String> {
     let text = raw?;
     if text.trim().is_empty() {
@@ -55,12 +59,17 @@ pub fn build_smb_source_spec(
     } else {
         normalize_smb_path_for_share(path)
     };
+    let (username, password) = if is_legacy_null_credentials(username, password) {
+        (None, None)
+    } else {
+        (trim_to_option(username), trim_to_option(password))
+    };
     Some(SmbSourceSpec {
         host: normalized_host,
         share: normalized_share,
         path: normalized_path,
-        username: trim_to_option(username),
-        password: trim_to_option(password),
+        username,
+        password,
     })
 }
 
@@ -150,8 +159,11 @@ fn authority_host(host: &str) -> String {
 }
 
 fn build_smb_uri(spec: &SmbSourceSpec, include_password: bool) -> String {
-    let username = trim_to_option(spec.username.as_deref());
-    let password = trim_to_option(spec.password.as_deref());
+    let (username, password) = if is_legacy_null_credentials(spec.username.as_deref(), spec.password.as_deref()) {
+        (None, None)
+    } else {
+        (trim_to_option(spec.username.as_deref()), trim_to_option(spec.password.as_deref()))
+    };
     let encoded_user_info = username.map(|user| {
         let mut out = safe_uri_encode(&user);
         if include_password {

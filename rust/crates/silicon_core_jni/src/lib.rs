@@ -998,9 +998,9 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sour
         serde_json::json!({
             "host": spec.host,
             "share": spec.share,
-            "path": spec.path,
-            "username": spec.username,
-            "password": spec.password,
+            "path": spec.path.unwrap_or_default(),
+            "username": spec.username.unwrap_or_default(),
+            "password": spec.password.unwrap_or_default(),
         })
         .to_string()
     }))
@@ -1304,9 +1304,9 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_cred
         serde_json::json!({
             "host": applied.host,
             "share": applied.share,
-            "path": applied.path,
-            "username": applied.username,
-            "password": applied.password,
+            "path": applied.path.unwrap_or_default(),
+            "username": applied.username.unwrap_or_default(),
+            "password": applied.password.unwrap_or_default(),
         })
         .to_string()
     }))
