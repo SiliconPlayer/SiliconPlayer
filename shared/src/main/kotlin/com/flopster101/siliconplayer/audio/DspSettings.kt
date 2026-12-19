@@ -3,6 +3,7 @@ package com.flopster101.siliconplayer.audio
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import com.flopster101.siliconplayer.platform.AppPreferences
 
 internal enum class DspSettingsNamespace {
@@ -24,28 +25,14 @@ internal data class DspSettings(
     val bitCrushBits: Int
 )
 
-internal fun normalizeBassDepthPref(value: Int): Int {
-    return if (value in 0..4) {
-        value
-    } else {
-        (8 - value.coerceIn(4, 8)).coerceIn(0, 4)
-    }
-}
+internal fun normalizeBassDepthPref(value: Int): Int =
+    SiliconCoreBridge.effectsNormalizeDsp("bass_depth", value)
 
-internal fun normalizeBassRangePref(value: Int): Int {
-    return if (value in 0..4) {
-        value
-    } else {
-        (4 - ((value.coerceIn(5, 21) - 1) / 5)).coerceIn(0, 4)
-    }
-}
+internal fun normalizeBassRangePref(value: Int): Int =
+    SiliconCoreBridge.effectsNormalizeDsp("bass_range", value)
 
-internal fun normalizeSurroundDelayMsPref(value: Int): Int {
-    if (value in 5..45 && value % 5 == 0) return value
-    val clamped = value.coerceIn(5, 45)
-    val step = ((clamped - 5) + 2) / 5
-    return 5 + (step * 5)
-}
+internal fun normalizeSurroundDelayMsPref(value: Int): Int =
+    SiliconCoreBridge.effectsNormalizeDsp("surround_delay_ms", value)
 
 internal fun defaultDspSettings(): DspSettings {
     return DspSettings(

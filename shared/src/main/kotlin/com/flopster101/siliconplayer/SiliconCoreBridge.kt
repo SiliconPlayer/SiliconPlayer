@@ -279,5 +279,41 @@ object SiliconCoreBridge {
     external fun portingAudioResetKeys(coresJson: String, allKeysJson: String): String
 
     @JvmStatic
+    external fun effectsParseDescriptorsJson(json: String): String
+
+    @JvmStatic
+    external fun effectsDefaultDescriptorsJson(): String
+
+    @JvmStatic
+    external fun effectsChainFromJson(json: String): String
+
+    @JvmStatic
+    external fun effectsSynthesizeChainFromLegacy(settingsJson: String, forceMono: Boolean): String
+
+    @JvmStatic
+    external fun effectsNormalizeDsp(field: String, value: Int): Int
+
+    @JvmStatic
+    external fun effectsSpatializerFromJson(json: String): String
+
+    @JvmStatic
+    external fun effectsSpatializerWithPreset(json: String, preset: String): String
+
+    @JvmStatic
+    external fun effectsSpatializerToJson(json: String): String
+
+    @JvmStatic
+    external fun corePrefsPlanPush(key: String, valueJson: String, extra: String): String
+
+    @JvmStatic
+    external fun corePrefsUnknownDurationTargets(): String
+
+    @JvmStatic
+    external fun corePrefsVgmChipKeys(): String
+
+    @JvmStatic
+    external fun corePrefsValueSpec(key: String): String
+
+    @JvmStatic
     external fun portingParseDocument(text: String): String
 }

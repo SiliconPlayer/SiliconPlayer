@@ -1584,3 +1584,272 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_port
     .unwrap_or_else(|_| "{\"ok\":false}".to_string());
     new_jstring(&mut env, &result)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_effectsParseDescriptorsJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    json_text: JString<'local>,
+) -> jstring {
+    let text = jstring_arg(&mut env, &json_text).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let descriptors = silicon_core::effects::parse_descriptors_json(Some(&text));
+        serde_json::Value::Array(
+            descriptors
+                .iter()
+                .map(silicon_core::effects::descriptors::descriptor_to_json)
+                .collect(),
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_effectsDefaultDescriptorsJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let descriptors = silicon_core::effects::default_descriptors();
+        serde_json::Value::Array(
+            descriptors
+                .iter()
+                .map(silicon_core::effects::descriptors::descriptor_to_json)
+                .collect(),
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_effectsChainFromJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    json_text: JString<'local>,
+) -> jstring {
+    let text = jstring_arg(&mut env, &json_text).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::effects::EffectChain::from_json(Some(&text)).to_json()
+    }))
+    .unwrap_or_else(|_| silicon_core::effects::EffectChain::default().to_json());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_effectsSynthesizeChainFromLegacy<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    settings_json: JString<'local>,
+    force_mono: jboolean,
+) -> jstring {
+    let text = jstring_arg(&mut env, &settings_json).unwrap_or_default();
+    let force_mono = force_mono == JNI_TRUE;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return silicon_core::effects::EffectChain::default().to_json();
+        };
+        let Some(obj) = value.as_object() else {
+            return silicon_core::effects::EffectChain::default().to_json();
+        };
+        let settings = dsp_settings_from_obj(obj);
+        silicon_core::effects::synthesize_chain_from_legacy(&settings, force_mono).to_json()
+    }))
+    .unwrap_or_else(|_| silicon_core::effects::EffectChain::default().to_json());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_effectsNormalizeDsp<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    field: JString<'local>,
+    value: jint,
+) -> jint {
+    let field = jstring_arg(&mut env, &field).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| match field.as_str() {
+        "bass_depth" => silicon_core::effects::normalize_bass_depth(value),
+        "bass_range" => silicon_core::effects::normalize_bass_range(value),
+        "surround_delay_ms" => silicon_core::effects::normalize_surround_delay_ms(value),
+        _ => value,
+    }))
+    .unwrap_or(value)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_effectsSpatializerFromJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    json_text: JString<'local>,
+) -> jstring {
+    let text = jstring_arg(&mut env, &json_text).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::effects::SpatializerConfig::from_json(Some(&text)).to_json()
+    }))
+    .unwrap_or_else(|_| silicon_core::effects::SpatializerConfig::default().to_json());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_effectsSpatializerWithPreset<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    json_text: JString<'local>,
+    preset: JString<'local>,
+) -> jstring {
+    let (text, preset) = (
+        jstring_arg(&mut env, &json_text).unwrap_or_default(),
+        jstring_arg(&mut env, &preset).unwrap_or_default(),
+    );
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let config = silicon_core::effects::SpatializerConfig::from_json(Some(&text));
+        let preset = silicon_core::effects::spatializer::SpatializerPreset::from_id(Some(&preset));
+        config.with_preset(preset).to_json()
+    }))
+    .unwrap_or_else(|_| silicon_core::effects::SpatializerConfig::default().to_json());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_effectsSpatializerToJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_json: JString<'local>,
+) -> jstring {
+    let text = jstring_arg(&mut env, &config_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::effects::SpatializerConfig::from_json(Some(&text)).to_json()
+    }))
+    .unwrap_or_else(|_| silicon_core::effects::SpatializerConfig::default().to_json());
+    new_jstring(&mut env, &result)
+}
+
+/// Shared responder: the number of JSON fields read must match what Kotlin
+/// sends. Keeps the defaults of DspSettings in one place (Rust).
+fn dsp_settings_from_obj(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> silicon_core::effects::DspSettings {
+    let defaults = silicon_core::effects::DspSettings::default();
+    let bool_of = |key: &str, default: bool| match obj.get(key) {
+        Some(serde_json::Value::Bool(b)) => *b,
+        _ => default,
+    };
+    let int_of = |key: &str, default: i32| match obj.get(key) {
+        Some(serde_json::Value::Number(n)) => n.as_i64().map(|v| v as i32).unwrap_or(default),
+        Some(serde_json::Value::Bool(b)) => {
+            if *b {
+                1
+            } else {
+                0
+            }
+        }
+        _ => default,
+    };
+    silicon_core::effects::DspSettings {
+        bass_enabled: bool_of("bassEnabled", defaults.bass_enabled),
+        bass_depth: int_of("bassDepth", defaults.bass_depth),
+        bass_range: int_of("bassRange", defaults.bass_range),
+        surround_enabled: bool_of("surroundEnabled", defaults.surround_enabled),
+        surround_depth: int_of("surroundDepth", defaults.surround_depth),
+        surround_delay_ms: int_of("surroundDelayMs", defaults.surround_delay_ms),
+        reverb_enabled: bool_of("reverbEnabled", defaults.reverb_enabled),
+        reverb_depth: int_of("reverbDepth", defaults.reverb_depth),
+        reverb_preset: int_of("reverbPreset", defaults.reverb_preset),
+        bitcrush_enabled: bool_of("bitCrushEnabled", defaults.bitcrush_enabled),
+        bitcrush_bits: int_of("bitCrushBits", defaults.bitcrush_bits),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_corePrefsPlanPush<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    key: JString<'local>,
+    value_json: JString<'local>,
+    extra: JString<'local>,
+) -> jstring {
+    let key = jstring_arg(&mut env, &key).unwrap_or_default();
+    let value = jstring_arg(&mut env, &value_json).unwrap_or_default();
+    let extra = jstring_arg(&mut env, &extra).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let value: serde_json::Value =
+            serde_json::from_str(&value).unwrap_or(serde_json::Value::Null);
+        let extra = if extra.is_empty() { None } else { Some(extra.as_str()) };
+        silicon_core::core_prefs::plan_core_push(&key, &value, extra).to_json()
+    }))
+    .unwrap_or_else(|_| "{\"kind\":\"none\"}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_corePrefsUnknownDurationTargets<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let targets = [
+            (silicon_core::core_prefs::DECODER_GAME_MUSIC_EMU, "gme.unknown_duration_seconds"),
+            (
+                silicon_core::core_prefs::DECODER_LIB_SID_PLAY_FP,
+                "sidplayfp.unknown_duration_seconds",
+            ),
+            (silicon_core::core_prefs::DECODER_C_RSID, "crsid.unknown_duration_seconds"),
+            (silicon_core::core_prefs::DECODER_UADE, "uade.unknown_duration_seconds"),
+        ];
+        serde_json::Value::Array(
+            targets
+                .iter()
+                .map(|(core, option)| serde_json::json!({"core": core, "option": option}))
+                .collect(),
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_corePrefsVgmChipKeys<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let keys = [
+            "SN76496", "YM2151", "YM2413", "YM2612", "YM2203", "YM2608", "YM2610", "YM3812",
+            "YMF262", "AY8910", "NES_APU", "qsound", "saa1099", "c6280",
+        ];
+        serde_json::Value::Array(
+            keys.iter()
+                .map(|key| {
+                    serde_json::json!({
+                        "key": key,
+                        "default": silicon_core::core_prefs::vgm_chip_default(key),
+                    })
+                })
+                .collect(),
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_corePrefsValueSpec<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    key: JString<'local>,
+) -> jstring {
+    let key = jstring_arg(&mut env, &key).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        match silicon_core::core_prefs::core_pref_value_spec(&key) {
+            Some((tag, default)) => serde_json::json!({"t": tag, "default": default}).to_string(),
+            None => "null".to_string(),
+        }
+    }))
+    .unwrap_or_else(|_| "null".to_string());
+    new_jstring(&mut env, &result)
+}

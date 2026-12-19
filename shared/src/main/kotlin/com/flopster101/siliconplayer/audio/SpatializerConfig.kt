@@ -3,6 +3,7 @@ package com.flopster101.siliconplayer.audio
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import com.flopster101.siliconplayer.matchesDecoderName
 import com.flopster101.siliconplayer.platform.AppPreferences
 import org.json.JSONObject
@@ -87,88 +88,19 @@ data class SpatializerConfig(
         .put("customSofaPath", customSofaPath)
         .toString()
 
-    fun withPreset(preset: SpatializerPreset): SpatializerConfig {
-        val defaults = SpatializerConfig()
-        return when (preset) {
-            SpatializerPreset.Custom -> copy(preset = preset)
-            SpatializerPreset.Neutral -> copy(
-                bassGainDb = 0f,
-                trebleGainDb = 0f,
-                surroundTrebleGainDb = 0f,
-                centerGainDb = 0f,
-                surroundGainDb = 0f,
-                heightGainDb = 0f,
-                wideSurround = false,
-                frontAmbience = false,
-                virtualizerWidth = 1f,
-                frontDiffuse = false,
-                compressorMode = 0,
-                preset = preset,
+    fun withPreset(preset: SpatializerPreset): SpatializerConfig =
+        fromJson(
+            SiliconCoreBridge.effectsSpatializerWithPreset(
+                SiliconCoreBridge.effectsSpatializerToJson(toJson()),
+                preset.id
             )
-            SpatializerPreset.Music -> copy(
-                bassGainDb = 1f,
-                trebleGainDb = 1f,
-                surroundTrebleGainDb = -1.5f,
-                centerGainDb = -0.5f,
-                surroundGainDb = 0.5f,
-                heightGainDb = defaults.heightGainDb,
-                wideSurround = false,
-                frontAmbience = false,
-                virtualizerWidth = 1.2f,
-                frontDiffuse = true,
-                compressorMode = 1,
-                preset = preset,
-            )
-            SpatializerPreset.Wide -> copy(
-                bassGainDb = 0f,
-                trebleGainDb = 0f,
-                surroundTrebleGainDb = -3f,
-                centerGainDb = -1.5f,
-                surroundGainDb = 1.5f,
-                heightGainDb = defaults.heightGainDb,
-                wideSurround = true,
-                frontAmbience = true,
-                virtualizerWidth = 1.35f,
-                frontDiffuse = false,
-                compressorMode = 1,
-                preset = preset,
-            )
-            SpatializerPreset.Atmosphere -> copy(
-                bassGainDb = 0f,
-                trebleGainDb = 0.5f,
-                surroundTrebleGainDb = -3f,
-                centerGainDb = -1.5f,
-                surroundGainDb = 1.5f,
-                heightGainDb = defaults.heightGainDb,
-                wideSurround = true,
-                frontAmbience = true,
-                virtualizerWidth = 1.5f,
-                frontDiffuse = true,
-                compressorMode = 2,
-                preset = preset,
-            )
-            SpatializerPreset.Cinema -> copy(
-                bassGainDb = 1.5f,
-                trebleGainDb = 1f,
-                surroundTrebleGainDb = -2.5f,
-                centerGainDb = -1f,
-                surroundGainDb = 2.5f,
-                heightGainDb = 1f,
-                wideSurround = true,
-                frontAmbience = true,
-                virtualizerWidth = 1.75f,
-                frontDiffuse = true,
-                compressorMode = 2,
-                preset = preset,
-            )
-        }
-    }
+        )
 
     companion object {
         fun fromJson(json: String?): SpatializerConfig {
             if (json.isNullOrBlank()) return SpatializerConfig()
             val root = try {
-                JSONObject(json)
+                JSONObject(SiliconCoreBridge.effectsSpatializerFromJson(json))
             } catch (_: Exception) {
                 return SpatializerConfig()
             }

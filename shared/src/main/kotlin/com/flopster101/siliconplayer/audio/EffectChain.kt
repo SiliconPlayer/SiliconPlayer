@@ -2,6 +2,7 @@ package com.flopster101.siliconplayer.audio
 
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
@@ -64,256 +65,22 @@ internal data class EffectDescriptor(
     val params: List<EffectParamDescriptor> = emptyList()
 )
 
-// Fallback preset values, mirroring the engine's own preset table; the native
-// descriptor ships them, so only the offline path relies on this copy.
-internal val ChipgoodizerPresetValues: List<Map<String, Float>> = listOf(
-    // Commercial
-    mapOf(
-        "amount" to 0.85f,
-        "rubber" to 0.85f,
-        "punch" to 0.85f,
-        "air" to 0.70f,
-        "deharsh" to 0.50f,
-        "warmth" to 1f,
-        "width" to 0.60f,
-        "ambience" to 0.10f,
-        "drive" to 0f,
-        "ceiling" to -1.2f,
-        "xoverLow" to 220f,
-        "xoverHigh" to 3800f,
-        "phaseRotation" to 1f
-    ),
-    // Safe
-    mapOf(
-        "amount" to 0.85f,
-        "rubber" to 0.85f,
-        "punch" to 0.85f,
-        "air" to 0.70f,
-        "deharsh" to 0.50f,
-        "warmth" to 1f,
-        "width" to 0.60f,
-        "ambience" to 0.10f,
-        "drive" to 0f,
-        "ceiling" to -6.2f,
-        "xoverLow" to 220f,
-        "xoverHigh" to 3800f,
-        "phaseRotation" to 1f
-    ),
-    // Warm Chiptune
-    mapOf(
-        "amount" to 0.85f,
-        "rubber" to 0.90f,
-        "punch" to 0.70f,
-        "air" to 0.50f,
-        "deharsh" to 0.60f,
-        "warmth" to 1f,
-        "width" to 0.50f,
-        "ambience" to 0.12f,
-        "drive" to 0f,
-        "ceiling" to -1.5f,
-        "xoverLow" to 220f,
-        "xoverHigh" to 3800f,
-        "phaseRotation" to 1f
-    ),
-    // Punchy Club
-    mapOf(
-        "amount" to 0.95f,
-        "rubber" to 0.90f,
-        "punch" to 1f,
-        "air" to 0.85f,
-        "deharsh" to 0.40f,
-        "warmth" to 0.88f,
-        "width" to 0.75f,
-        "ambience" to 0.15f,
-        "drive" to 0.5f,
-        "ceiling" to -1f,
-        "xoverLow" to 220f,
-        "xoverHigh" to 3800f,
-        "phaseRotation" to 1f
-    )
-)
-
-internal val DefaultEffectDescriptors: List<EffectDescriptor> = listOf(
-    EffectDescriptor(
-        id = EffectNodeIds.CHIPGOODIZER,
-        displayName = "Chipgoodizer",
-        schemaVersion = 1,
-        supportsDryWet = false,
-        params = listOf(
-            EffectParamDescriptor(
-                id = "preset",
-                label = "Preset",
-                type = EffectParamType.Enum,
-                minValue = 0f,
-                // One extra option past the presets: "Custom".
-                maxValue = ChipgoodizerPresetValues.size.toFloat(),
-                defaultValue = 3f,
-                step = 1f,
-                enumCount = ChipgoodizerPresetValues.size + 1,
-                optionValues = ChipgoodizerPresetValues
-            ),
-            EffectParamDescriptor(id = "amount", label = "Blend", type = EffectParamType.Float, minValue = 0f, maxValue = 1f, defaultValue = 0.95f, step = 0.1f),
-            EffectParamDescriptor(id = "rubber", label = "Rubber", type = EffectParamType.Float, minValue = 0f, maxValue = 1f, defaultValue = 0.90f, step = 0.1f),
-            EffectParamDescriptor(id = "punch", label = "Punch", type = EffectParamType.Float, minValue = 0f, maxValue = 1f, defaultValue = 1f, step = 0.1f),
-            EffectParamDescriptor(id = "air", label = "Air", type = EffectParamType.Float, minValue = 0f, maxValue = 1f, defaultValue = 0.85f, step = 0.1f),
-            EffectParamDescriptor(id = "deharsh", label = "De-Harsh", type = EffectParamType.Float, minValue = 0f, maxValue = 1f, defaultValue = 0.40f, step = 0.1f),
-            EffectParamDescriptor(id = "warmth", label = "Warmth", type = EffectParamType.Float, minValue = 0f, maxValue = 1f, defaultValue = 0.88f, step = 0.1f),
-            EffectParamDescriptor(id = "width", label = "Width", type = EffectParamType.Float, minValue = 0f, maxValue = 1f, defaultValue = 0.75f, step = 0.1f),
-            EffectParamDescriptor(id = "ambience", label = "Ambience", type = EffectParamType.Float, minValue = 0f, maxValue = 0.30f, defaultValue = 0.15f, step = 0.1f),
-            EffectParamDescriptor(id = "drive", label = "Drive (dB)", type = EffectParamType.Float, minValue = -12f, maxValue = 12f, defaultValue = 0.5f, step = 0.1f),
-            EffectParamDescriptor(id = "ceiling", label = "Ceiling (dB)", type = EffectParamType.Float, minValue = -12f, maxValue = 0f, defaultValue = -1f, step = 0.1f),
-            EffectParamDescriptor(id = "xoverLow", label = "Low X-Over (Hz)", type = EffectParamType.Float, minValue = 120f, maxValue = 400f, defaultValue = 220f),
-            EffectParamDescriptor(id = "xoverHigh", label = "High X-Over (Hz)", type = EffectParamType.Float, minValue = 2500f, maxValue = 6000f, defaultValue = 3800f),
-            EffectParamDescriptor(id = "phaseRotation", label = "Kick Phase Rotation", type = EffectParamType.Bool, minValue = 0f, maxValue = 1f, defaultValue = 1f)
-        )
-    ),
-    EffectDescriptor(
-        id = EffectNodeIds.OPENMPT_BASS,
-        displayName = "OpenMPT Bass Expansion",
-        schemaVersion = 1,
-        supportsDryWet = false,
-        params = listOf(
-            EffectParamDescriptor(
-                id = "depth",
-                label = "Depth",
-                type = EffectParamType.Int,
-                minValue = 0f,
-                maxValue = 4f,
-                defaultValue = AppDefaults.AudioProcessing.Dsp.bassDepth.toFloat(),
-                step = 1f
-            ),
-            EffectParamDescriptor(
-                id = "range",
-                label = "Range",
-                type = EffectParamType.Int,
-                minValue = 0f,
-                maxValue = 4f,
-                defaultValue = AppDefaults.AudioProcessing.Dsp.bassRange.toFloat(),
-                step = 1f
-            )
-        )
-    ),
-    EffectDescriptor(
-        id = EffectNodeIds.OPENMPT_SURROUND,
-        displayName = "OpenMPT Surround",
-        schemaVersion = 1,
-        supportsDryWet = false,
-        params = listOf(
-            EffectParamDescriptor(
-                id = "depth",
-                label = "Depth",
-                type = EffectParamType.Int,
-                minValue = 1f,
-                maxValue = 16f,
-                defaultValue = AppDefaults.AudioProcessing.Dsp.surroundDepth.toFloat(),
-                step = 1f
-            ),
-            EffectParamDescriptor(
-                id = "delayMs",
-                label = "Delay (ms)",
-                type = EffectParamType.Int,
-                minValue = 5f,
-                maxValue = 45f,
-                defaultValue = AppDefaults.AudioProcessing.Dsp.surroundDelayMs.toFloat(),
-                step = 5f
-            )
-        )
-    ),
-    EffectDescriptor(
-        id = EffectNodeIds.OPENMPT_REVERB,
-        displayName = "OpenMPT Reverb",
-        schemaVersion = 1,
-        supportsDryWet = false,
-        params = listOf(
-            EffectParamDescriptor(
-                id = "depth",
-                label = "Depth",
-                type = EffectParamType.Int,
-                minValue = 1f,
-                maxValue = 16f,
-                defaultValue = AppDefaults.AudioProcessing.Dsp.reverbDepth.toFloat(),
-                step = 1f
-            ),
-            EffectParamDescriptor(
-                id = "preset",
-                label = "Preset",
-                type = EffectParamType.Enum,
-                minValue = 0f,
-                maxValue = 28f,
-                defaultValue = AppDefaults.AudioProcessing.Dsp.reverbPreset.toFloat(),
-                step = 1f,
-                enumCount = 29
-            )
-        )
-    ),
-    EffectDescriptor(
-        id = EffectNodeIds.OPENMPT_BITCRUSH,
-        displayName = "OpenMPT Bit Crush",
-        schemaVersion = 1,
-        supportsDryWet = false,
-        params = listOf(
-            EffectParamDescriptor(
-                id = "bits",
-                label = "Bit Depth",
-                type = EffectParamType.Int,
-                minValue = 1f,
-                maxValue = 24f,
-                defaultValue = AppDefaults.AudioProcessing.Dsp.bitCrushBits.toFloat(),
-                step = 1f
-            )
-        )
-    ),
-    EffectDescriptor(
-        id = EffectNodeIds.GAIN,
-        displayName = "Gain",
-        schemaVersion = 1,
-        supportsDryWet = false,
-        params = listOf(
-            EffectParamDescriptor(
-                id = "gainDb",
-                label = "Gain (dB)",
-                type = EffectParamType.Float,
-                minValue = -24f,
-                maxValue = 24f,
-                defaultValue = 0f,
-                step = 0f
-            )
-        )
-    )
-)
-
-private val KnownEffectSchemas: Map<String, EffectDescriptor> =
-    DefaultEffectDescriptors.associateBy { it.id }
-
-private fun parseOptionValues(array: JSONArray?): List<Map<String, Float>> {
-    if (array == null || array.length() == 0) return emptyList()
-    val out = ArrayList<Map<String, Float>>(array.length())
-    for (i in 0 until array.length()) {
-        val entries = array.optJSONArray(i) ?: continue
-        val values = LinkedHashMap<String, Float>(entries.length())
-        for (e in 0 until entries.length()) {
-            val entry = entries.optJSONObject(e) ?: continue
-            val id = entry.optString("id", "").trim().takeIf { it.isNotEmpty() } ?: continue
-            val value = entry.optDouble("value", Double.NaN).toFloat()
-            if (value.isFinite()) {
-                values[id] = value
-            }
-        }
-        out.add(values)
-    }
-    return out
+private val KnownEffectSchemas: Map<String, EffectDescriptor> by lazy {
+    parseEffectDescriptorsJson(SiliconCoreBridge.effectsDefaultDescriptorsJson())
+        .associateBy { it.id }
 }
+
+internal val DefaultEffectDescriptors: List<EffectDescriptor> get() =
+    KnownEffectSchemas.values.toList()
 
 internal fun parseEffectDescriptorsJson(json: String?): List<EffectDescriptor> {
     if (json.isNullOrBlank()) return emptyList()
-    val array = try {
-        JSONArray(json)
-    } catch (_: Exception) {
-        return emptyList()
-    }
-    val out = ArrayList<EffectDescriptor>(array.length())
-    for (i in 0 until array.length()) {
-        val obj = array.optJSONObject(i) ?: continue
+    val parsed = runCatching {
+        JSONArray(SiliconCoreBridge.effectsParseDescriptorsJson(json))
+    }.getOrNull() ?: return emptyList()
+    val out = ArrayList<EffectDescriptor>(parsed.length())
+    for (i in 0 until parsed.length()) {
+        val obj = parsed.optJSONObject(i) ?: continue
         val id = obj.optString("id", "").trim().takeIf { it.isNotEmpty() } ?: continue
         val displayName = obj.optString("displayName", id).trim().ifEmpty { id }
         val schemaVersion = obj.optInt("schemaVersion", 1).coerceAtLeast(1)
@@ -360,6 +127,25 @@ internal fun parseEffectDescriptorsJson(json: String?): List<EffectDescriptor> {
     return out
 }
 
+private fun parseOptionValues(array: JSONArray?): List<Map<String, Float>> {
+    if (array == null || array.length() == 0) return emptyList()
+    val out = ArrayList<Map<String, Float>>(array.length())
+    for (i in 0 until array.length()) {
+        val entries = array.optJSONArray(i) ?: continue
+        val values = LinkedHashMap<String, Float>(entries.length())
+        for (e in 0 until entries.length()) {
+            val entry = entries.optJSONObject(e) ?: continue
+            val id = entry.optString("id", "").trim().takeIf { it.isNotEmpty() } ?: continue
+            val value = entry.optDouble("value", Double.NaN).toFloat()
+            if (value.isFinite()) {
+                values[id] = value
+            }
+        }
+        out.add(values)
+    }
+    return out
+}
+
 internal fun queryEffectDescriptors(): List<EffectDescriptor> {
     val raw = try {
         NativeBridge.getEffectDescriptorsJson()
@@ -367,22 +153,15 @@ internal fun queryEffectDescriptors(): List<EffectDescriptor> {
         null
     }
     val parsed = parseEffectDescriptorsJson(raw)
-    return parsed.ifEmpty { DefaultEffectDescriptors }
+    if (parsed.isNotEmpty()) return parsed
+    return parseEffectDescriptorsJson(SiliconCoreBridge.effectsDefaultDescriptorsJson())
 }
 
 internal fun findEffectDescriptor(
     id: String,
     descriptors: List<EffectDescriptor> = DefaultEffectDescriptors
 ): EffectDescriptor? =
-    descriptors.firstOrNull { it.id == id } ?: KnownEffectSchemas[id]
-
-internal fun defaultParamsForDescriptor(descriptor: EffectDescriptor): Map<String, Float> {
-    val map = LinkedHashMap<String, Float>(descriptor.params.size)
-    for (p in descriptor.params) {
-        map[p.id] = p.defaultValue
-    }
-    return normalizeParamsForSchema(descriptor, map)
-}
+    descriptors.firstOrNull { it.id == id } ?: queryEffectDescriptors().firstOrNull { it.id == id } ?: KnownEffectSchemas[id]
 
 internal fun createDefaultEffectNode(
     id: String,
@@ -395,6 +174,14 @@ internal fun createDefaultEffectNode(
         options = NodeOptions(),
         params = defaultParamsForDescriptor(descriptor)
     )
+}
+
+internal fun defaultParamsForDescriptor(descriptor: EffectDescriptor): Map<String, Float> {
+    val map = LinkedHashMap<String, Float>(descriptor.params.size)
+    for (p in descriptor.params) {
+        map[p.id] = p.defaultValue
+    }
+    return normalizeParamsForSchema(descriptor, map)
 }
 
 private val effectNodeUidCounter = AtomicLong(1L)
@@ -598,52 +385,31 @@ internal data class EffectChain(
         val Empty = EffectChain()
 
         fun fromJson(json: String?): EffectChain {
-            if (json.isNullOrBlank()) return Empty
+            val raw = SiliconCoreBridge.effectsChainFromJson(json ?: "")
             val root = try {
-                JSONObject(json)
+                JSONObject(raw)
             } catch (_: Exception) {
                 return Empty
             }
-            if (root.has("version")) {
-                val rawVersion = root.opt("version")
-                val version = when (rawVersion) {
-                    is Number -> {
-                        val d = rawVersion.toDouble()
-                        if (!d.isFinite() || d != d.roundToInt().toDouble()) return Empty
-                        rawVersion.toInt()
-                    }
-                    else -> return Empty
-                }
-                if (version != SCHEMA_VERSION) return Empty
-            }
-
             val input = parseNodeOptions(root.optJSONObject("input"))
             val master = parseNodeOptions(root.optJSONObject("master"))
             val nodesArray = root.optJSONArray("nodes")
             val parsedNodes = ArrayList<EffectNode>()
             if (nodesArray != null) {
-                val limit = nodesArray.length().coerceAtMost(64)
-                for (i in 0 until limit) {
+                for (i in 0 until nodesArray.length()) {
                     val nodeObj = nodesArray.optJSONObject(i) ?: continue
                     val id = nodeObj.optString("id", "").takeIf { it.isNotEmpty() } ?: continue
                     val schema = KnownEffectSchemas[id] ?: continue
-                    val enabled = if (nodeObj.has("enabled") && nodeObj.opt("enabled") is Boolean) {
-                        nodeObj.optBoolean("enabled", true)
-                    } else {
-                        true
-                    }
+                    val enabled = nodeObj.optBoolean("enabled", true)
                     val options = parseNodeOptions(nodeObj.optJSONObject("options"))
-                    val rawParamsObj = nodeObj.optJSONObject("params")
-                    val rawParams = LinkedHashMap<String, Float>()
-                    if (rawParamsObj != null) {
+                    val paramsObj = nodeObj.optJSONObject("params")
+                    val params = LinkedHashMap<String, Float>()
+                    if (paramsObj != null) {
                         for (pSpec in schema.params) {
-                            if (!rawParamsObj.has(pSpec.id)) continue
-                            when (val rawVal = rawParamsObj.opt(pSpec.id)) {
-                                is Number -> {
-                                    val f = rawVal.toFloat()
-                                    if (f.isFinite()) rawParams[pSpec.id] = f
-                                }
-                                is Boolean -> rawParams[pSpec.id] = if (rawVal) 1f else 0f
+                            val rawVal = paramsObj.opt(pSpec.id) ?: continue
+                            if (rawVal is Number) {
+                                val f = rawVal.toFloat()
+                                if (f.isFinite()) params[pSpec.id] = f
                             }
                         }
                     }
@@ -652,7 +418,7 @@ internal data class EffectChain(
                             id = id,
                             enabled = enabled,
                             options = options,
-                            params = normalizeParamsForSchema(schema, rawParams)
+                            params = normalizeParamsForSchema(schema, params)
                         )
                     )
                 }

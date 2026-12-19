@@ -1,6 +1,8 @@
 //! Platform-neutral core logic for SiliconPlayer.
 
 pub mod config;
+pub mod core_prefs;
+pub mod effects;
 pub mod library;
 pub mod migration;
 pub mod playback;

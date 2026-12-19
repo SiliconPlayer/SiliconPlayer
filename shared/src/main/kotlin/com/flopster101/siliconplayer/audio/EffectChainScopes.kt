@@ -87,52 +87,29 @@ internal fun resolveEffectiveEffectChain(
     return song ?: playlist ?: core ?: global
 }
 
+internal fun dspSettingsToJson(settings: DspSettings): String = JSONObject()
+    .put("bassEnabled", settings.bassEnabled)
+    .put("bassDepth", settings.bassDepth)
+    .put("bassRange", settings.bassRange)
+    .put("surroundEnabled", settings.surroundEnabled)
+    .put("surroundDepth", settings.surroundDepth)
+    .put("surroundDelayMs", settings.surroundDelayMs)
+    .put("reverbEnabled", settings.reverbEnabled)
+    .put("reverbDepth", settings.reverbDepth)
+    .put("reverbPreset", settings.reverbPreset)
+    .put("bitCrushEnabled", settings.bitCrushEnabled)
+    .put("bitCrushBits", settings.bitCrushBits)
+    .toString()
+
 internal fun synthesizeEffectChainFromLegacy(
     settings: DspSettings,
     forceMono: Boolean = false
-): EffectChain {
-    var chain = EffectChain(master = NodeOptions(mono = forceMono))
-    if (settings.bassEnabled) {
-        chain = chain.withLegacyNodeState(
-            EffectNodeIds.OPENMPT_BASS,
-            enabled = true,
-            params = mapOf(
-                "depth" to settings.bassDepth.coerceIn(0, 4).toFloat(),
-                "range" to settings.bassRange.coerceIn(0, 4).toFloat()
-            )
-        )
-    }
-    if (settings.surroundEnabled) {
-        chain = chain.withLegacyNodeState(
-            EffectNodeIds.OPENMPT_SURROUND,
-            enabled = true,
-            params = mapOf(
-                "depth" to settings.surroundDepth.coerceIn(1, 16).toFloat(),
-                "delayMs" to normalizeSurroundDelayMsPref(settings.surroundDelayMs).toFloat()
-            )
-        )
-    }
-    if (settings.reverbEnabled) {
-        chain = chain.withLegacyNodeState(
-            EffectNodeIds.OPENMPT_REVERB,
-            enabled = true,
-            params = mapOf(
-                "depth" to settings.reverbDepth.coerceIn(1, 16).toFloat(),
-                "preset" to settings.reverbPreset.coerceIn(0, 28).toFloat()
-            )
-        )
-    }
-    if (settings.bitCrushEnabled) {
-        chain = chain.withLegacyNodeState(
-            EffectNodeIds.OPENMPT_BITCRUSH,
-            enabled = true,
-            params = mapOf(
-                "bits" to settings.bitCrushBits.coerceIn(1, 24).toFloat()
-            )
-        )
-    }
-    return chain
-}
+): EffectChain = EffectChain.fromJson(
+    com.flopster101.siliconplayer.SiliconCoreBridge.effectsSynthesizeChainFromLegacy(
+        dspSettingsToJson(settings),
+        forceMono
+    )
+)
 
 internal fun readGlobalEffectChain(prefs: AppPreferences): EffectChain {
     if (prefs.contains(AppPreferenceKeys.AUDIO_EFFECT_CHAIN)) {

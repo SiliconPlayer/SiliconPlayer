@@ -351,4 +351,75 @@ class SiliconCoreBridgeTest {
         assertEquals(1, parsed.getJSONArray("items").length())
     }
 
+
+    @Test
+    fun effectChainAndCorePrefsAnswerFromRustCore() {
+        val descriptors = org.json.JSONArray(SiliconCoreBridge.effectsDefaultDescriptorsJson())
+        assertTrue(descriptors.length() >= 5)
+        val chip = (0 until descriptors.length())
+            .map { descriptors.getJSONObject(it) }
+            .first { it.getString("id") == "chipgoodizer" }
+        assertEquals("Chipgoodizer", chip.getString("displayName"))
+
+        val messy = org.json.JSONObject()
+            .put("version", 1)
+            .put("master", org.json.JSONObject().put("mono", true))
+            .put(
+                "nodes",
+                org.json.JSONArray().put(
+                    org.json.JSONObject()
+                        .put("id", "openmpt.surround")
+                        .put("params", org.json.JSONObject().put("delayMs", 18).put("bogus", 1))
+                )
+            )
+        val parsed = org.json.JSONObject(
+            SiliconCoreBridge.effectsChainFromJson(messy.toString())
+        )
+        assertEquals(1, parsed.getJSONArray("nodes").length())
+        assertEquals(20, parsed.getJSONArray("nodes").getJSONObject(0).getJSONObject("params").getInt("delayMs"))
+        assertTrue(parsed.getJSONObject("master").getBoolean("mono"))
+
+        val synthesized = org.json.JSONObject(
+            SiliconCoreBridge.effectsSynthesizeChainFromLegacy(
+                org.json.JSONObject()
+                    .put("bassEnabled", true)
+                    .put("bassDepth", 4)
+                    .put("bassRange", 1)
+                    .toString(),
+                false
+            )
+        )
+        assertEquals("openmpt.bass", synthesized.getJSONArray("nodes").getJSONObject(0).getString("id"))
+
+        assertEquals(0, SiliconCoreBridge.effectsNormalizeDsp("bass_depth", 8))
+        assertEquals(10, SiliconCoreBridge.effectsNormalizeDsp("surround_delay_ms", 8))
+
+        val spatializer = org.json.JSONObject(
+            SiliconCoreBridge.effectsSpatializerFromJson(
+                org.json.JSONObject()
+                    .put("preset", "soft_v_wide")
+                    .put("wetMix", 3.0)
+                    .toString()
+            )
+        )
+        assertEquals("atmosphere", spatializer.getString("preset"))
+        assertEquals(1.0, spatializer.getDouble("wetMix"), 0.0)
+
+        val ratePlan = org.json.JSONObject(
+            SiliconCoreBridge.corePrefsPlanPush("core_rate_adplug", "100", "")
+        )
+        assertEquals("rate", ratePlan.getString("kind"))
+        assertEquals(8000, ratePlan.getInt("rate"))
+
+        val optionPlan = org.json.JSONObject(
+            SiliconCoreBridge.corePrefsPlanPush("gme_tempo_percent", "150", "")
+        )
+        assertEquals("gme.tempo", optionPlan.getString("option"))
+        assertEquals("1.50", optionPlan.getString("value"))
+
+        val spec = org.json.JSONObject(SiliconCoreBridge.corePrefsValueSpec("fluidsynth_reverb"))
+        assertEquals("b", spec.getString("t"))
+        assertTrue(spec.getBoolean("default"))
+    }
+
 }
