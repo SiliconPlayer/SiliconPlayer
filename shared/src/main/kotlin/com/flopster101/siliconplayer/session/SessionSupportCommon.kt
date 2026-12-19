@@ -14,54 +14,7 @@ import java.util.Locale
 
 internal fun normalizeSourceIdentity(path: String?): String? {
     if (path.isNullOrBlank()) return null
-    val trimmed = path.trim().substringBefore("#subtune=")
-    val uri = runCatching { URI(trimmed) }.getOrNull()
-    val scheme = uri?.scheme?.lowercase(Locale.ROOT)
-        ?: if (trimmed.contains("://")) trimmed.substringBefore("://").lowercase(Locale.ROOT) else null
-    return when (scheme) {
-        "playlist" -> trimmed
-        "http", "https" -> {
-            val httpSpec = parseHttpSourceSpecFromInput(trimmed)
-            if (httpSpec != null) {
-                buildHttpSourceId(httpSpec)
-            } else {
-                uri?.toString() ?: trimmed
-            }
-        }
-        "archive" -> {
-            val parsedArchive = parseArchiveSourceId(trimmed) ?: return trimmed
-            val normalizedArchivePath = normalizeArchiveContainerLocation(parsedArchive.archivePath)
-            buildArchiveSourceId(normalizedArchivePath, parsedArchive.entryPath)
-        }
-        "archive-dir" -> {
-            val parsedArchiveDirectory = parseArchiveLogicalPath(trimmed) ?: return trimmed
-            val normalizedArchivePath = normalizeArchiveContainerLocation(parsedArchiveDirectory.first)
-            buildArchiveDirectoryPath(
-                archivePath = normalizedArchivePath,
-                inArchiveDirectoryPath = parsedArchiveDirectory.second
-            )
-        }
-        "file" -> {
-            val localPath = (uri?.path ?: trimmed.removePrefix("file://")).takeIf { it.isNotBlank() } ?: return null
-            try {
-                File(localPath).canonicalFile.absolutePath
-            } catch (_: Exception) {
-                File(localPath).absoluteFile.normalize().path
-            }
-        }
-        "smb" -> {
-            val smbSpec = parseSmbSourceSpecFromInput(trimmed) ?: return null
-            val canonicalHost = resolveSmbCanonicalHost(smbSpec.host)
-            buildSmbSourceId(smbSpec.copy(host = canonicalHost))
-        }
-        else -> {
-            try {
-                File(trimmed).canonicalFile.absolutePath
-            } catch (_: Exception) {
-                File(trimmed).absoluteFile.normalize().path
-            }
-        }
-    }
+    return SiliconCoreBridge.recentsNormalizeSourceIdentity(path).takeUnless { it.isBlank() }
 }
 
 // Cached remote tracks live under the remote cache dir; the index maps the
@@ -127,16 +80,17 @@ private fun normalizeArchiveContainerLocation(rawArchiveLocation: String): Strin
 }
 
 internal fun sameRecentTrack(aPath: String?, aSubtune: Int?, bPath: String?, bSubtune: Int?): Boolean {
-    if (!samePath(aPath, bPath)) return false
-    // A missing index plays the first subtune, so it shares the entry.
-    return (aSubtune ?: 0) == (bSubtune ?: 0)
+    return SiliconCoreBridge.recentsSameRecentTrack(
+        aPath = aPath,
+        aSubtune = aSubtune ?: -1,
+        bPath = bPath,
+        bSubtune = bSubtune ?: -1
+    )
 }
 
 internal fun samePath(a: String?, b: String?): Boolean {
     if (a != null && a == b) return true
-    val left = normalizeSourceIdentity(a) ?: return false
-    val right = normalizeSourceIdentity(b) ?: return false
-    return left == right
+    return SiliconCoreBridge.recentsSamePath(a, b)
 }
 
 internal fun sortPinnedHomeEntriesForDisplay(

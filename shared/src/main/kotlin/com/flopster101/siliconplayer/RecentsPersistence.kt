@@ -133,71 +133,42 @@ internal fun decodeRecentEntries(
     maxItems: Int,
     perSubtuneRows: Boolean = false
 ): List<RecentPathEntry> {
-    val normalized = raw?.trim().takeUnless { it.isNullOrBlank() } ?: return emptyList()
-    return try {
-        val array = JSONArray(normalized)
-        val deduped = mutableListOf<RecentPathEntry>()
-        for (index in 0 until array.length()) {
-            val objectValue = array.optJSONObject(index) ?: continue
-            val path = objectValue.optString("path", "").trim()
-            if (path.isBlank()) continue
-            val locationId = objectValue.optString("locationId", "").ifBlank { null }
-            val title = objectValue.optString("title", "").ifBlank { null }
-            val artist = objectValue.optString("artist", "").ifBlank { null }
-            val decoderName = objectValue.optString("decoderName", "").ifBlank { null }
-            val artworkThumbnailCacheKey = objectValue
-                .optString("artworkThumbnailCacheKey", "")
-                .ifBlank { null }
-            val isPlaylist = objectValue.optBoolean("isPlaylist", false)
-            val playlistSourceHint = objectValue
-                .optString("playlistSourceHint", "")
-                .ifBlank { null }
-            val subtuneIndex = objectValue.optInt("subtuneIndex", -1).takeIf { it >= 0 }
-            val sourceNodeId = if (
-                objectValue.has("sourceNodeId") &&
-                !objectValue.isNull("sourceNodeId")
-            ) {
+    return runCatching {
+        val canonical = SiliconCoreBridge.recentsDecodeRecentEntriesJson(
+            raw = raw,
+            maxItems = maxItems,
+            perSubtuneRows = perSubtuneRows
+        )
+        readRecentEntriesFromJson(JSONArray(canonical))
+    }.getOrElse { emptyList() }
+}
+
+private fun readRecentEntriesFromJson(array: JSONArray): List<RecentPathEntry> {
+    val entries = mutableListOf<RecentPathEntry>()
+    for (index in 0 until array.length()) {
+        val objectValue = array.optJSONObject(index) ?: continue
+        val path = objectValue.optString("path", "").trim()
+        if (path.isBlank()) continue
+        entries += RecentPathEntry(
+            path = path,
+            locationId = objectValue.optString("locationId", "").ifBlank { null },
+            title = objectValue.optString("title", "").ifBlank { null },
+            artist = objectValue.optString("artist", "").ifBlank { null },
+            decoderName = objectValue.optString("decoderName", "").ifBlank { null },
+            sourceNodeId = if (objectValue.has("sourceNodeId") && !objectValue.isNull("sourceNodeId")) {
                 objectValue.optLong("sourceNodeId").takeIf { it > 0L }
             } else {
                 null
-            }
-            val existingIndex = deduped.indexOfFirst {
-                if (perSubtuneRows) sameRecentTrack(it.path, it.subtuneIndex, path, subtuneIndex)
-                else samePath(it.path, path)
-            }
-            if (existingIndex >= 0) {
-                val existing = deduped[existingIndex]
-                deduped[existingIndex] = existing.copy(
-                    locationId = existing.locationId ?: locationId,
-                    title = existing.title ?: title,
-                    artist = existing.artist ?: artist,
-                    decoderName = existing.decoderName ?: decoderName,
-                    sourceNodeId = existing.sourceNodeId ?: sourceNodeId,
-                    artworkThumbnailCacheKey = existing.artworkThumbnailCacheKey ?: artworkThumbnailCacheKey,
-                    isPlaylist = existing.isPlaylist || isPlaylist,
-                    playlistSourceHint = existing.playlistSourceHint ?: playlistSourceHint,
-                    subtuneIndex = existing.subtuneIndex ?: subtuneIndex
-                )
-                continue
-            }
-            deduped += RecentPathEntry(
-                path = path,
-                locationId = locationId,
-                title = title,
-                artist = artist,
-                decoderName = decoderName,
-                sourceNodeId = sourceNodeId,
-                artworkThumbnailCacheKey = artworkThumbnailCacheKey,
-                isPlaylist = isPlaylist,
-                playlistSourceHint = playlistSourceHint,
-                subtuneIndex = subtuneIndex
-            )
-            if (deduped.size >= maxItems) break
-        }
-        deduped
-    } catch (_: Exception) {
-        emptyList()
+            },
+            artworkThumbnailCacheKey = objectValue
+                .optString("artworkThumbnailCacheKey", "")
+                .ifBlank { null },
+            isPlaylist = objectValue.optBoolean("isPlaylist", false),
+            playlistSourceHint = objectValue.optString("playlistSourceHint", "").ifBlank { null },
+            subtuneIndex = objectValue.optInt("subtuneIndex", -1).takeIf { it >= 0 }
+        )
     }
+    return entries
 }
 
 internal fun readPinnedHomeEntries(
@@ -232,98 +203,46 @@ internal fun decodePinnedHomeEntries(
     raw: String?,
     maxItems: Int
 ): List<HomePinnedEntry> {
-    val normalized = raw?.trim().takeUnless { it.isNullOrBlank() } ?: return emptyList()
-    return try {
-        val array = JSONArray(normalized)
-        val deduped = mutableListOf<HomePinnedEntry>()
-        for (index in 0 until array.length()) {
-            val objectValue = array.optJSONObject(index) ?: continue
-            val path = objectValue.optString("path", "").trim()
-            if (path.isBlank()) continue
-            val isFolder = objectValue.optBoolean("isFolder", false)
-            val locationId = objectValue.optString("locationId", "").ifBlank { null }
-            val title = objectValue.optString("title", "").ifBlank { null }
-            val artist = objectValue.optString("artist", "").ifBlank { null }
-            val decoderName = objectValue.optString("decoderName", "").ifBlank { null }
-            val artworkThumbnailCacheKey = objectValue
-                .optString("artworkThumbnailCacheKey", "")
-                .ifBlank { null }
-            val subtuneIndex = objectValue.optInt("subtuneIndex", -1).takeIf { it >= 0 }
-            val sourceNodeId = if (
-                objectValue.has("sourceNodeId") &&
-                !objectValue.isNull("sourceNodeId")
-            ) {
+    return runCatching {
+        val canonical = SiliconCoreBridge.recentsDecodePinnedEntriesJson(raw, maxItems)
+        readPinnedHomeEntriesFromJson(JSONArray(canonical))
+    }.getOrElse { emptyList() }
+}
+
+private fun readPinnedHomeEntriesFromJson(array: JSONArray): List<HomePinnedEntry> {
+    val entries = mutableListOf<HomePinnedEntry>()
+    for (index in 0 until array.length()) {
+        val objectValue = array.optJSONObject(index) ?: continue
+        val path = objectValue.optString("path", "").trim()
+        if (path.isBlank()) continue
+        entries += HomePinnedEntry(
+            path = path,
+            isFolder = objectValue.optBoolean("isFolder", false),
+            locationId = objectValue.optString("locationId", "").ifBlank { null },
+            title = objectValue.optString("title", "").ifBlank { null },
+            artist = objectValue.optString("artist", "").ifBlank { null },
+            decoderName = objectValue.optString("decoderName", "").ifBlank { null },
+            sourceNodeId = if (objectValue.has("sourceNodeId") && !objectValue.isNull("sourceNodeId")) {
                 objectValue.optLong("sourceNodeId").takeIf { it > 0L }
             } else {
                 null
-            }
-            val pinnedAtEpochMs = objectValue
-                .optLong("pinnedAtEpochMs", 0L)
-                .takeIf { it > 0L }
-                ?: (System.currentTimeMillis() - index)
-            val existingIndex = deduped.indexOfFirst { samePath(it.path, path) }
-            if (existingIndex >= 0) {
-                val existing = deduped[existingIndex]
-                deduped[existingIndex] = existing.copy(
-                    isFolder = existing.isFolder || isFolder,
-                    locationId = existing.locationId ?: locationId,
-                    title = existing.title ?: title,
-                    artist = existing.artist ?: artist,
-                    decoderName = existing.decoderName ?: decoderName,
-                    sourceNodeId = existing.sourceNodeId ?: sourceNodeId,
-                    artworkThumbnailCacheKey = existing.artworkThumbnailCacheKey ?: artworkThumbnailCacheKey,
-                    subtuneIndex = existing.subtuneIndex ?: subtuneIndex,
-                    pinnedAtEpochMs = maxOf(existing.pinnedAtEpochMs, pinnedAtEpochMs)
-                )
-                continue
-            }
-            deduped += HomePinnedEntry(
-                path = path,
-                isFolder = isFolder,
-                locationId = locationId,
-                title = title,
-                artist = artist,
-                decoderName = decoderName,
-                sourceNodeId = sourceNodeId,
-                artworkThumbnailCacheKey = artworkThumbnailCacheKey,
-                subtuneIndex = subtuneIndex,
-                pinnedAtEpochMs = pinnedAtEpochMs
-            )
-            if (deduped.size >= maxItems) break
-        }
-        deduped
-    } catch (_: Exception) {
-        emptyList()
+            },
+            artworkThumbnailCacheKey = objectValue
+                .optString("artworkThumbnailCacheKey", "")
+                .ifBlank { null },
+            subtuneIndex = objectValue.optInt("subtuneIndex", -1).takeIf { it >= 0 },
+            pinnedAtEpochMs = objectValue.optLong("pinnedAtEpochMs", 0L)
+        )
     }
+    return entries
 }
 
 internal fun encodePinnedHomeEntries(
     entries: List<HomePinnedEntry>,
     maxItems: Int = PINNED_HOME_ENTRIES_LIMIT
 ): String {
-    val deduped = mutableListOf<HomePinnedEntry>()
-    entries.forEach { entry ->
-        val existingIndex = deduped.indexOfFirst { samePath(it.path, entry.path) }
-        if (existingIndex >= 0) {
-            val existing = deduped[existingIndex]
-            deduped[existingIndex] = existing.copy(
-                isFolder = existing.isFolder || entry.isFolder,
-                locationId = existing.locationId ?: entry.locationId,
-                title = existing.title ?: entry.title,
-                artist = existing.artist ?: entry.artist,
-                decoderName = existing.decoderName ?: entry.decoderName,
-                sourceNodeId = existing.sourceNodeId ?: entry.sourceNodeId,
-                artworkThumbnailCacheKey = existing.artworkThumbnailCacheKey ?: entry.artworkThumbnailCacheKey,
-                subtuneIndex = existing.subtuneIndex ?: entry.subtuneIndex,
-                pinnedAtEpochMs = maxOf(existing.pinnedAtEpochMs, entry.pinnedAtEpochMs)
-            )
-        } else {
-            deduped += entry
-        }
-    }
-    val trimmed = deduped.take(maxItems)
     val array = JSONArray()
-    trimmed.forEach { entry ->
+    entries.forEach { entry ->
         array.put(
             JSONObject()
                 .put("path", entry.path)
@@ -338,7 +257,7 @@ internal fun encodePinnedHomeEntries(
                 .put("pinnedAtEpochMs", entry.pinnedAtEpochMs)
         )
     }
-    return array.toString()
+    return SiliconCoreBridge.recentsEncodePinnedEntriesJson(array.toString(), maxItems)
 }
 
 internal fun writePinnedHomeEntries(
@@ -364,32 +283,8 @@ internal fun encodeRecentEntries(
     maxItems: Int,
     perSubtuneRows: Boolean = false
 ): String {
-    val deduped = mutableListOf<RecentPathEntry>()
-    entries.forEach { entry ->
-        val existingIndex = deduped.indexOfFirst {
-            if (perSubtuneRows) sameRecentTrack(it.path, it.subtuneIndex, entry.path, entry.subtuneIndex)
-            else samePath(it.path, entry.path)
-        }
-        if (existingIndex >= 0) {
-            val existing = deduped[existingIndex]
-            deduped[existingIndex] = existing.copy(
-                locationId = existing.locationId ?: entry.locationId,
-                title = existing.title ?: entry.title,
-                artist = existing.artist ?: entry.artist,
-                decoderName = existing.decoderName ?: entry.decoderName,
-                sourceNodeId = existing.sourceNodeId ?: entry.sourceNodeId,
-                artworkThumbnailCacheKey = existing.artworkThumbnailCacheKey ?: entry.artworkThumbnailCacheKey,
-                isPlaylist = existing.isPlaylist || entry.isPlaylist,
-                playlistSourceHint = existing.playlistSourceHint ?: entry.playlistSourceHint,
-                subtuneIndex = existing.subtuneIndex ?: entry.subtuneIndex
-            )
-        } else {
-            deduped += entry
-        }
-    }
-    val trimmed = deduped.take(maxItems)
     val array = JSONArray()
-    trimmed.forEach { entry ->
+    entries.forEach { entry ->
         array.put(
             JSONObject()
                 .put("path", entry.path)
@@ -404,7 +299,11 @@ internal fun encodeRecentEntries(
                 .put("subtuneIndex", entry.subtuneIndex ?: -1)
         )
     }
-    return array.toString()
+    return SiliconCoreBridge.recentsEncodeRecentEntriesJson(
+        array.toString(),
+        maxItems,
+        perSubtuneRows
+    )
 }
 
 internal fun writeRecentEntries(

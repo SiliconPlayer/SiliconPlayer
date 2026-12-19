@@ -123,3 +123,38 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun playlistSortPlaylistsJson(playlistsJson: String, sortMode: String): String
+
+    @JvmStatic
+    external fun recentsDecodeRecentEntriesJson(
+        raw: String?,
+        maxItems: Int,
+        perSubtuneRows: Boolean
+    ): String
+
+    @JvmStatic
+    external fun recentsEncodeRecentEntriesJson(
+        entriesJson: String,
+        maxItems: Int,
+        perSubtuneRows: Boolean
+    ): String
+
+    @JvmStatic
+    external fun recentsDecodePinnedEntriesJson(raw: String?, maxItems: Int): String
+
+    @JvmStatic
+    external fun recentsEncodePinnedEntriesJson(entriesJson: String, maxItems: Int): String
+
+    @JvmStatic
+    external fun recentsNormalizeSourceIdentity(path: String?): String
+
+    @JvmStatic
+    external fun recentsSamePath(a: String?, b: String?): Boolean
+
+    @JvmStatic
+    external fun recentsSameRecentTrack(
+        aPath: String?,
+        aSubtune: Int,
+        bPath: String?,
+        bSubtune: Int
+    ): Boolean
+}

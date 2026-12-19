@@ -106,6 +106,53 @@ class SiliconCoreBridgeTest {
     }
 
     @Test
+    fun recentsCodecsAnswerFromRustCore() {
+        val decoded = SiliconCoreBridge.recentsDecodeRecentEntriesJson(
+            """[{"path":"/music/a.mod","title":"A","subtuneIndex":2},{"path":"/music/./a.mod","artist":"Art"}]""",
+            20,
+            false
+        )
+        val array = org.json.JSONArray(decoded)
+        assertEquals(1, array.length())
+        assertEquals("A", array.getJSONObject(0).optString("title"))
+        assertEquals("Art", array.getJSONObject(0).optString("artist"))
+        assertEquals(2, array.getJSONObject(0).optInt("subtuneIndex"))
+
+        val split = SiliconCoreBridge.recentsDecodeRecentEntriesJson(
+            """[{"path":"/a.mod","subtuneIndex":1},{"path":"/a.mod","subtuneIndex":0}]""",
+            20,
+            true
+        )
+        assertEquals(2, org.json.JSONArray(split).length())
+
+        val encoded = SiliconCoreBridge.recentsEncodeRecentEntriesJson(
+            org.json.JSONArray().put(org.json.JSONObject().put("path", "/music/b.mod")).toString(),
+            5,
+            false
+        )
+        val first = org.json.JSONArray(encoded).getJSONObject(0)
+        assertEquals(-1, first.optInt("subtuneIndex"))
+        assertEquals(true, first.isNull("sourceNodeId"))
+
+        val pinned = SiliconCoreBridge.recentsDecodePinnedEntriesJson(
+            """[{"path":"/music","isFolder":true,"pinnedAtEpochMs":10},{"path":"/music/","title":"M","pinnedAtEpochMs":20}]""",
+            5
+        )
+        val pinnedArray = org.json.JSONArray(pinned)
+        assertEquals(1, pinnedArray.length())
+        assertEquals(true, pinnedArray.getJSONObject(0).optBoolean("isFolder"))
+        assertEquals("M", pinnedArray.getJSONObject(0).optString("title"))
+
+        val encodedPinned = SiliconCoreBridge.recentsEncodePinnedEntriesJson(
+            org.json.JSONArray()
+                .put(org.json.JSONObject().put("path", "/music").put("isFolder", true).put("pinnedAtEpochMs", 4))
+                .toString(),
+            5
+        )
+        assertEquals(true, org.json.JSONArray(encodedPinned).getJSONObject(0).optBoolean("isFolder"))
+    }
+
+    @Test
     fun migrationRunsOnceAndReportsStatus() {
         val dir = Files.createTempDirectory("silicon-core-migration-").toFile()
         try {

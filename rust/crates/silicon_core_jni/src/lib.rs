@@ -735,3 +735,137 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_play
     .unwrap_or_else(|_| "[]".to_string());
     new_jstring(&mut env, &result)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_recentsDecodeRecentEntriesJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+    max_items: jint,
+    per_subtune_rows: jboolean,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::recents::decode_recent_entries(
+            raw.as_deref(),
+            max_items,
+            per_subtune_rows == JNI_TRUE,
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_recentsEncodeRecentEntriesJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    entries_json: JString<'local>,
+    max_items: jint,
+    per_subtune_rows: jboolean,
+) -> jstring {
+    let entries = jstring_arg(&mut env, &entries_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let parsed =
+            serde_json::from_str::<serde_json::Value>(&entries).unwrap_or(serde_json::json!([]));
+        silicon_core::recents::encode_recent_entries(
+            &parsed,
+            max_items,
+            per_subtune_rows == JNI_TRUE,
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_recentsDecodePinnedEntriesJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+    max_items: jint,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::recents::decode_pinned_home_entries(raw.as_deref(), max_items).to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_recentsEncodePinnedEntriesJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    entries_json: JString<'local>,
+    max_items: jint,
+) -> jstring {
+    let entries = jstring_arg(&mut env, &entries_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let parsed =
+            serde_json::from_str::<serde_json::Value>(&entries).unwrap_or(serde_json::json!([]));
+        silicon_core::recents::encode_pinned_home_entries(&parsed, max_items).to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_recentsNormalizeSourceIdentity<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let path = jstring_arg(&mut env, &path);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::recents::normalize_source_identity(path.as_deref()).unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_recentsSamePath<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    a: JString<'local>,
+    b: JString<'local>,
+) -> jboolean {
+    let a = jstring_arg(&mut env, &a);
+    let b = jstring_arg(&mut env, &b);
+    let same = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::recents::same_path(a.as_deref(), b.as_deref())
+    }))
+    .unwrap_or(false);
+    if same {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_recentsSameRecentTrack<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    a_path: JString<'local>,
+    a_subtune: jint,
+    b_path: JString<'local>,
+    b_subtune: jint,
+) -> jboolean {
+    let a_path = jstring_arg(&mut env, &a_path);
+    let b_path = jstring_arg(&mut env, &b_path);
+    let same = catch_unwind(AssertUnwindSafe(|| {
+        let a = if a_subtune < 0 { None } else { Some(a_subtune) };
+        let b = if b_subtune < 0 { None } else { Some(b_subtune) };
+        silicon_core::recents::same_recent_track(a_path.as_deref(), a, b_path.as_deref(), b)
+    }))
+    .unwrap_or(false);
+    if same {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
