@@ -3,7 +3,7 @@
 
 use crate::source::{
     build_http_display_uri, build_http_request_uri, build_http_source_id, build_smb_request_uri,
-    build_smb_source_id, build_smb_source_spec, http_directory_scope, normalize_http_directory_path,
+    build_smb_source_id, build_smb_source_spec, normalize_http_directory_path,
     parse_http_source_spec, parse_smb_source_spec, SmbSourceSpec,
 };
 use serde_json::{json, Map, Value};
@@ -401,10 +401,6 @@ pub fn resolve_node_display_source(node: &Value) -> Value {
     }
 }
 
-fn trim_or_empty(value: &str) -> String {
-    value.trim().to_string()
-}
-
 pub fn resolve_node_display_title(node: &Value) -> Value {
     let Some(object) = node.as_object() else {
         return json!("");
@@ -657,10 +653,4 @@ pub fn http_root_directory(node: &Value) -> Option<String> {
         Value::String(text) => Some(text),
         _ => None,
     }
-}
-
-#[allow(dead_code)]
-fn unused_helpers() {
-    let _ = http_directory_scope(None);
-    let _ = Map::<String, Value>::new();
 }

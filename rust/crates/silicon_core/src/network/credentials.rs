@@ -3,12 +3,11 @@
 //! `NetworkCredentialStore`.
 
 use crate::source::{
-    build_http_source_id, build_http_source_spec, build_smb_source_spec, http_authority_key,
-    http_directory_scope, http_scope_matches, normalize_http_directory_path, parse_http_source_spec,
-    parse_smb_source_spec, smb_exact_key, smb_host_key, HttpSourceSpec, SmbSourceSpec,
+    build_http_source_spec, http_authority_key, http_directory_scope, http_scope_matches,
+    normalize_http_directory_path, parse_http_source_spec, parse_smb_source_spec, smb_exact_key,
+    smb_host_key, HttpSourceSpec, SmbSourceSpec,
 };
-use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use serde_json::{json, Value};
 
 pub const CREDENTIALS_STORE_VERSION: i64 = 1;
 pub const HTTP_ROOT_SCOPE: &str = "/";
@@ -569,7 +568,10 @@ mod tests {
         .unwrap();
         assert_eq!(resolved_http.username.as_deref(), Some("hintuser"));
         assert_eq!(resolved_http.password.as_deref(), Some("hintpass"));
-        assert_eq!(build_http_source_id(&resolved_http), "http://example.com/a.mp3");
+        assert_eq!(
+            crate::source::build_http_source_id(&resolved_http),
+            "http://example.com/a.mp3"
+        );
     }
 
     #[test]

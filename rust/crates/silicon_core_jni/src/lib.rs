@@ -870,10 +870,6 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_rece
     }
 }
 
-fn json_arg(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Option<String> {
-    jstring_arg(env, value)
-}
-
 #[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceParseHttpJson<'local>(
     mut env: JNIEnv<'local>,
