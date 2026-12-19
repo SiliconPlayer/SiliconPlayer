@@ -1,9 +1,9 @@
 package com.flopster101.siliconplayer
 
-import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Locale
+import org.json.JSONObject
 
 internal data class HttpSourceSpec(
     val scheme: String,
@@ -15,47 +15,48 @@ internal data class HttpSourceSpec(
     val password: String?
 )
 
+internal fun httpSpecToJson(spec: HttpSourceSpec): String {
+    return JSONObject()
+        .put("scheme", spec.scheme)
+        .put("host", spec.host)
+        .put("port", spec.port ?: -1)
+        .put("path", spec.path)
+        .put("query", spec.query ?: JSONObject.NULL)
+        .put("username", spec.username ?: JSONObject.NULL)
+        .put("password", spec.password ?: JSONObject.NULL)
+        .toString()
+}
+
+private fun parseHttpSpecJson(raw: String): HttpSourceSpec? {
+    if (raw.isBlank()) return null
+    return runCatching {
+        val json = JSONObject(raw)
+        HttpSourceSpec(
+            scheme = json.optString("scheme"),
+            host = json.optString("host"),
+            port = json.optInt("port", -1).takeIf { it > 0 },
+            path = json.optString("path", "/"),
+            query = json.optString("query", "").ifBlank { null },
+            username = json.optString("username", "").ifBlank { null },
+            password = json.optString("password", "").ifBlank { null }
+        )
+    }.getOrNull()
+}
+
 internal fun parseHttpSourceSpecFromInput(input: String): HttpSourceSpec? {
-    val trimmed = input.trim()
-    if (trimmed.isBlank()) return null
-    val javaUri = runCatching { URI(trimmed) }.getOrNull() ?: return null
-    val scheme = javaUri.scheme?.lowercase(Locale.ROOT)
-    if (scheme != "http" && scheme != "https") return null
-    val host = javaUri.host?.trim().takeUnless { it.isNullOrBlank() } ?: return null
-    val (username, password) = parseHttpUserInfo(javaUri.rawUserInfo)
-    return HttpSourceSpec(
-        scheme = scheme,
-        host = host.removePrefix("[").removeSuffix("]"),
-        port = javaUri.port.takeIf { it > 0 },
-        path = normalizeHttpPath(javaUri.path),
-        query = javaUri.query?.trim().takeUnless { it.isNullOrBlank() },
-        username = username,
-        password = password
-    )
+    return parseHttpSpecJson(SiliconCoreBridge.sourceParseHttpJson(input))
 }
 
 internal fun buildHttpSourceId(spec: HttpSourceSpec): String {
-    return buildHttpUri(
-        spec = spec.copy(
-            username = null,
-            password = null
-        ),
-        includePassword = false
-    )
+    return SiliconCoreBridge.sourceBuildHttpId(httpSpecToJson(spec))
 }
 
 internal fun buildHttpRequestUri(spec: HttpSourceSpec): String {
-    return buildHttpUri(spec = spec, includePassword = true)
+    return SiliconCoreBridge.sourceBuildHttpRequestUri(httpSpecToJson(spec))
 }
 
 internal fun buildHttpDisplayUri(spec: HttpSourceSpec): String {
-    return buildHttpUri(
-        spec = spec.copy(
-            username = null,
-            password = null
-        ),
-        includePassword = false
-    )
+    return buildHttpSourceId(spec)
 }
 
 internal fun httpBasicAuthorizationHeader(
@@ -89,57 +90,9 @@ internal fun isLikelyHttpDirectorySource(sourceId: String): Boolean {
 }
 
 internal fun normalizeHttpPath(path: String?): String {
-    val normalized = path?.trim().orEmpty()
-    if (normalized.isBlank()) return "/"
-    val withLeadingSlash = if (normalized.startsWith("/")) normalized else "/$normalized"
-    return withLeadingSlash.replace('\\', '/')
+    return SiliconCoreBridge.sourceNormalizeHttpPath(path)
 }
 
 internal fun normalizeHttpDirectoryPath(path: String?): String {
-    val normalized = normalizeHttpPath(path)
-    if (normalized == "/") return "/"
-    return if (normalized.endsWith("/")) normalized else "$normalized/"
-}
-
-private fun buildHttpUri(spec: HttpSourceSpec, includePassword: Boolean): String {
-    val scheme = spec.scheme.lowercase(Locale.ROOT)
-    val host = spec.host.trim().removePrefix("[").removeSuffix("]")
-    val username = spec.username?.trim().takeUnless { it.isNullOrBlank() }
-    val password = spec.password?.trim().takeUnless { it.isNullOrBlank() }
-    val userInfo = buildString {
-        if (username != null) {
-            append(username)
-            if (includePassword && password != null) {
-                append(':')
-                append(password)
-            }
-        } else if (includePassword && password != null) {
-            // Preserve password-only credentials as ":password".
-            append(':')
-            append(password)
-        }
-    }.ifBlank { null }
-    val uri = URI(
-        scheme,
-        userInfo,
-        host,
-        spec.port ?: -1,
-        normalizeHttpPath(spec.path),
-        spec.query,
-        null
-    )
-    return uri.toASCIIString()
-}
-
-private fun safeUriDecode(value: String): String {
-    return runCatching { java.net.URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
-}
-
-private fun parseHttpUserInfo(encodedUserInfo: String?): Pair<String?, String?> {
-    if (encodedUserInfo.isNullOrBlank()) return null to null
-    val decoded = safeUriDecode(encodedUserInfo)
-    val split = decoded.split(':', limit = 2)
-    val username = split.getOrNull(0)?.trim().takeUnless { it.isNullOrBlank() }
-    val password = split.getOrNull(1)?.trim().takeUnless { it.isNullOrBlank() }
-    return username to password
+    return SiliconCoreBridge.sourceNormalizeHttpDirectoryPath(path)
 }

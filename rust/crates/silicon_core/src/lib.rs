@@ -6,6 +6,8 @@ pub mod migration;
 pub mod playback;
 pub mod playlists;
 pub mod recents;
+pub mod network;
+pub mod source;
 
 pub const CORE_NAME: &str = "silicon_core";
 

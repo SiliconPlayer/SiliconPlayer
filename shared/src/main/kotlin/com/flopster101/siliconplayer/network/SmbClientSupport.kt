@@ -217,14 +217,7 @@ internal fun smbAuthenticationFailureMessage(
 }
 
 internal fun normalizeSmbPathForShare(rawPath: String?): String? {
-    if (rawPath.isNullOrBlank()) return null
-    val normalized = rawPath
-        .replace('\\', '/')
-        .split('/')
-        .map { it.trim() }
-        .filter { it.isNotBlank() && it != "." }
-        .joinToString("/")
-    return normalized.ifBlank { null }
+    return SiliconCoreBridge.sourceNormalizeSmbPathForShare(rawPath).takeUnless { it.isBlank() }
 }
 
 internal fun joinSmbRelativePath(base: String, child: String): String {

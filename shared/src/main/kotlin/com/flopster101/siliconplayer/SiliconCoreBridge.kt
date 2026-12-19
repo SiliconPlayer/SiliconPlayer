@@ -157,4 +157,88 @@ object SiliconCoreBridge {
         bPath: String?,
         bSubtune: Int
     ): Boolean
+
+    @JvmStatic
+    external fun sourceParseHttpJson(input: String?): String
+
+    @JvmStatic
+    external fun sourceBuildHttpId(specJson: String): String
+
+    @JvmStatic
+    external fun sourceBuildHttpRequestUri(specJson: String): String
+
+    @JvmStatic
+    external fun sourceNormalizeHttpPath(path: String?): String
+
+    @JvmStatic
+    external fun sourceNormalizeHttpDirectoryPath(path: String?): String
+
+    @JvmStatic
+    external fun sourceParseSmbJson(input: String?): String
+
+    @JvmStatic
+    external fun sourceBuildSmbId(specJson: String): String
+
+    @JvmStatic
+    external fun sourceBuildSmbRequestUri(specJson: String): String
+
+    @JvmStatic
+    external fun sourceNormalizeSmbPathForShare(path: String?): String
+
+    @JvmStatic
+    external fun networkNodesDecodeJson(raw: String?): String
+
+    @JvmStatic
+    external fun networkNodesEncodeJson(nodesJson: String): String
+
+    @JvmStatic
+    external fun networkNodeResolveSourceId(nodeJson: String): String
+
+    @JvmStatic
+    external fun networkNodeResolveOpenInput(nodeJson: String): String
+
+    @JvmStatic
+    external fun networkNodeResolveHttpRootPath(nodeJson: String): String
+
+    @JvmStatic
+    external fun networkNodeResolveDisplaySource(nodeJson: String): String
+
+    @JvmStatic
+    external fun networkNodeResolveDisplayTitle(nodeJson: String): String
+
+    @JvmStatic
+    external fun credentialsDecodeJson(raw: String?): String
+
+    @JvmStatic
+    external fun credentialsRememberSmb(
+        modelJson: String,
+        specJson: String,
+        username: String?,
+        password: String?
+    ): String
+
+    @JvmStatic
+    external fun credentialsRememberHttp(
+        modelJson: String,
+        specJson: String,
+        username: String?,
+        password: String?
+    ): String
+
+    @JvmStatic
+    external fun credentialsApplySmb(modelJson: String, specJson: String): String
+
+    @JvmStatic
+    external fun credentialsApplyHttp(modelJson: String, specJson: String): String
+
+    @JvmStatic
+    external fun credentialsClear(modelJson: String): String
+
+    @JvmStatic
+    external fun networkMergeSourceMetadata(
+        nodesJson: String,
+        sourceId: String,
+        title: String?,
+        artist: String?
+    ): String
 }

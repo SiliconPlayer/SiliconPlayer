@@ -869,3 +869,498 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_rece
         JNI_FALSE
     }
 }
+
+fn json_arg(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Option<String> {
+    jstring_arg(env, value)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceParseHttpJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    input: JString<'local>,
+) -> jstring {
+    let input = jstring_arg(&mut env, &input);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let Some(spec) = silicon_core::source::parse_http_source_spec(input.as_deref().unwrap_or(""))
+        else {
+            return String::new();
+        };
+        serde_json::json!({
+            "scheme": spec.scheme,
+            "host": spec.host,
+            "port": spec.port,
+            "path": spec.path,
+            "query": spec.query,
+            "username": spec.username,
+            "password": spec.password,
+        })
+        .to_string()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+fn http_spec_from_json(value: &serde_json::Value) -> Option<silicon_core::source::HttpSourceSpec> {
+    let object = value.as_object()?;
+    let scheme = object.get("scheme")?.as_str()?.to_string();
+    let host = object.get("host")?.as_str()?.to_string();
+    let port = object.get("port").and_then(serde_json::Value::as_i64).and_then(|p| u16::try_from(p).ok());
+    let path = object.get("path").and_then(serde_json::Value::as_str).unwrap_or("/").to_string();
+    let query = object.get("query").and_then(serde_json::Value::as_str).map(str::to_string);
+    let username = object.get("username").and_then(serde_json::Value::as_str).map(str::to_string);
+    let password = object.get("password").and_then(serde_json::Value::as_str).map(str::to_string);
+    Some(silicon_core::source::HttpSourceSpec {
+        scheme,
+        host,
+        port,
+        path,
+        query,
+        username,
+        password,
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceBuildHttpId<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    spec_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &spec_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let parsed = serde_json::from_str::<serde_json::Value>(&raw).ok();
+        parsed
+            .as_ref()
+            .and_then(http_spec_from_json)
+            .map(|spec| silicon_core::source::build_http_source_id(&spec))
+            .unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceBuildHttpRequestUri<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    spec_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &spec_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let parsed = serde_json::from_str::<serde_json::Value>(&raw).ok();
+        parsed
+            .as_ref()
+            .and_then(http_spec_from_json)
+            .map(|spec| silicon_core::source::build_http_request_uri(&spec))
+            .unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceNormalizeHttpPath<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let path = jstring_arg(&mut env, &path);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::source::normalize_http_path(path.as_deref())
+    }))
+    .unwrap_or_else(|_| "/".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceNormalizeHttpDirectoryPath<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let path = jstring_arg(&mut env, &path);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::source::normalize_http_directory_path(path.as_deref())
+    }))
+    .unwrap_or_else(|_| "/".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceParseSmbJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    input: JString<'local>,
+) -> jstring {
+    let input = jstring_arg(&mut env, &input);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let Some(spec) = silicon_core::source::parse_smb_source_spec(input.as_deref().unwrap_or(""))
+        else {
+            return String::new();
+        };
+        serde_json::json!({
+            "host": spec.host,
+            "share": spec.share,
+            "path": spec.path,
+            "username": spec.username,
+            "password": spec.password,
+        })
+        .to_string()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+fn smb_spec_from_json(value: &serde_json::Value) -> Option<silicon_core::source::SmbSourceSpec> {
+    let object = value.as_object()?;
+    let host = object.get("host").and_then(serde_json::Value::as_str)?;
+    let share = object.get("share").and_then(serde_json::Value::as_str).unwrap_or("");
+    let path = object.get("path").and_then(serde_json::Value::as_str);
+    let username = object.get("username").and_then(serde_json::Value::as_str);
+    let password = object.get("password").and_then(serde_json::Value::as_str);
+    silicon_core::source::build_smb_source_spec(host, share, path, username, password)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceBuildSmbId<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    spec_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &spec_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()
+            .as_ref()
+            .and_then(smb_spec_from_json)
+            .map(|spec| silicon_core::source::build_smb_source_id(&spec))
+            .unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceBuildSmbRequestUri<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    spec_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &spec_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()
+            .as_ref()
+            .and_then(smb_spec_from_json)
+            .map(|spec| silicon_core::source::build_smb_request_uri(&spec))
+            .unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sourceNormalizeSmbPathForShare<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let path = jstring_arg(&mut env, &path);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::source::normalize_smb_path_for_share(path.as_deref()).unwrap_or_default()
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_networkNodesDecodeJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::network::decode_network_nodes(raw.as_deref()).to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_networkNodesEncodeJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    nodes_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &nodes_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let parsed =
+            serde_json::from_str::<serde_json::Value>(&raw).unwrap_or(serde_json::json!([]));
+        silicon_core::network::encode_network_nodes(&parsed).to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_networkNodeResolveSourceId<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    node_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &node_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let node = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or(serde_json::Value::Null);
+        match silicon_core::network::resolve_node_source_id(&node) {
+            serde_json::Value::String(text) => text,
+            _ => String::new(),
+        }
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_networkNodeResolveOpenInput<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    node_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &node_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let node = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or(serde_json::Value::Null);
+        match silicon_core::network::resolve_node_open_input(&node) {
+            serde_json::Value::String(text) => text,
+            _ => String::new(),
+        }
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_networkNodeResolveHttpRootPath<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    node_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &node_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let node = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or(serde_json::Value::Null);
+        match silicon_core::network::resolve_node_http_root_path(&node) {
+            serde_json::Value::String(text) => text,
+            _ => String::new(),
+        }
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_networkNodeResolveDisplaySource<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    node_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &node_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let node = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or(serde_json::Value::Null);
+        match silicon_core::network::resolve_node_display_source(&node) {
+            serde_json::Value::String(text) => text,
+            _ => String::new(),
+        }
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_networkNodeResolveDisplayTitle<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    node_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &node_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let node = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or(serde_json::Value::Null);
+        match silicon_core::network::resolve_node_display_title(&node) {
+            serde_json::Value::String(text) => text,
+            _ => String::new(),
+        }
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_networkMergeSourceMetadata<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    nodes_json: JString<'local>,
+    source_id: JString<'local>,
+    title: JString<'local>,
+    artist: JString<'local>,
+) -> jstring {
+    let nodes = jstring_arg(&mut env, &nodes_json).unwrap_or_else(|| "[]".to_string());
+    let source = jstring_arg(&mut env, &source_id).unwrap_or_default();
+    let title = jstring_arg(&mut env, &title);
+    let artist = jstring_arg(&mut env, &artist);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let parsed = serde_json::from_str::<serde_json::Value>(&nodes).unwrap_or(serde_json::json!([]));
+        silicon_core::network::merge_network_source_metadata(
+            &parsed,
+            &source,
+            title.as_deref(),
+            artist.as_deref(),
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+fn credential_model_from_json(raw: &str) -> silicon_core::network::CredentialStoreModel {
+    silicon_core::network::CredentialStoreModel::from_json(Some(raw))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_credentialsDecodeJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::network::CredentialStoreModel::from_json(raw.as_deref()).to_json()
+    }))
+    .unwrap_or_else(|_| r#"{"version":1,"smb":[],"http":[]}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_credentialsRememberSmb<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    model_json: JString<'local>,
+    spec_json: JString<'local>,
+    username: JString<'local>,
+    password: JString<'local>,
+) -> jstring {
+    let model = jstring_arg(&mut env, &model_json).unwrap_or_default();
+    let spec = jstring_arg(&mut env, &spec_json).unwrap_or_default();
+    let username = jstring_arg(&mut env, &username);
+    let password = jstring_arg(&mut env, &password);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let mut store = credential_model_from_json(&model);
+        let parsed = serde_json::from_str::<serde_json::Value>(&spec).ok();
+        if let Some(spec) = parsed.as_ref().and_then(smb_spec_from_json) {
+            store.remember_smb(&spec, username.as_deref(), password.as_deref());
+        }
+        store.to_json()
+    }))
+    .unwrap_or_else(|_| model);
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_credentialsRememberHttp<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    model_json: JString<'local>,
+    spec_json: JString<'local>,
+    username: JString<'local>,
+    password: JString<'local>,
+) -> jstring {
+    let model = jstring_arg(&mut env, &model_json).unwrap_or_default();
+    let spec = jstring_arg(&mut env, &spec_json).unwrap_or_default();
+    let username = jstring_arg(&mut env, &username);
+    let password = jstring_arg(&mut env, &password);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let mut store = credential_model_from_json(&model);
+        let parsed = serde_json::from_str::<serde_json::Value>(&spec).ok();
+        if let Some(spec) = parsed.as_ref().and_then(http_spec_from_json) {
+            store.remember_http(&spec, username.as_deref(), password.as_deref());
+        }
+        store.to_json()
+    }))
+    .unwrap_or_else(|_| model);
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_credentialsApplySmb<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    model_json: JString<'local>,
+    spec_json: JString<'local>,
+) -> jstring {
+    let model = jstring_arg(&mut env, &model_json).unwrap_or_default();
+    let spec = jstring_arg(&mut env, &spec_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let store = credential_model_from_json(&model);
+        let parsed = serde_json::from_str::<serde_json::Value>(&spec).ok();
+        let Some(spec) = parsed.as_ref().and_then(smb_spec_from_json) else {
+            return "{}".to_string();
+        };
+        let applied = store.apply_smb(&spec);
+        serde_json::json!({
+            "host": applied.host,
+            "share": applied.share,
+            "path": applied.path,
+            "username": applied.username,
+            "password": applied.password,
+        })
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_credentialsApplyHttp<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    model_json: JString<'local>,
+    spec_json: JString<'local>,
+) -> jstring {
+    let model = jstring_arg(&mut env, &model_json).unwrap_or_default();
+    let spec = jstring_arg(&mut env, &spec_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let store = credential_model_from_json(&model);
+        let parsed = serde_json::from_str::<serde_json::Value>(&spec).ok();
+        let Some(spec) = parsed.as_ref().and_then(http_spec_from_json) else {
+            return "{}".to_string();
+        };
+        let applied = store.apply_http(&spec);
+        serde_json::json!({
+            "scheme": applied.scheme,
+            "host": applied.host,
+            "port": applied.port,
+            "path": applied.path,
+            "query": applied.query,
+            "username": applied.username,
+            "password": applied.password,
+        })
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_credentialsClear<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    model_json: JString<'local>,
+) -> jstring {
+    let model = jstring_arg(&mut env, &model_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let mut store = credential_model_from_json(&model);
+        store.clear();
+        store.to_json()
+    }))
+    .unwrap_or_else(|_| model);
+    new_jstring(&mut env, &result)
+}

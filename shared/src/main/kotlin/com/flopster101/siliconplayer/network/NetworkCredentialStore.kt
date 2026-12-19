@@ -22,88 +22,68 @@ private data class StoredNetworkCredential(
 internal object NetworkCredentialStore {
     private val lock = Any()
     private var loaded = false
-    private val smbCredentials = LinkedHashMap<String, StoredNetworkCredential>()
-    private val httpCredentials = LinkedHashMap<String, LinkedHashMap<String, StoredNetworkCredential>>()
+    private var modelJson: String = """{"version":1,"smb":[],"http":[]}"""
 
     fun remember(spec: SmbSourceSpec, username: String? = spec.username, password: String? = spec.password) {
-        val normalizedUsername = username?.trim().takeUnless { it.isNullOrBlank() }
-        val normalizedPassword = password?.trim().takeUnless { it.isNullOrBlank() }
-        val exactKey = smbExactKey(spec)
-        val hostKey = smbHostKey(spec)
         synchronized(lock) {
             ensureLoadedLocked()
-            if (normalizedUsername == null && normalizedPassword == null) {
-                smbCredentials.remove(exactKey)
-                smbCredentials.remove(hostKey)
-            } else {
-                val stored = StoredNetworkCredential(normalizedUsername, normalizedPassword)
-                smbCredentials[exactKey] = stored
-                smbCredentials[hostKey] = stored
-            }
+            modelJson = SiliconCoreBridge.credentialsRememberSmb(
+                modelJson,
+                smbSpecToJson(spec),
+                username?.trim().takeUnless { it.isNullOrBlank() },
+                password?.trim().takeUnless { it.isNullOrBlank() }
+            )
             persistLocked()
         }
     }
 
     fun remember(spec: HttpSourceSpec, username: String? = spec.username, password: String? = spec.password) {
-        val normalizedUsername = username?.trim().takeUnless { it.isNullOrBlank() }
-        val normalizedPassword = password?.trim().takeUnless { it.isNullOrBlank() }
-        val authorityKey = httpAuthorityKey(spec)
-        val exactScope = httpDirectoryScope(spec)
         synchronized(lock) {
             ensureLoadedLocked()
-            val scopedMap = httpCredentials.getOrPut(authorityKey) { LinkedHashMap() }
-            if (normalizedUsername == null && normalizedPassword == null) {
-                scopedMap.remove(exactScope)
-                scopedMap.remove(NETWORK_CREDENTIALS_HTTP_ROOT_SCOPE)
-                if (scopedMap.isEmpty()) {
-                    httpCredentials.remove(authorityKey)
-                }
-            } else {
-                val stored = StoredNetworkCredential(normalizedUsername, normalizedPassword)
-                scopedMap[exactScope] = stored
-                scopedMap[NETWORK_CREDENTIALS_HTTP_ROOT_SCOPE] = stored
-            }
+            modelJson = SiliconCoreBridge.credentialsRememberHttp(
+                modelJson,
+                httpSpecToJson(spec),
+                username?.trim().takeUnless { it.isNullOrBlank() },
+                password?.trim().takeUnless { it.isNullOrBlank() }
+            )
             persistLocked()
         }
     }
 
     fun applyTo(spec: SmbSourceSpec): SmbSourceSpec {
-        val stored = synchronized(lock) {
+        val result = synchronized(lock) {
             ensureLoadedLocked()
-            smbCredentials[smbExactKey(spec)] ?: smbCredentials[smbHostKey(spec)]
+            SiliconCoreBridge.credentialsApplySmb(modelJson, smbSpecToJson(spec))
         }
-        val merged = mergeCredentials(
-            existingUsername = spec.username,
-            existingPassword = spec.password,
-            stored = stored
-        )
-        return spec.copy(
-            username = merged.first,
-            password = merged.second
-        )
+        return runCatching {
+            val json = JSONObject(result)
+            spec.copy(
+                host = json.optString("host", spec.host),
+                share = json.optString("share", spec.share),
+                path = json.optString("path", "").ifBlank { null },
+                username = json.optString("username", "").ifBlank { null },
+                password = json.optString("password", "").ifBlank { null }
+            )
+        }.getOrElse { spec }
     }
 
     fun applyTo(spec: HttpSourceSpec): HttpSourceSpec {
-        val authorityKey = httpAuthorityKey(spec)
-        val targetScope = httpDirectoryScope(spec)
-        val stored = synchronized(lock) {
+        val result = synchronized(lock) {
             ensureLoadedLocked()
-            httpCredentials[authorityKey]
-                ?.entries
-                ?.asSequence()
-                ?.filter { (pathScope, _) -> httpScopeMatches(targetScope, pathScope) }
-                ?.maxByOrNull { (pathScope, _) -> pathScope.length }
-                ?.value
+            SiliconCoreBridge.credentialsApplyHttp(modelJson, httpSpecToJson(spec))
         }
-        val merged = mergeCredentials(
-            existingUsername = spec.username,
-            existingPassword = spec.password,
-            stored = stored
-        )
-        return spec.copy(
-            username = merged.first,
-            password = merged.second
-        )
+        return runCatching {
+            val json = JSONObject(result)
+            spec.copy(
+                scheme = json.optString("scheme", spec.scheme),
+                host = json.optString("host", spec.host),
+                port = json.optInt("port", -1).takeIf { it > 0 },
+                path = json.optString("path", spec.path),
+                query = json.optString("query", "").ifBlank { null },
+                username = json.optString("username", "").ifBlank { null },
+                password = json.optString("password", "").ifBlank { null }
+            )
+        }.getOrElse { spec }
     }
 
     fun resolvedCredentialPair(spec: SmbSourceSpec): Pair<String?, String?>? {
@@ -126,8 +106,7 @@ internal object NetworkCredentialStore {
     fun clearAll() {
         synchronized(lock) {
             ensureLoadedLocked()
-            smbCredentials.clear()
-            httpCredentials.clear()
+            modelJson = SiliconCoreBridge.credentialsClear(modelJson)
             persistLocked()
             // persistLocked rotates the previous credentials into the backup
             // file, so drop both to leave no plaintext behind.
@@ -156,22 +135,23 @@ internal object NetworkCredentialStore {
 
     private fun ensureLoadedLocked() {
         if (loaded) return
-        smbCredentials.clear()
-        httpCredentials.clear()
         val legacyKey = AppPreferenceKeys.NETWORK_CREDENTIALS_JSON
         val file = configDirProvider?.invoke()?.let { File(it, NETWORK_CREDENTIALS_FILE_NAME) }
         val fileRaw = file?.let { firstParsableJson(readCandidateTexts(it), isObject = true) }
         if (fileRaw != null) {
-            decodeCredentialsLocked(fileRaw)
+            modelJson = SiliconCoreBridge.credentialsDecodeJson(fileRaw)
             clearLegacyDomainKey(legacyPrefsOrNull(), legacyKey)
         } else {
             val legacyRaw = legacyPrefsOrNull()?.getString(legacyKey, null)
             if (!legacyRaw.isNullOrBlank()) {
-                decodeCredentialsLocked(legacyRaw)
+                modelJson = SiliconCoreBridge.credentialsDecodeJson(legacyRaw)
                 if (file != null) {
-                    writeTextAtomic(file, encodeCredentialsLocked())
+                    writeTextAtomic(file, modelJson)
+                    restrictToOwnerLocked(file)
                     clearLegacyDomainKey(legacyPrefsOrNull(), legacyKey)
                 }
+            } else {
+                modelJson = SiliconCoreBridge.credentialsDecodeJson(null)
             }
         }
         loaded = true
@@ -180,93 +160,13 @@ internal object NetworkCredentialStore {
     private fun legacyPrefsOrNull(): AppPreferences? =
         runCatching { preferencesProvider?.invoke() }.getOrNull()
 
-    private fun decodeCredentialsLocked(raw: String) {
-        runCatching {
-            val root = JSONObject(raw)
-            val version = root.optInt("version", NETWORK_CREDENTIALS_STORE_VERSION)
-            if (version == NETWORK_CREDENTIALS_STORE_VERSION) {
-                root.optJSONArray("smb")?.let(::loadSmbCredentialsLocked)
-                root.optJSONArray("http")?.let(::loadHttpCredentialsLocked)
-            }
-        }
-    }
-
-    private fun loadSmbCredentialsLocked(array: JSONArray) {
-        for (index in 0 until array.length()) {
-            val item = array.optJSONObject(index) ?: continue
-            val host = item.optString("host", "").trim().lowercase(Locale.ROOT)
-            if (host.isBlank()) continue
-            val share = item.optString("share", "").trim().lowercase(Locale.ROOT)
-            val username = item.optString("username", "").trim().ifBlank { null }
-            val password = item.optString("password", "").trim().ifBlank { null }
-            if (username == null && password == null) continue
-            smbCredentials["$host|$share"] = StoredNetworkCredential(username, password)
-        }
-    }
-
-    private fun loadHttpCredentialsLocked(array: JSONArray) {
-        for (index in 0 until array.length()) {
-            val item = array.optJSONObject(index) ?: continue
-            val scheme = item.optString("scheme", "").trim().lowercase(Locale.ROOT)
-            val host = item.optString("host", "").trim().lowercase(Locale.ROOT)
-            if ((scheme != "http" && scheme != "https") || host.isBlank()) continue
-            val port = item.optInt("port", -1).takeIf { it > 0 }
-            val pathScope = normalizeHttpDirectoryPath(
-                item.optString("pathScope", NETWORK_CREDENTIALS_HTTP_ROOT_SCOPE)
-            )
-            val username = item.optString("username", "").trim().ifBlank { null }
-            val password = item.optString("password", "").trim().ifBlank { null }
-            if (username == null && password == null) continue
-            httpCredentials
-                .getOrPut("$scheme|$host|${port ?: -1}") { LinkedHashMap() }[pathScope] =
-                StoredNetworkCredential(username, password)
-        }
-    }
-
-    private fun encodeCredentialsLocked(): String {
-        val root = JSONObject()
-            .put("version", NETWORK_CREDENTIALS_STORE_VERSION)
-            .put("smb", JSONArray().apply {
-                smbCredentials.forEach { (key, credential) ->
-                    val host = key.substringBefore('|')
-                    val share = key.substringAfter('|', "")
-                    put(
-                        JSONObject()
-                            .put("host", host)
-                            .put("share", share)
-                            .put("username", credential.username.orEmpty())
-                            .put("password", credential.password.orEmpty())
-                    )
-                }
-            })
-            .put("http", JSONArray().apply {
-                httpCredentials.forEach { (authorityKey, scopedCredentials) ->
-                    val scheme = authorityKey.substringBefore('|')
-                    val host = authorityKey.substringAfter('|').substringBefore('|')
-                    val port = authorityKey.substringAfterLast('|').toIntOrNull()
-                    scopedCredentials.forEach { (pathScope, credential) ->
-                        put(
-                            JSONObject()
-                                .put("scheme", scheme)
-                                .put("host", host)
-                                .put("port", port ?: -1)
-                                .put("pathScope", pathScope)
-                                .put("username", credential.username.orEmpty())
-                                .put("password", credential.password.orEmpty())
-                        )
-                    }
-                }
-            })
-        return root.toString()
-    }
-
     private fun persistLocked() {
         val file = configDirProvider?.invoke()?.let { File(it, NETWORK_CREDENTIALS_FILE_NAME) }
         if (file != null) {
-            writeTextAtomic(file, encodeCredentialsLocked())
+            writeTextAtomic(file, modelJson)
             restrictToOwnerLocked(file)
         } else {
-            prefs().edit().putString(AppPreferenceKeys.NETWORK_CREDENTIALS_JSON, encodeCredentialsLocked()).apply()
+            prefs().edit().putString(AppPreferenceKeys.NETWORK_CREDENTIALS_JSON, modelJson).apply()
         }
     }
 

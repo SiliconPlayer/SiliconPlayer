@@ -77,118 +77,83 @@ internal fun readNetworkNodes(
 }
 
 internal fun decodeNetworkNodes(raw: String?): List<NetworkNode> {
-    val normalized = raw?.trim().takeUnless { it.isNullOrBlank() } ?: return emptyList()
-    return try {
-        val array = JSONArray(normalized)
-        val parsed = buildList {
-            for (index in 0 until array.length()) {
-                val objectValue = array.optJSONObject(index) ?: continue
-                val id = objectValue.optLong("id", -1L)
-                if (id < 0L) continue
-                val parentId = objectValue.optLong("parentId", -1L).takeIf { it >= 0L }
-                val title = objectValue.optString("title", "").trim()
-                when (objectValue.optString("type", "")) {
-                    NETWORK_NODE_TYPE_FOLDER -> {
-                        if (title.isBlank()) continue
-                        add(
-                            NetworkNode(
-                                id = id,
-                                parentId = parentId,
-                                type = NetworkNodeType.Folder,
-                                title = title
-                            )
-                        )
-                    }
+    val canonical = SiliconCoreBridge.networkNodesDecodeJson(raw)
+    return readNetworkNodesFromJson(JSONArray(canonical)).also { nodes ->
+        if (nodes.isNotEmpty() || raw.isNullOrBlank()) {
+            NetworkNodesHolder.current = nodes
+        }
+    }
+}
 
-                    NETWORK_NODE_TYPE_REMOTE_SOURCE -> {
-                        val source = objectValue.optString("source", "").trim()
-                        rememberEmbeddedNetworkCredentials(source)
-                        var sourceKind = when (objectValue.optString("sourceKind", "").trim()) {
-                            NETWORK_SOURCE_KIND_SMB -> NetworkSourceKind.Smb
-                            else -> NetworkSourceKind.Generic
-                        }
-                        if (sourceKind == NetworkSourceKind.Generic && parseSmbSourceSpecFromInput(source) != null) {
-                            sourceKind = NetworkSourceKind.Smb
-                        }
-                        val metadataTitle = objectValue.optString("metadataTitle", "").trim().ifBlank { null }
-                        val metadataArtist = objectValue.optString("metadataArtist", "").trim().ifBlank { null }
-                        val httpRootPath = objectValue.optString("httpRootPath", "").trim().ifBlank { null }
-                        val smbDiscoveredHostName = objectValue
-                            .optString("smbDiscoveredHostName", "")
-                            .trim()
-                            .ifBlank { null }
-                        val httpDiscoveredSiteName = objectValue
-                            .optString("httpDiscoveredSiteName", "")
-                            .trim()
-                            .ifBlank { null }
-                        val smbSpec = if (sourceKind == NetworkSourceKind.Smb) {
-                            val host = objectValue.optString("smbHost", "").trim()
-                            val share = objectValue.optString("smbShare", "").trim()
-                            val path = objectValue.optString("smbPath", "").trim().ifBlank { null }
-                            val username = objectValue.optString("smbUsername", "").trim().ifBlank { null }
-                            val password = objectValue.optString("smbPassword", "").trim().ifBlank { null }
-                            buildSmbSourceSpec(
-                                host = host,
-                                share = share,
-                                path = path,
-                                username = username,
-                                password = password
-                            )?.also { spec ->
-                                if (!spec.username.isNullOrBlank() || !spec.password.isNullOrBlank()) {
-                                    NetworkCredentialStore.remember(spec)
-                                }
-                            } ?: parseSmbSourceSpecFromInput(source)?.also { spec ->
-                                if (!spec.username.isNullOrBlank() || !spec.password.isNullOrBlank()) {
-                                    NetworkCredentialStore.remember(spec)
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                        val normalizedSource = if (sourceKind == NetworkSourceKind.Smb) {
-                            smbSpec?.let(::buildSmbSourceId)
-                        } else {
-                            parseHttpSourceSpecFromInput(source)
-                                ?.also { spec ->
-                                    if (!spec.username.isNullOrBlank() || !spec.password.isNullOrBlank()) {
-                                        NetworkCredentialStore.remember(spec)
-                                    }
-                                }
-                                ?.let(::buildHttpSourceId)
-                                ?: source.takeIf { it.isNotBlank() }
-                        }
-                        if (normalizedSource.isNullOrBlank()) continue
-                        add(
-                            NetworkNode(
-                                id = id,
-                                parentId = parentId,
-                                type = NetworkNodeType.RemoteSource,
-                                title = title,
-                                source = normalizedSource,
-                                sourceKind = sourceKind,
-                                smbHost = smbSpec?.host,
-                                smbShare = smbSpec?.share,
-                                smbPath = smbSpec?.path,
-                                smbUsername = null,
-                                smbPassword = null,
-                                httpRootPath = httpRootPath,
-                                smbDiscoveredHostName = smbDiscoveredHostName,
-                                httpDiscoveredSiteName = httpDiscoveredSiteName,
-                                metadataTitle = metadataTitle,
-                                metadataArtist = metadataArtist
-                            )
-                        )
-                    }
+private fun readNetworkNodesFromJson(array: JSONArray): List<NetworkNode> {
+    val nodes = mutableListOf<NetworkNode>()
+    for (index in 0 until array.length()) {
+        val objectValue = array.optJSONObject(index) ?: continue
+        val id = objectValue.optLong("id", -1L)
+        if (id < 0L) continue
+        val parentId = if (objectValue.has("parentId") && !objectValue.isNull("parentId")) {
+            objectValue.optLong("parentId", -1L).takeIf { it >= 0L }
+        } else {
+            null
+        }
+        val title = objectValue.optString("title", "").trim()
+        when (objectValue.optString("type", "")) {
+            NETWORK_NODE_TYPE_FOLDER -> nodes += NetworkNode(
+                id = id,
+                parentId = parentId,
+                type = NetworkNodeType.Folder,
+                title = title
+            )
+            NETWORK_NODE_TYPE_REMOTE_SOURCE -> {
+                val source = objectValue.optString("source", "").trim()
+                rememberEmbeddedNetworkCredentials(source)
+                val sourceKind = if (objectValue.optString("sourceKind", "").trim() == NETWORK_SOURCE_KIND_SMB) {
+                    NetworkSourceKind.Smb
+                } else {
+                    NetworkSourceKind.Generic
                 }
+                val smbSpec = if (sourceKind == NetworkSourceKind.Smb) {
+                    buildSmbSourceSpec(
+                        host = objectValue.optString("smbHost", "").trim(),
+                        share = objectValue.optString("smbShare", "").trim(),
+                        path = objectValue.optString("smbPath", "").trim().ifBlank { null },
+                        username = objectValue.optString("smbUsername", "").trim().ifBlank { null },
+                        password = objectValue.optString("smbPassword", "").trim().ifBlank { null }
+                    )?.also { spec ->
+                        if (!spec.username.isNullOrBlank() || !spec.password.isNullOrBlank()) {
+                            NetworkCredentialStore.remember(spec)
+                        }
+                    }
+                } else {
+                    parseHttpSourceSpecFromInput(source)?.also { spec ->
+                        if (!spec.username.isNullOrBlank() || !spec.password.isNullOrBlank()) {
+                            NetworkCredentialStore.remember(spec)
+                        }
+                    }
+                    null
+                }
+                nodes += NetworkNode(
+                    id = id,
+                    parentId = parentId,
+                    type = NetworkNodeType.RemoteSource,
+                    title = title,
+                    source = source,
+                    sourceKind = sourceKind,
+                    smbHost = smbSpec?.host,
+                    smbShare = smbSpec?.share,
+                    smbPath = smbSpec?.path,
+                    smbUsername = null,
+                    smbPassword = null,
+                    httpRootPath = objectValue.optString("httpRootPath", "").ifBlank { null },
+                    smbDiscoveredHostName = objectValue.optString("smbDiscoveredHostName", "").ifBlank { null },
+                    httpDiscoveredSiteName = objectValue.optString("httpDiscoveredSiteName", "").ifBlank { null },
+                    metadataTitle = objectValue.optString("metadataTitle", "").ifBlank { null },
+                    metadataArtist = objectValue.optString("metadataArtist", "").ifBlank { null }
+                )
             }
         }
-        val validIds = parsed.mapTo(HashSet(parsed.size)) { it.id }
-        val result = parsed.filter { node -> node.parentId == null || validIds.contains(node.parentId) }
-        NetworkNodesHolder.current = result
-        result
-    } catch (_: Exception) {
-        emptyList()
     }
+    return nodes
 }
 
 internal fun encodeNetworkNodes(
@@ -204,42 +169,16 @@ internal fun encodeNetworkNodes(
             NetworkNodeType.Folder -> {
                 objectValue.put("type", NETWORK_NODE_TYPE_FOLDER)
             }
-
             NetworkNodeType.RemoteSource -> {
-                val resolvedSmbSpec = if (node.sourceKind == NetworkSourceKind.Smb) {
-                    buildSmbSourceSpec(
-                        host = node.smbHost.orEmpty(),
-                        share = node.smbShare.orEmpty(),
-                        path = node.smbPath,
-                        username = node.smbUsername,
-                        password = node.smbPassword
-                    ) ?: node.source?.let(::parseSmbSourceSpecFromInput)
-                } else {
-                    null
-                }
-                val sourceToWrite = if (node.sourceKind == NetworkSourceKind.Smb) {
-                    resolvedSmbSpec?.let(::buildSmbSourceId)
-                } else {
-                    node.source?.trim()?.takeUnless { it.isNullOrBlank() }?.let { source ->
-                        parseHttpSourceSpecFromInput(source)?.let(::buildHttpSourceId) ?: source
-                    }
-                }.orEmpty()
                 objectValue
                     .put("type", NETWORK_NODE_TYPE_REMOTE_SOURCE)
-                    .put("source", sourceToWrite)
-                    .put(
-                        "sourceKind",
-                        if (node.sourceKind == NetworkSourceKind.Smb) {
-                            NETWORK_SOURCE_KIND_SMB
-                        } else {
-                            NETWORK_SOURCE_KIND_GENERIC
-                        }
-                    )
-                    .put("smbHost", resolvedSmbSpec?.host.orEmpty())
-                    .put("smbShare", resolvedSmbSpec?.share.orEmpty())
-                    .put("smbPath", resolvedSmbSpec?.path.orEmpty())
-                    .put("smbUsername", "")
-                    .put("smbPassword", "")
+                    .put("source", node.source.orEmpty())
+                    .put("sourceKind", if (node.sourceKind == NetworkSourceKind.Smb) NETWORK_SOURCE_KIND_SMB else NETWORK_SOURCE_KIND_GENERIC)
+                    .put("smbHost", node.smbHost.orEmpty())
+                    .put("smbShare", node.smbShare.orEmpty())
+                    .put("smbPath", node.smbPath.orEmpty())
+                    .put("smbUsername", node.smbUsername.orEmpty())
+                    .put("smbPassword", node.smbPassword.orEmpty())
                     .put("httpRootPath", node.httpRootPath.orEmpty())
                     .put("smbDiscoveredHostName", node.smbDiscoveredHostName.orEmpty())
                     .put("httpDiscoveredSiteName", node.httpDiscoveredSiteName.orEmpty())
@@ -249,7 +188,7 @@ internal fun encodeNetworkNodes(
         }
         array.put(objectValue)
     }
-    return array.toString()
+    return SiliconCoreBridge.networkNodesEncodeJson(array.toString())
 }
 
 internal fun writeNetworkNodes(
@@ -286,27 +225,14 @@ internal fun mergeNetworkSourceMetadata(
     title: String?,
     artist: String?
 ): List<NetworkNode> {
-    val normalizedTitle = title?.trim().takeUnless { it.isNullOrBlank() }
-    val normalizedArtist = artist?.trim().takeUnless { it.isNullOrBlank() }
-    if (normalizedTitle == null && normalizedArtist == null) return nodes
-    var changed = false
-    val updated = nodes.map { node ->
-        val nodeSourceId = resolveNetworkNodeSourceId(node)
-        if (node.type != NetworkNodeType.RemoteSource || !samePath(nodeSourceId, sourceId)) {
-            return@map node
-        }
-        val resolvedTitle = normalizedTitle ?: node.metadataTitle
-        val resolvedArtist = normalizedArtist ?: node.metadataArtist
-        if (resolvedTitle == node.metadataTitle && resolvedArtist == node.metadataArtist) {
-            return@map node
-        }
-        changed = true
-        node.copy(
-            metadataTitle = resolvedTitle,
-            metadataArtist = resolvedArtist
-        )
-    }
-    return if (changed) updated else nodes
+    val nodesJson = JSONArray().apply { nodes.forEach { put(networkNodeToJson(it)) } }
+    val merged = SiliconCoreBridge.networkMergeSourceMetadata(
+        nodesJson.toString(),
+        sourceId,
+        title,
+        artist
+    )
+    return readNetworkNodesFromJson(JSONArray(merged))
 }
 
 internal fun formatNetworkFolderSummary(
@@ -326,6 +252,29 @@ internal fun formatNetworkFolderSummary(
 private fun pluralizeNetworkCount(count: Int, singular: String): String {
     val word = if (count == 1) singular else "${singular}s"
     return "$count $word"
+}
+
+private fun networkNodeToJson(node: NetworkNode): JSONObject {
+    val objectValue = JSONObject()
+        .put("id", node.id)
+        .put("parentId", node.parentId ?: -1L)
+        .put("title", node.title)
+        .put("source", node.source ?: JSONObject.NULL)
+        .put("sourceKind", if (node.sourceKind == NetworkSourceKind.Smb) NETWORK_SOURCE_KIND_SMB else NETWORK_SOURCE_KIND_GENERIC)
+        .put("smbHost", node.smbHost ?: JSONObject.NULL)
+        .put("smbShare", node.smbShare ?: JSONObject.NULL)
+        .put("smbPath", node.smbPath ?: JSONObject.NULL)
+        .put("smbUsername", node.smbUsername ?: JSONObject.NULL)
+        .put("smbPassword", node.smbPassword ?: JSONObject.NULL)
+        .put("httpRootPath", node.httpRootPath ?: JSONObject.NULL)
+        .put("smbDiscoveredHostName", node.smbDiscoveredHostName ?: JSONObject.NULL)
+        .put("httpDiscoveredSiteName", node.httpDiscoveredSiteName ?: JSONObject.NULL)
+        .put("metadataTitle", node.metadataTitle ?: JSONObject.NULL)
+        .put("metadataArtist", node.metadataArtist ?: JSONObject.NULL)
+    return objectValue.put(
+        "type",
+        if (node.type == NetworkNodeType.Folder) NETWORK_NODE_TYPE_FOLDER else NETWORK_NODE_TYPE_REMOTE_SOURCE
+    )
 }
 
 internal fun resolveNetworkNodeSmbSpec(node: NetworkNode): SmbSourceSpec? {
@@ -374,67 +323,16 @@ internal fun resolveNetworkNodeOpenInput(node: NetworkNode): String? {
 }
 
 internal fun resolveNetworkNodeHttpRootPath(node: NetworkNode): String? {
-    if (node.type != NetworkNodeType.RemoteSource || node.sourceKind == NetworkSourceKind.Smb) {
-        return null
-    }
-    return node.httpRootPath
-        ?.trim()
-        .takeUnless { it.isNullOrBlank() }
-        ?.let(::normalizeHttpDirectoryPath)
+    return SiliconCoreBridge.networkNodeResolveHttpRootPath(networkNodeToJson(node).toString())
+        .takeUnless { it.isBlank() }
 }
 
 internal fun resolveNetworkNodeDisplaySource(node: NetworkNode): String {
-    return if (node.type == NetworkNodeType.RemoteSource && node.sourceKind == NetworkSourceKind.Smb) {
-        resolveNetworkNodeSmbSpec(node)
-            ?.let(::buildSmbDisplayUri)
-            .orEmpty()
-    } else {
-        val source = node.source.orEmpty()
-        parseHttpSourceSpecFromInput(source)
-            ?.let(::buildHttpDisplayUri)
-            ?: source
-    }
+    return SiliconCoreBridge.networkNodeResolveDisplaySource(networkNodeToJson(node).toString())
 }
 
 internal fun resolveNetworkNodeDisplayTitle(node: NetworkNode): String {
-    if (node.type == NetworkNodeType.Folder) return node.title
-    if (node.type != NetworkNodeType.RemoteSource) return node.title
-    if (node.sourceKind != NetworkSourceKind.Smb) {
-        val source = node.source.orEmpty()
-        val httpSpec = parseHttpSourceSpecFromInput(source)
-        val explicitTitle = node.title.trim()
-        val hasExplicitTitle = explicitTitle.isNotBlank() && !isLegacyAutoHttpTitle(explicitTitle, httpSpec)
-        if (hasExplicitTitle) {
-            return explicitTitle
-        }
-        val discoveredSiteName = node.httpDiscoveredSiteName
-            ?.trim()
-            .takeUnless { it.isNullOrBlank() }
-        if (!discoveredSiteName.isNullOrBlank()) {
-            return discoveredSiteName
-        }
-        return httpSpec?.let(::buildHttpDisplayUri) ?: source
-    }
-
-    val spec = resolveNetworkNodeSmbSpec(node)
-    val explicitTitle = node.title.trim()
-    val hasExplicitTitle = explicitTitle.isNotBlank() && !isLegacyAutoSmbTitle(explicitTitle, spec)
-    if (hasExplicitTitle) {
-        return explicitTitle
-    }
-    val hostLabel = normalizeSmbHostDisplayLabel(
-        node.smbDiscoveredHostName?.trim().takeUnless { it.isNullOrBlank() }
-            ?: spec?.host.orEmpty()
-    )
-    return if (spec == null) {
-        node.source.orEmpty()
-    } else if (spec.share.isBlank()) {
-        hostLabel
-    } else if (spec.path.isNullOrBlank()) {
-        "$hostLabel/${spec.share}"
-    } else {
-        "$hostLabel/${spec.share}/${spec.path}"
-    }
+    return SiliconCoreBridge.networkNodeResolveDisplayTitle(networkNodeToJson(node).toString())
 }
 
 internal fun rememberHttpCredentialsForNetworkNode(

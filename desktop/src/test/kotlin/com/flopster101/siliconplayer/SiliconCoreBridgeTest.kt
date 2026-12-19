@@ -153,6 +153,64 @@ class SiliconCoreBridgeTest {
     }
 
     @Test
+    fun sourceAndNetworkHelpersAnswerFromRustCore() {
+        val http = SiliconCoreBridge.sourceParseHttpJson("http://user:pass@example.com:8080/a/song.mp3?x=1")
+        assertTrue(http.contains("\"host\":\"example.com\""))
+        assertEquals(
+            "http://example.com:8080/a/song.mp3?x=1",
+            SiliconCoreBridge.sourceBuildHttpId(http)
+        )
+        assertEquals(
+            "http://user:pass@example.com:8080/a/song.mp3?x=1",
+            SiliconCoreBridge.sourceBuildHttpRequestUri(http)
+        )
+        assertEquals("/a/b/", SiliconCoreBridge.sourceNormalizeHttpDirectoryPath("/a/b"))
+        val smb = SiliconCoreBridge.sourceParseSmbJson("smb://user:pass@NAS/Music/song.mod")
+        assertEquals("smb://nas/Music/song.mod", SiliconCoreBridge.sourceBuildSmbId(smb))
+        assertEquals("a/b", SiliconCoreBridge.sourceNormalizeSmbPathForShare("\\a\\.\\b/"))
+
+        val decoded = SiliconCoreBridge.networkNodesDecodeJson(
+            """[{"id":1,"parentId":-1,"type":"folder","title":"NAS"},{"id":2,"parentId":1,"type":"remote_source","title":"Music","source":"smb://NAS/Music/song.mod"}]"""
+        )
+        val array = org.json.JSONArray(decoded)
+        assertEquals(2, array.length())
+        assertEquals("smb", array.getJSONObject(1).optString("sourceKind"))
+        assertEquals("smb://nas/Music/song.mod", array.getJSONObject(1).optString("source"))
+        val node = array.getJSONObject(1).toString()
+        assertEquals("smb://nas/Music/song.mod", SiliconCoreBridge.networkNodeResolveSourceId(node))
+        assertEquals("smb://nas/Music/song.mod", SiliconCoreBridge.networkNodeResolveDisplaySource(node))
+        assertEquals("Music", SiliconCoreBridge.networkNodeResolveDisplayTitle(node))
+        assertEquals("", SiliconCoreBridge.networkNodeResolveHttpRootPath(node))
+        val merged = SiliconCoreBridge.networkMergeSourceMetadata(decoded, "smb://nas/Music/song.mod", "Album", "Artist")
+        assertTrue(merged.contains("\"metadataTitle\":\"Album\""))
+        assertTrue(merged.contains("\"metadataArtist\":\"Artist\""))
+    }
+
+    @Test
+    fun credentialStoreModelAnswersFromRustCore() {
+        val empty = SiliconCoreBridge.credentialsDecodeJson(null)
+        val smbSpec = """{"host":"nas","share":"music","path":null,"username":null,"password":null}"""
+        val remembered = SiliconCoreBridge.credentialsRememberSmb(empty, smbSpec, "user", "secret")
+        assertTrue(remembered.contains("\"host\":\"nas\""))
+        val applied = SiliconCoreBridge.credentialsApplySmb(remembered, smbSpec)
+        assertTrue(applied.contains("\"username\":\"user\""))
+        assertTrue(applied.contains("\"password\":\"secret\""))
+        val httpSpec = """{"scheme":"https","host":"example.com","port":-1,"path":"/music/a.mp3","query":null,"username":null,"password":null}"""
+        val withHttp = SiliconCoreBridge.credentialsRememberHttp(remembered, httpSpec, "huser", "hpass")
+        val appliedHttp = SiliconCoreBridge.credentialsApplyHttp(withHttp, httpSpec)
+        assertTrue(appliedHttp.contains("\"username\":\"huser\""))
+        assertEquals(
+            SiliconCoreBridge.credentialsDecodeJson(withHttp),
+            SiliconCoreBridge.credentialsDecodeJson(withHttp)
+        )
+        val cleared = SiliconCoreBridge.credentialsClear(withHttp)
+        val clearedJson = org.json.JSONObject(cleared)
+        assertEquals(1, clearedJson.optInt("version"))
+        assertEquals(0, clearedJson.getJSONArray("smb").length())
+        assertEquals(0, clearedJson.getJSONArray("http").length())
+    }
+
+    @Test
     fun migrationRunsOnceAndReportsStatus() {
         val dir = Files.createTempDirectory("silicon-core-migration-").toFile()
         try {

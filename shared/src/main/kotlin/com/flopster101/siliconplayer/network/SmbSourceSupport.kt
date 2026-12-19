@@ -35,57 +35,40 @@ internal fun buildSmbSourceSpec(
     )
 }
 
+internal fun smbSpecToJson(spec: SmbSourceSpec): String {
+    return org.json.JSONObject()
+        .put("host", spec.host)
+        .put("share", spec.share)
+        .put("path", spec.path ?: org.json.JSONObject.NULL)
+        .put("username", spec.username ?: org.json.JSONObject.NULL)
+        .put("password", spec.password ?: org.json.JSONObject.NULL)
+        .toString()
+}
+
+private fun parseSmbSpecJson(raw: String): SmbSourceSpec? {
+    if (raw.isBlank()) return null
+    return runCatching {
+        val json = org.json.JSONObject(raw)
+        SmbSourceSpec(
+            host = json.optString("host"),
+            share = json.optString("share"),
+            path = json.optString("path", "").ifBlank { null },
+            username = json.optString("username", "").ifBlank { null },
+            password = json.optString("password", "").ifBlank { null }
+        )
+    }.getOrNull()
+}
+
 internal fun parseSmbSourceSpecFromInput(input: String): SmbSourceSpec? {
-    val trimmed = input.trim()
-    if (!trimmed.startsWith("smb://", ignoreCase = true)) return null
-    val withoutScheme = trimmed.substringAfter("://", missingDelimiterValue = "")
-    if (withoutScheme.isBlank()) return null
-
-    val authorityAndPath = withoutScheme
-        .substringBefore('#')
-        .substringBefore('?')
-    val authorityPart = authorityAndPath.substringBefore('/').trim()
-    val rawPathPart = authorityAndPath.substringAfter('/', missingDelimiterValue = "").trim()
-    if (authorityPart.isBlank()) return null
-
-    val userInfoPart = authorityPart.substringBefore('@', missingDelimiterValue = "")
-        .takeIf { authorityPart.contains('@') }
-    val hostPartRaw = authorityPart.substringAfter('@', authorityPart).trim()
-    val host = hostPartRaw
-        .removePrefix("[")
-        .removeSuffix("]")
-        .trim()
-    if (host.isBlank()) return null
-
-    val segments = rawPathPart
-        .replace('\\', '/')
-        .split('/')
-        .map { segment -> safeUriDecode(segment).trim() }
-        .filter { it.isNotBlank() }
-    val share = segments.firstOrNull().orEmpty()
-    val relativePath = if (share.isBlank()) null else segments.drop(1).joinToString("/").ifBlank { null }
-    val (username, password) = parseSmbUserInfo(userInfoPart)
-    return buildSmbSourceSpec(
-        host = host,
-        share = share,
-        path = relativePath,
-        username = username,
-        password = password
-    )
+    return parseSmbSpecJson(SiliconCoreBridge.sourceParseSmbJson(input))
 }
 
 internal fun buildSmbSourceId(spec: SmbSourceSpec): String {
-    return buildSmbUri(
-        spec = spec.copy(
-            username = null,
-            password = null
-        ),
-        includePassword = false
-    )
+    return SiliconCoreBridge.sourceBuildSmbId(smbSpecToJson(spec))
 }
 
 internal fun buildSmbRequestUri(spec: SmbSourceSpec): String {
-    return buildSmbUri(spec = spec, includePassword = true)
+    return SiliconCoreBridge.sourceBuildSmbRequestUri(smbSpecToJson(spec))
 }
 
 internal fun resolveSmbDisplayHost(
@@ -161,68 +144,4 @@ internal fun formatSourceIdForDisplay(
     return normalized
 }
 
-private fun buildSmbUri(spec: SmbSourceSpec, includePassword: Boolean): String {
-    val authorityHost = buildSmbAuthorityHost(spec.host)
-    val normalizedUsername = spec.username?.trim().takeUnless { it.isNullOrBlank() }
-    val normalizedPassword = spec.password?.trim().takeUnless { it.isNullOrBlank() }
-    val encodedUserInfo = if (normalizedUsername == null) {
-        null
-    } else {
-        buildString {
-            append(safeUriEncode(normalizedUsername))
-            if (includePassword && normalizedPassword != null) {
-                append(":")
-                append(safeUriEncode(normalizedPassword))
-            }
-        }
-    }
-    val authority = if (encodedUserInfo == null) {
-        authorityHost
-    } else {
-        "$encodedUserInfo@$authorityHost"
-    }
-    val pathSegments = mutableListOf<String>()
-    val share = spec.share.trim()
-    if (share.isNotBlank()) {
-        pathSegments.add(safeUriEncode(share))
-        normalizeSmbPathForShare(spec.path)
-            ?.split('/')
-            ?.filter { it.isNotBlank() }
-            ?.forEach { segment ->
-                pathSegments.add(safeUriEncode(segment))
-            }
-    }
-    val path = if (pathSegments.isEmpty()) "" else "/" + pathSegments.joinToString("/")
-    return "smb://$authority$path"
-}
 
-private fun safeUriDecode(value: String): String {
-    return runCatching { java.net.URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
-}
-
-private fun safeUriEncode(value: String): String {
-    return runCatching {
-        java.net.URLEncoder.encode(value, "UTF-8")
-            .replace("+", "%20")
-            .replace("%2F", "/")
-    }.getOrDefault(value)
-}
-
-private fun buildSmbAuthorityHost(rawHost: String): String {
-    val host = rawHost.trim()
-    if (host.contains(':') && !host.startsWith("[") && !host.endsWith("]")) {
-        return "[$host]"
-    }
-    return host
-}
-
-private fun parseSmbUserInfo(encodedUserInfo: String?): Pair<String?, String?> {
-    if (encodedUserInfo.isNullOrBlank()) return Pair(null, null)
-    val userPart = encodedUserInfo.substringBefore(':')
-    val passwordPart = encodedUserInfo
-        .substringAfter(':', missingDelimiterValue = "")
-        .takeIf { it.isNotEmpty() }
-    val username = safeUriDecode(userPart).trim().ifBlank { null }
-    val password = passwordPart?.let { safeUriDecode(it).trim().ifBlank { null } }
-    return Pair(username, password)
-}
