@@ -24,7 +24,8 @@ fn opt_string(object: &Map<String, Value>, key: &str) -> String {
 
 fn opt_non_blank(object: &Map<String, Value>, key: &str) -> Option<String> {
     let value = opt_string(object, key);
-    if value.trim().is_empty() {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed == "null" {
         None
     } else {
         Some(value)
@@ -149,13 +150,13 @@ fn decode_recent_object(object: &Map<String, Value>) -> Option<Value> {
     out.insert("path".to_string(), json!(path));
     out.insert(
         "locationId".to_string(),
-        json!(opt_non_blank(object, "locationId")),
+        json!(opt_non_blank(object, "locationId").unwrap_or_default()),
     );
-    out.insert("title".to_string(), json!(opt_non_blank(object, "title")));
-    out.insert("artist".to_string(), json!(opt_non_blank(object, "artist")));
+    out.insert("title".to_string(), json!(opt_non_blank(object, "title").unwrap_or_default()));
+    out.insert("artist".to_string(), json!(opt_non_blank(object, "artist").unwrap_or_default()));
     out.insert(
         "decoderName".to_string(),
-        json!(opt_non_blank(object, "decoderName")),
+        json!(opt_non_blank(object, "decoderName").unwrap_or_default()),
     );
     out.insert(
         "sourceNodeId".to_string(),
@@ -163,7 +164,7 @@ fn decode_recent_object(object: &Map<String, Value>) -> Option<Value> {
     );
     out.insert(
         "artworkThumbnailCacheKey".to_string(),
-        json!(opt_non_blank(object, "artworkThumbnailCacheKey")),
+        json!(opt_non_blank(object, "artworkThumbnailCacheKey").unwrap_or_default()),
     );
     out.insert(
         "isPlaylist".to_string(),
@@ -171,7 +172,7 @@ fn decode_recent_object(object: &Map<String, Value>) -> Option<Value> {
     );
     out.insert(
         "playlistSourceHint".to_string(),
-        json!(opt_non_blank(object, "playlistSourceHint")),
+        json!(opt_non_blank(object, "playlistSourceHint").unwrap_or_default()),
     );
     out.insert(
         "subtuneIndex".to_string(),
@@ -247,13 +248,13 @@ pub fn decode_pinned_home_entries(raw: Option<&str>, max_items: i32) -> Value {
         );
         decoded.insert(
             "locationId".to_string(),
-            json!(opt_non_blank(object, "locationId")),
+            json!(opt_non_blank(object, "locationId").unwrap_or_default()),
         );
-        decoded.insert("title".to_string(), json!(opt_non_blank(object, "title")));
-        decoded.insert("artist".to_string(), json!(opt_non_blank(object, "artist")));
+        decoded.insert("title".to_string(), json!(opt_non_blank(object, "title").unwrap_or_default()));
+        decoded.insert("artist".to_string(), json!(opt_non_blank(object, "artist").unwrap_or_default()));
         decoded.insert(
             "decoderName".to_string(),
-            json!(opt_non_blank(object, "decoderName")),
+            json!(opt_non_blank(object, "decoderName").unwrap_or_default()),
         );
         decoded.insert(
             "sourceNodeId".to_string(),
@@ -261,7 +262,7 @@ pub fn decode_pinned_home_entries(raw: Option<&str>, max_items: i32) -> Value {
         );
         decoded.insert(
             "artworkThumbnailCacheKey".to_string(),
-            json!(opt_non_blank(object, "artworkThumbnailCacheKey")),
+            json!(opt_non_blank(object, "artworkThumbnailCacheKey").unwrap_or_default()),
         );
         decoded.insert(
             "subtuneIndex".to_string(),
@@ -308,6 +309,7 @@ fn merge_pinned_entry(existing: &Value, incoming: &Value) -> Value {
     ] {
         let missing = match out.get(key) {
             None | Some(Value::Null) => true,
+            Some(Value::String(text)) => text.is_empty(),
             _ => false,
         };
         if missing {
@@ -363,13 +365,13 @@ pub fn encode_recent_entries(entries: &Value, max_items: i32, per_subtune_rows: 
         normalized.insert("path".to_string(), json!(path));
         normalized.insert(
             "locationId".to_string(),
-            json!(opt_non_blank(object, "locationId")),
+            json!(opt_non_blank(object, "locationId").unwrap_or_default()),
         );
-        normalized.insert("title".to_string(), json!(opt_non_blank(object, "title")));
-        normalized.insert("artist".to_string(), json!(opt_non_blank(object, "artist")));
+        normalized.insert("title".to_string(), json!(opt_non_blank(object, "title").unwrap_or_default()));
+        normalized.insert("artist".to_string(), json!(opt_non_blank(object, "artist").unwrap_or_default()));
         normalized.insert(
             "decoderName".to_string(),
-            json!(opt_non_blank(object, "decoderName")),
+            json!(opt_non_blank(object, "decoderName").unwrap_or_default()),
         );
         normalized.insert(
             "sourceNodeId".to_string(),
@@ -377,7 +379,7 @@ pub fn encode_recent_entries(entries: &Value, max_items: i32, per_subtune_rows: 
         );
         normalized.insert(
             "artworkThumbnailCacheKey".to_string(),
-            json!(opt_non_blank(object, "artworkThumbnailCacheKey")),
+            json!(opt_non_blank(object, "artworkThumbnailCacheKey").unwrap_or_default()),
         );
         normalized.insert(
             "isPlaylist".to_string(),
@@ -385,7 +387,7 @@ pub fn encode_recent_entries(entries: &Value, max_items: i32, per_subtune_rows: 
         );
         normalized.insert(
             "playlistSourceHint".to_string(),
-            json!(opt_non_blank(object, "playlistSourceHint")),
+            json!(opt_non_blank(object, "playlistSourceHint").unwrap_or_default()),
         );
         normalized.insert(
             "subtuneIndex".to_string(),
@@ -467,13 +469,13 @@ pub fn encode_pinned_home_entries(entries: &Value, max_items: i32) -> Value {
         );
         normalized.insert(
             "locationId".to_string(),
-            json!(opt_non_blank(object, "locationId")),
+            json!(opt_non_blank(object, "locationId").unwrap_or_default()),
         );
-        normalized.insert("title".to_string(), json!(opt_non_blank(object, "title")));
-        normalized.insert("artist".to_string(), json!(opt_non_blank(object, "artist")));
+        normalized.insert("title".to_string(), json!(opt_non_blank(object, "title").unwrap_or_default()));
+        normalized.insert("artist".to_string(), json!(opt_non_blank(object, "artist").unwrap_or_default()));
         normalized.insert(
             "decoderName".to_string(),
-            json!(opt_non_blank(object, "decoderName")),
+            json!(opt_non_blank(object, "decoderName").unwrap_or_default()),
         );
         normalized.insert(
             "sourceNodeId".to_string(),
@@ -481,7 +483,7 @@ pub fn encode_pinned_home_entries(entries: &Value, max_items: i32) -> Value {
         );
         normalized.insert(
             "artworkThumbnailCacheKey".to_string(),
-            json!(opt_non_blank(object, "artworkThumbnailCacheKey")),
+            json!(opt_non_blank(object, "artworkThumbnailCacheKey").unwrap_or_default()),
         );
         normalized.insert(
             "subtuneIndex".to_string(),
@@ -565,6 +567,40 @@ mod tests {
         assert_eq!(array[0]["isPlaylist"], true);
         assert_eq!(array[0]["sourceNodeId"], 5);
         assert_eq!(array[0]["subtuneIndex"], 2);
+    }
+
+    #[test]
+    fn absent_optional_strings_decode_as_empty_not_null() {
+        // Kotlin reads these through org.json optString, which would turn a
+        // JSON null into the literal text "null".
+        let decoded = decode_recent_entries(
+            Some(r#"[{"path":"/music/a.mod","title":"Reloaded Installer 4"}]"#),
+            20,
+            false,
+        );
+        let entry = &decoded[0];
+        assert_eq!(entry["artist"], "");
+        assert_eq!(entry["locationId"], "");
+        assert_eq!(entry["decoderName"], "");
+        assert_eq!(entry["artworkThumbnailCacheKey"], "");
+        assert_eq!(entry["playlistSourceHint"], "");
+        assert_eq!(entry["title"], "Reloaded Installer 4");
+
+        // Rows written while the bug was live contain the literal text "null".
+        let healed = decode_recent_entries(
+            Some(r#"[{"path":"/music/b.mod","title":"T","artist":"null","decoderName":"null"}]"#),
+            20,
+            false,
+        );
+        assert_eq!(healed[0]["artist"], "");
+        assert_eq!(healed[0]["decoderName"], "");
+
+        let pinned = decode_pinned_home_entries(
+            Some(r#"[{"path":"/music/a.mod","title":"A"}]"#),
+            5,
+        );
+        assert_eq!(pinned[0]["artist"], "");
+        assert_eq!(pinned[0]["locationId"], "");
     }
 
     #[test]

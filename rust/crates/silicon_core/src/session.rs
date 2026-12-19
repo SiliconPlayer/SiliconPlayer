@@ -71,7 +71,7 @@ pub fn decode_snapshot_json(raw: &str) -> String {
     let encode_optional_string = |key: &str| -> Value {
         match opt_trimmed_non_blank(&object, key) {
             Some(value) => Value::String(value),
-            None => Value::Null,
+            None => Value::String(String::new()),
         }
     };
     let snapshot = json!({
@@ -83,7 +83,7 @@ pub fn decode_snapshot_json(raw: &str) -> String {
         "shuffleActive": opt_bool(&object, "shuffleActive", false),
         "playlistSource": encode_optional_string("playlistSource"),
         "entrySource": encode_optional_string("entrySource"),
-        "subtuneIndex": if subtune >= 0 { Value::from(subtune) } else { Value::Null },
+        "subtuneIndex": if subtune >= 0 { Value::from(subtune) } else { Value::from(-1) },
     });
     snapshot.to_string()
 }
@@ -155,7 +155,9 @@ mod tests {
         assert_eq!(decoded["playlistId"], "playlist-1");
         assert_eq!(decoded["entryId"], "entry-7");
         assert_eq!(decoded["shuffleActive"], false);
-        assert!(decoded["subtuneIndex"].is_null());
+        assert_eq!(decoded["subtuneIndex"], -1);
+        assert_eq!(decoded["playlistSource"], "");
+        assert_eq!(decoded["entrySource"], "");
     }
 
     #[test]

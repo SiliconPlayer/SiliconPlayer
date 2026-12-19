@@ -36,7 +36,7 @@ pub fn album_rows_to_json(rows: &[LibraryAlbumRow]) -> String {
                     "trackCount": row.track_count,
                     "durationMs": row.duration_ms,
                     "year": row.year,
-                    "artworkPath": row.artwork_path,
+                    "artworkPath": row.artwork_path.clone().unwrap_or_default(),
                 })
             })
             .collect(),
@@ -52,7 +52,7 @@ pub fn artist_rows_to_json(rows: &[LibraryArtistRow]) -> String {
                     "name": row.name,
                     "trackCount": row.track_count,
                     "albumCount": row.album_count,
-                    "artworkPath": row.artwork_path,
+                    "artworkPath": row.artwork_path.clone().unwrap_or_default(),
                 })
             })
             .collect(),

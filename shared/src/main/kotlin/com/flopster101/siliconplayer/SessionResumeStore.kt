@@ -74,11 +74,11 @@ internal fun readSessionResumeSnapshot(configDir: File): SessionResumeSnapshot? 
             sourceId = json.getString("sourceId"),
             positionSeconds = json.optDouble("positionSeconds", 0.0),
             durationSeconds = json.optDouble("durationSeconds", 0.0),
-            playlistId = json.optString("playlistId", "").ifBlank { null },
-            entryId = json.optString("entryId", "").ifBlank { null },
+            playlistId = json.optNullableString("playlistId"),
+            entryId = json.optNullableString("entryId"),
             shuffleActive = json.optBoolean("shuffleActive", false),
-            playlistSource = json.optString("playlistSource", "").ifBlank { null },
-            entrySource = json.optString("entrySource", "").ifBlank { null },
+            playlistSource = json.optNullableString("playlistSource"),
+            entrySource = json.optNullableString("entrySource"),
             subtuneIndex = json.optInt("subtuneIndex", -1).takeIf { it >= 0 }
         )
     }.getOrNull()

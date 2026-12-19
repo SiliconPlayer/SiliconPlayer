@@ -269,7 +269,7 @@ class SiliconCoreBridgeTest {
         assertEquals("entry-7", decoded.getString("entryId"))
         assertEquals(2, decoded.getInt("subtuneIndex"))
         assertEquals(false, decoded.getBoolean("shuffleActive"))
-        assertTrue(decoded.isNull("playlistId"))
+        assertEquals("", decoded.getString("playlistId"))
         assertEquals("null", SiliconCoreBridge.sessionDecodeSnapshotJson("{\"sourceId\":\"  \"}"))
         assertTrue(SiliconCoreBridge.sessionHasValidPosition(180.04, 180.0))
         assertFalse(SiliconCoreBridge.sessionHasValidPosition(180.06, 180.0))

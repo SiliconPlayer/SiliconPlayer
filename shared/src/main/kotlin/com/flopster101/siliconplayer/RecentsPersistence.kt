@@ -151,20 +151,18 @@ private fun readRecentEntriesFromJson(array: JSONArray): List<RecentPathEntry> {
         if (path.isBlank()) continue
         entries += RecentPathEntry(
             path = path,
-            locationId = objectValue.optString("locationId", "").ifBlank { null },
-            title = objectValue.optString("title", "").ifBlank { null },
-            artist = objectValue.optString("artist", "").ifBlank { null },
-            decoderName = objectValue.optString("decoderName", "").ifBlank { null },
+            locationId = objectValue.optNullableString("locationId"),
+            title = objectValue.optNullableString("title"),
+            artist = objectValue.optNullableString("artist"),
+            decoderName = objectValue.optNullableString("decoderName"),
             sourceNodeId = if (objectValue.has("sourceNodeId") && !objectValue.isNull("sourceNodeId")) {
                 objectValue.optLong("sourceNodeId").takeIf { it > 0L }
             } else {
                 null
             },
-            artworkThumbnailCacheKey = objectValue
-                .optString("artworkThumbnailCacheKey", "")
-                .ifBlank { null },
+            artworkThumbnailCacheKey = objectValue.optNullableString("artworkThumbnailCacheKey"),
             isPlaylist = objectValue.optBoolean("isPlaylist", false),
-            playlistSourceHint = objectValue.optString("playlistSourceHint", "").ifBlank { null },
+            playlistSourceHint = objectValue.optNullableString("playlistSourceHint"),
             subtuneIndex = objectValue.optInt("subtuneIndex", -1).takeIf { it >= 0 }
         )
     }
@@ -218,18 +216,16 @@ private fun readPinnedHomeEntriesFromJson(array: JSONArray): List<HomePinnedEntr
         entries += HomePinnedEntry(
             path = path,
             isFolder = objectValue.optBoolean("isFolder", false),
-            locationId = objectValue.optString("locationId", "").ifBlank { null },
-            title = objectValue.optString("title", "").ifBlank { null },
-            artist = objectValue.optString("artist", "").ifBlank { null },
-            decoderName = objectValue.optString("decoderName", "").ifBlank { null },
+            locationId = objectValue.optNullableString("locationId"),
+            title = objectValue.optNullableString("title"),
+            artist = objectValue.optNullableString("artist"),
+            decoderName = objectValue.optNullableString("decoderName"),
             sourceNodeId = if (objectValue.has("sourceNodeId") && !objectValue.isNull("sourceNodeId")) {
                 objectValue.optLong("sourceNodeId").takeIf { it > 0L }
             } else {
                 null
             },
-            artworkThumbnailCacheKey = objectValue
-                .optString("artworkThumbnailCacheKey", "")
-                .ifBlank { null },
+            artworkThumbnailCacheKey = objectValue.optNullableString("artworkThumbnailCacheKey"),
             subtuneIndex = objectValue.optInt("subtuneIndex", -1).takeIf { it >= 0 },
             pinnedAtEpochMs = objectValue.optLong("pinnedAtEpochMs", 0L)
         )

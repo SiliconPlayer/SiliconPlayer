@@ -69,6 +69,35 @@ class DesktopDomainStorageTest {
     }
 
     @Test
+    fun recentsAbsentMetadataDecodesAsNullNotLiteralNull() {
+        val dir = tempDir()
+        val key = AppPreferenceKeys.RECENT_PLAYED_FILES
+        domainFileForKey(dir, key).writeText(
+            """[{"path":"/music/a.ftm","title":"Reloaded Installer 4"}]"""
+        )
+        val loaded = readRecentEntries(dir, key, 20)
+        assertEquals(1, loaded.size)
+        assertEquals("Reloaded Installer 4", loaded[0].title)
+        assertNull(loaded[0].artist)
+        assertNull(loaded[0].locationId)
+        assertNull(loaded[0].decoderName)
+        assertNull(loaded[0].artworkThumbnailCacheKey)
+        assertNull(loaded[0].playlistSourceHint)
+    }
+
+    @Test
+    fun recentsHealLiteralNullStringsAsAbsent() {
+        val dir = tempDir()
+        val key = AppPreferenceKeys.RECENT_PLAYED_FILES
+        domainFileForKey(dir, key).writeText(
+            """[{"path":"/music/a.ftm","title":"T","artist":"null","decoderName":"null"}]"""
+        )
+        val loaded = readRecentEntries(dir, key, 20)
+        assertNull(loaded[0].artist)
+        assertNull(loaded[0].decoderName)
+    }
+
+    @Test
     fun recentsRoundTripThroughFiles() {
         val dir = tempDir()
         val key = AppPreferenceKeys.RECENT_PLAYED_FILES
