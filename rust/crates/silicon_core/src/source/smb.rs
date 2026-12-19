@@ -151,6 +151,11 @@ fn safe_uri_encode(value: &str) -> String {
 
 fn authority_host(host: &str) -> String {
     let trimmed = host.trim();
+    if trimmed.matches(':').count() == 1
+        && trimmed.rsplit_once(':').is_some_and(|(_, port)| port.parse::<u16>().is_ok())
+    {
+        return trimmed.to_string();
+    }
     if trimmed.contains(':') && !trimmed.starts_with('[') && !trimmed.ends_with(']') {
         format!("[{trimmed}]")
     } else {

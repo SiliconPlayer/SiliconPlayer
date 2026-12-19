@@ -2563,3 +2563,314 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_http
     .unwrap_or_else(|_| "null".to_string());
     new_jstring(&mut env, &result)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCall<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    op: JString<'local>,
+    args: JString<'local>,
+) -> jstring {
+    let op = jstring_arg(&mut env, &op).unwrap_or_default();
+    let args = jstring_arg(&mut env, &args).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let args: serde_json::Value = serde_json::from_str(&args).ok()?;
+        let spec = smb_spec_from_json(&args)?;
+        let result = match op.as_str() {
+            "list" => silicon_core::smb::list(&spec, Some(args["path"].as_str().unwrap_or_default()))
+                .map(|entries| serde_json::json!(entries)),
+            "shares" => silicon_core::smb::list(&spec, None).map(|entries| serde_json::json!(entries)),
+            "open" => silicon_core::smb::open(&spec).map(|(handle, size)| serde_json::json!({"handle": handle, "size": size})),
+            _ => return None,
+        };
+        Some(match result {
+            Ok(value) => serde_json::json!({"value": value}),
+            Err(error) => serde_json::json!({"error": silicon_core::smb::error_message(&error), "kind": format!("{:?}", error.kind())}),
+        }.to_string())
+    })).ok().flatten().unwrap_or_else(|| "{}".into());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbRead<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    offset: jlong,
+    buffer: jni::objects::JByteArray<'local>,
+    buffer_offset: jint,
+    length: jint,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let capacity = env.get_array_length(&buffer).unwrap_or(0);
+        if offset < 0
+            || buffer_offset < 0
+            || length < 0
+            || buffer_offset > capacity
+            || length > capacity - buffer_offset
+        {
+            return -1;
+        }
+        match silicon_core::smb::read(handle, offset as u64, length as usize) {
+            Ok(bytes) => {
+                let signed: Vec<i8> = bytes.into_iter().map(|byte| byte as i8).collect();
+                if env
+                    .set_byte_array_region(&buffer, buffer_offset, &signed)
+                    .is_err()
+                {
+                    -1
+                } else {
+                    signed.len() as jint
+                }
+            }
+            Err(error) => {
+                let _ = env.throw_new("java/io/IOException", error.to_string());
+                -1
+            }
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbClose<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| silicon_core::smb::close(handle)));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn silicon_core_smb_open(
+    _user_data: *mut std::ffi::c_void,
+    request_uri: *const std::ffi::c_char,
+    out_handle: *mut i64,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if request_uri.is_null() || out_handle.is_null() {
+            return 0;
+        }
+        let Ok(uri) = unsafe { std::ffi::CStr::from_ptr(request_uri) }.to_str() else {
+            return 0;
+        };
+        match silicon_core::smb::avio::open(uri, None, None, true) {
+            Ok(handle) => {
+                unsafe { *out_handle = handle };
+                1
+            }
+            Err(_) => 0,
+        }
+    }))
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn silicon_core_smb_read(
+    _user_data: *mut std::ffi::c_void,
+    handle: i64,
+    offset: i64,
+    buffer: *mut u8,
+    length: i32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if buffer.is_null() || offset < 0 || length <= 0 {
+            return -1;
+        }
+        let buffer = unsafe { std::slice::from_raw_parts_mut(buffer, length as usize) };
+        match silicon_core::smb::avio::read(handle, offset as u64, buffer) {
+            Ok(count) => count as i32,
+            Err(_) => {
+                silicon_core::smb::avio::close(handle);
+                -1
+            }
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn silicon_core_smb_size(_user_data: *mut std::ffi::c_void, handle: i64) -> i64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::smb::avio::size(handle).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn silicon_core_smb_close(_user_data: *mut std::ffi::c_void, handle: i64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| silicon_core::smb::avio::close(handle)));
+}
+
+#[no_mangle]
+pub extern "C" fn silicon_core_smb_cancel(_user_data: *mut std::ffi::c_void) {
+    let _ = catch_unwind(AssertUnwindSafe(silicon_core::smb::avio::cancel_all));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbProviderAddresses<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jni::sys::jlongArray {
+    let addresses = [
+        silicon_core_smb_open as *const () as usize as i64,
+        silicon_core_smb_read as *const () as usize as i64,
+        silicon_core_smb_size as *const () as usize as i64,
+        silicon_core_smb_close as *const () as usize as i64,
+        silicon_core_smb_cancel as *const () as usize as i64,
+    ];
+    let Ok(array) = env.new_long_array(addresses.len() as jint) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_long_array_region(&array, 0, &addresses).is_err() {
+        return std::ptr::null_mut();
+    }
+    array.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbConfigure<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    cache: JString<'local>,
+    config: JString<'local>,
+) {
+    let Some(cache) = jstring_arg(&mut env, &cache) else {
+        return;
+    };
+    let Some(config) = jstring_arg(&mut env, &config) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::smb::avio::configure(cache.into(), config.into())
+    }));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbUpdateCredentials<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    json: JString<'local>,
+) {
+    if let Some(json) = jstring_arg(&mut env, &json) {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            silicon_core::smb::avio::update_credentials(&json)
+        }));
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCachedOpen<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    uri: JString<'local>,
+    max_prefetch: jlong,
+    rate: jlong,
+    avio: jboolean,
+) -> jlong {
+    let Some(uri) = jstring_arg(&mut env, &uri) else {
+        return -1;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        match silicon_core::smb::avio::open(
+            &uri,
+            (max_prefetch >= 0).then_some(max_prefetch),
+            (rate > 0).then_some(rate),
+            avio != JNI_FALSE,
+        ) {
+            Ok(handle) => handle,
+            Err(error) => {
+                let _ = env.throw_new("java/io/IOException", error.to_string());
+                -1
+            }
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCachedRead<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    offset: jlong,
+    buffer: jni::objects::JByteArray<'local>,
+    length: jint,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        if offset < 0 || length < 0 || length > env.get_array_length(&buffer).unwrap_or(0) {
+            return -1;
+        }
+        let mut bytes = vec![0u8; length as usize];
+        match silicon_core::smb::avio::read(handle, offset as u64, &mut bytes) {
+            Ok(count) => {
+                let signed: Vec<i8> = bytes[..count].iter().map(|byte| *byte as i8).collect();
+                if env.set_byte_array_region(&buffer, 0, &signed).is_err() {
+                    -1
+                } else {
+                    count as jint
+                }
+            }
+            Err(error) => {
+                silicon_core::smb::avio::close(handle);
+                let _ = env.throw_new("java/io/IOException", error.to_string());
+                -1
+            }
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCachedSize<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> jlong {
+    silicon_core_smb_size(std::ptr::null_mut(), handle)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCachedPrefix<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::smb::avio::prefix(handle).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCachedClose<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) {
+    silicon_core_smb_close(std::ptr::null_mut(), handle)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCachedCancelAll<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) {
+    silicon_core_smb_cancel(std::ptr::null_mut());
+}

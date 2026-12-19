@@ -16,6 +16,42 @@ object SiliconCoreBridge {
     private external fun nativeInitJvm()
 
     @JvmStatic
+    external fun smbCall(op: String, args: String): String
+
+    @JvmStatic
+    external fun smbRead(handle: Long, offset: Long, buffer: ByteArray, bufferOffset: Int, length: Int): Int
+
+    @JvmStatic
+    external fun smbClose(handle: Long)
+
+    @JvmStatic
+    external fun smbProviderAddresses(): LongArray
+
+    @JvmStatic
+    external fun smbConfigure(cacheDir: String, configDir: String)
+
+    @JvmStatic
+    external fun smbUpdateCredentials(json: String)
+
+    @JvmStatic
+    external fun smbCachedOpen(uri: String, maxPrefetch: Long, rate: Long, avio: Boolean): Long
+
+    @JvmStatic
+    external fun smbCachedRead(handle: Long, offset: Long, buffer: ByteArray, length: Int): Int
+
+    @JvmStatic
+    external fun smbCachedSize(handle: Long): Long
+
+    @JvmStatic
+    external fun smbCachedPrefix(handle: Long): Long
+
+    @JvmStatic
+    external fun smbCachedClose(handle: Long)
+
+    @JvmStatic
+    external fun smbCachedCancelAll()
+
+    @JvmStatic
     external fun coreVersion(): String
 
     @JvmStatic

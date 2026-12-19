@@ -16,6 +16,7 @@ pub mod recents;
 pub mod network;
 pub mod session;
 pub mod source;
+pub mod smb;
 
 pub const CORE_NAME: &str = "silicon_core";
 
