@@ -3,7 +3,7 @@
 //! Keep this crate a thin shim: all logic belongs in `silicon_core`.
 
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jdouble, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jdouble, jfloat, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use silicon_core::config;
 use silicon_core::library::{self, json as library_json, LibraryDatabase, LibrarySourceEntity};
@@ -1849,6 +1849,386 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_core
             Some((tag, default)) => serde_json::json!({"t": tag, "default": default}).to_string(),
             None => "null".to_string(),
         }
+    }))
+    .unwrap_or_else(|_| "null".to_string());
+    new_jstring(&mut env, &result)
+}
+
+fn parse_json_string_array(raw: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(raw).unwrap_or_default()
+}
+
+fn metadata_from_obj(value: serde_json::Value) -> silicon_core::export::AudioExportMetadata {
+    let mut metadata = silicon_core::export::AudioExportMetadata::default();
+    let Some(obj) = value.as_object() else {
+        return metadata;
+    };
+    let field = |key: &str| {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    };
+    metadata.title = field("title");
+    metadata.artist = field("artist");
+    metadata.album = field("album");
+    metadata.composer = field("composer");
+    metadata.genre = field("genre");
+    metadata.date = field("date");
+    metadata.copyright = field("copyright");
+    metadata.comment = field("comment");
+    metadata
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportFfmpegMetadataArguments<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    metadata_json: JString<'local>,
+) -> jstring {
+    let text = jstring_arg(&mut env, &metadata_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let metadata = metadata_from_obj(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null));
+        serde_json::to_string(&silicon_core::export::ffmpeg_metadata_arguments(&metadata))
+            .unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportParseFfmpegArgumentList<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| match silicon_core::export::parse_ffmpeg_argument_list(&raw) {
+        Ok(arguments) => serde_json::json!({"ok": true, "arguments": arguments}).to_string(),
+        Err(error) => serde_json::json!({"ok": false, "error": error}).to_string(),
+    }))
+    .unwrap_or_else(|_| r#"{"ok":false,"error":"parse failed"}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportEasyFfmpegOutputArguments<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    codec: JString<'local>,
+    bitrate_bps: jint,
+) -> jstring {
+    let codec = jstring_arg(&mut env, &codec).unwrap_or_default();
+    let bitrate = if bitrate_bps < 0 { None } else { Some(bitrate_bps) };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        serde_json::to_string(&silicon_core::export::easy_ffmpeg_output_arguments(&codec, bitrate))
+            .unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportParseFfmpegEncoderNames<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    output: JString<'local>,
+) -> jstring {
+    let text = jstring_arg(&mut env, &output).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        serde_json::to_string(&silicon_core::export::parse_ffmpeg_encoder_names(&text))
+            .unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportAvailableVideoCodecs<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    encoders_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &encoders_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let encoders = parse_json_string_array(&raw);
+        serde_json::to_string(&silicon_core::export::available_video_codecs(&encoders))
+            .unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportAvailableVideoAudioCodecs<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    encoders_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &encoders_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let encoders = parse_json_string_array(&raw);
+        serde_json::to_string(&silicon_core::export::available_video_audio_codecs(&encoders))
+            .unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportResolveVideoEncoder<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    codec: JString<'local>,
+    encoders_json: JString<'local>,
+) -> jstring {
+    let codec = jstring_arg(&mut env, &codec).unwrap_or_default();
+    let raw = jstring_arg(&mut env, &encoders_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let encoders = parse_json_string_array(&raw);
+        match silicon_core::export::resolve_video_encoder(&codec, &encoders) {
+            Ok(encoder) => serde_json::json!({"ok": true, "encoder": encoder}).to_string(),
+            Err(error) => serde_json::json!({"ok": false, "error": error}).to_string(),
+        }
+    }))
+    .unwrap_or_else(|_| r#"{"ok":false,"error":"resolve failed"}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportResolveVideoAudioEncoder<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    codec: JString<'local>,
+    encoders_json: JString<'local>,
+) -> jstring {
+    let codec = jstring_arg(&mut env, &codec).unwrap_or_default();
+    let raw = jstring_arg(&mut env, &encoders_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let encoders = parse_json_string_array(&raw);
+        match silicon_core::export::resolve_video_audio_encoder(&codec, &encoders) {
+            Ok(encoder) => serde_json::json!({"ok": true, "encoder": encoder}).to_string(),
+            Err(error) => serde_json::json!({"ok": false, "error": error}).to_string(),
+        }
+    }))
+    .unwrap_or_else(|_| r#"{"ok":false,"error":"resolve failed"}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportVideoEncoderPresetArguments<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    encoder: JString<'local>,
+) -> jstring {
+    let encoder = jstring_arg(&mut env, &encoder).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        serde_json::to_string(&silicon_core::export::video_encoder_preset_arguments(&encoder))
+            .unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportBuildFfmpegVideoArguments<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    params_json: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &params_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return "[]".to_string();
+        };
+        let Some(obj) = value.as_object() else {
+            return "[]".to_string();
+        };
+        let string_of = |key: &str| obj.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+        let int_of = |key: &str| obj.get(key).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let metadata = obj.get("metadata").cloned().map(metadata_from_obj);
+        let params = silicon_core::export::BuildVideoArguments {
+            executable: string_of("executable"),
+            audio_file: string_of("audioFile"),
+            output: string_of("output"),
+            width: int_of("width"),
+            height: int_of("height"),
+            fps: int_of("fps"),
+            audio_sample_rate_hz: int_of("audioSampleRateHz"),
+            video_bitrate: string_of("videoBitrate"),
+            video_encoder: string_of("videoEncoder"),
+            audio_encoder: string_of("audioEncoder"),
+            audio_codec: string_of("audioCodec"),
+            audio_bitrate_bps: obj
+                .get("audioBitrateBps")
+                .and_then(|v| v.as_i64())
+                .map(|v| v as i32),
+            metadata: metadata.as_ref(),
+            container: string_of("container"),
+        };
+        serde_json::to_string(&silicon_core::export::build_ffmpeg_video_arguments(&params))
+            .unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+fn curve_from_storage(value: &str) -> silicon_core::export::EndFadeCurve {
+    silicon_core::export::EndFadeCurve::from_storage(value)
+        .unwrap_or(silicon_core::export::EndFadeCurve::Linear)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportEndFadeGain<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    progress: jdouble,
+    curve: JString<'local>,
+) -> jfloat {
+    let curve = jstring_arg(&mut env, &curve).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::export::end_fade_gain(progress, curve_from_storage(&curve))
+    }))
+    .unwrap_or(1.0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportVideoExportFadeGain<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    frame_index: jlong,
+    total_frames: jlong,
+    fade_frames: jlong,
+    curve: JString<'local>,
+) -> jfloat {
+    let curve = jstring_arg(&mut env, &curve).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::export::video_export_fade_gain(
+            frame_index,
+            total_frames,
+            fade_frames,
+            curve_from_storage(&curve),
+        )
+    }))
+    .unwrap_or(1.0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportAudioExportFadeFrames<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    fade_duration_ms: jint,
+    sample_rate_hz: jint,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::export::audio_export_fade_frames(fade_duration_ms, sample_rate_hz).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportApplyAudioExportFade<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    samples: jni::objects::JFloatArray<'local>,
+    frame_offset: jlong,
+    frame_count: jint,
+    total_frames: jlong,
+    fade_duration_ms: jint,
+    curve: JString<'local>,
+    sample_rate_hz: jint,
+) -> jstring {
+    let curve = jstring_arg(&mut env, &curve).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let length = match env.get_array_length(&samples) {
+            Ok(length) => length,
+            Err(_) => return Some("Sample buffer is unreadable.".to_string()),
+        };
+        let mut buffer = vec![0.0f32; length.max(0) as usize];
+        if env.get_float_array_region(&samples, 0, &mut buffer).is_err() {
+            return Some("Sample buffer is unreadable.".to_string());
+        }
+        if let Err(error) = silicon_core::export::apply_audio_export_fade(
+            &mut buffer,
+            frame_offset,
+            frame_count,
+            total_frames,
+            fade_duration_ms,
+            curve_from_storage(&curve),
+            sample_rate_hz,
+        ) {
+            return Some(error);
+        }
+        if env.set_float_array_region(&samples, 0, &buffer).is_err() {
+            return Some("Sample buffer is unwritable.".to_string());
+        }
+        None
+    }))
+    .unwrap_or_else(|_| Some("Audio fade failed.".to_string()));
+    match result {
+        Some(error) => new_jstring(&mut env, &error),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportParseAudioExportTime<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jdouble {
+    let raw = jstring_arg(&mut env, &raw).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::export::parse_audio_export_time(&raw).unwrap_or(f64::NAN)
+    }))
+    .unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportAudioExportEstimatedRemainingSeconds<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    rendered_frames: jlong,
+    total_frames: jlong,
+    elapsed_seconds: jdouble,
+) -> jdouble {
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::export::audio_export_estimated_remaining_seconds(
+            rendered_frames,
+            total_frames,
+            elapsed_seconds,
+        )
+        .unwrap_or(f64::NAN)
+    }))
+    .unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportFormatAudioExportByteRate<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bytes: jlong,
+    elapsed_seconds: jdouble,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::export::format_audio_export_byte_rate(bytes, elapsed_seconds)
+    }))
+    .unwrap_or_else(|_| "—".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_exportModelCall<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    op: JString<'local>,
+    args_json: JString<'local>,
+) -> jstring {
+    let op = jstring_arg(&mut env, &op).unwrap_or_default();
+    let raw = jstring_arg(&mut env, &args_json).unwrap_or_else(|| "{}".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let args: serde_json::Value =
+            serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+        silicon_core::export::models::call(&op, &args).to_string()
     }))
     .unwrap_or_else(|_| "null".to_string());
     new_jstring(&mut env, &result)

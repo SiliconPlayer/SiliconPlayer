@@ -4,11 +4,10 @@ import com.flopster101.siliconplayer.EndFadeCurve
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationOscTriggerMode
-import com.flopster101.siliconplayer.formatByteCount
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.ceil
-import kotlin.math.roundToLong
+import org.json.JSONObject
 
 internal enum class AudioExportOutputMode(val label: String) {
     Audio("Audio"),
@@ -70,7 +69,11 @@ internal enum class VideoExportContainer(
         )
     );
 
-    fun supports(codec: VideoExportCodec): Boolean = codec in videoCodecs
+    fun supports(codec: VideoExportCodec): Boolean =
+        exportModelBool(
+            "videoContainerSupports",
+            JSONObject().put("container", name).put("codec", codec.name)
+        )
 }
 
 /** Length and end-fade choices, mirroring the audio export timing model. */
@@ -121,9 +124,22 @@ internal fun videoLoopPointProbeFrames(
     sampleRateHz: Int,
     fps: Int
 ): Long? {
-    require(sampleRateHz > 0 && fps > 0) { "Sample rate and frame rate must be positive." }
-    if (wrapCount < requiredWraps || probedFrames < trackFrames) return null
-    return (probedFrames * fps + sampleRateHz - 1) / sampleRateHz
+    val result = exportModelObject(
+        "videoLoopPointProbeFrames",
+        JSONObject()
+            .put("probedFrames", probedFrames)
+            .put("wrapCount", wrapCount)
+            .put("requiredWraps", requiredWraps)
+            .put("trackFrames", trackFrames)
+            .put("sampleRateHz", sampleRateHz)
+            .put("fps", fps)
+    )
+    require(result?.optBoolean("ok", false) == true) {
+        result?.optString("error", "Sample rate and frame rate must be positive.")
+            ?: "Sample rate and frame rate must be positive."
+    }
+    if (result!!.isNull("probedFrames")) return null
+    return result.getLong("probedFrames")
 }
 
 /** Continuous schedule spanning the probed counted passes plus any next-loop fade head. */
@@ -131,9 +147,19 @@ internal fun VideoExportSchedule.withProbedLoopPoint(
     probedFrames: Long,
     timing: VideoExportTiming
 ): VideoExportSchedule {
-    val extension = if (timing.endFadePlacement == AudioExportFadePlacement.NextLoop) fadeFrames else 0L
-    val total = probedFrames + extension
-    return copy(passFrames = total, totalFrames = total, continuousPlayback = true)
+    val result = exportModelObject(
+        "withProbedLoopPoint",
+        JSONObject()
+            .put("probedFrames", probedFrames)
+            .put("fadeFrames", fadeFrames)
+            .put("endFadePlacement", timing.endFadePlacement.name)
+    ) ?: return this
+    return VideoExportSchedule(
+        passFrames = result.getLong("passFrames"),
+        totalFrames = result.getLong("totalFrames"),
+        fadeFrames = result.getLong("fadeFrames"),
+        continuousPlayback = result.optBoolean("continuousPlayback", true)
+    )
 }
 
 /**
@@ -236,30 +262,14 @@ internal val videoExportBitratePresetsBps: List<Long> = listOf(
     40_000_000L
 )
 
-internal fun formatVideoExportBitrate(bps: Long): String {
-    val mbps = bps / 1_000_000.0
-    return if (mbps >= 1.0) {
-        String.format(Locale.ROOT, "%.0f Mbps", mbps)
-    } else {
-        String.format(Locale.ROOT, "%.0f kbps", bps / 1000.0)
-    }
-}
+internal fun formatVideoExportBitrate(bps: Long): String =
+    exportModelString("formatVideoBitrate", JSONObject().put("bps", bps)).orEmpty()
 
-internal fun parseVideoExportBitrateBps(text: String): Long? {
-    val match = Regex("^([0-9]+(?:\\.[0-9]+)?)([kKmM]?)$").find(text.trim()) ?: return null
-    val value = match.groupValues[1].toDoubleOrNull() ?: return null
-    val scale = when (match.groupValues[2].lowercase(Locale.ROOT)) {
-        "k" -> 1_000.0
-        "m" -> 1_000_000.0
-        else -> 1.0
-    }
-    val bps = value * scale
-    if (!bps.isFinite() || bps < 1.0) return null
-    return bps.roundToLong()
-}
+internal fun parseVideoExportBitrateBps(text: String): Long? =
+    exportModelLong("parseVideoBitrateBps", JSONObject().put("text", text))
 
 internal fun videoExportTrackSeconds(source: AudioExportDialogSource): Double =
-    source.durationSeconds.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+    (parseModelDouble("videoTrackSeconds", JSONObject().put("durationSeconds", source.durationSeconds)) ?: 0.0)
 
 /** One pass is the loop duration, or the whole track when repeating. */
 internal fun videoExportPassSeconds(trackSeconds: Double, timing: VideoExportTiming): Double {
@@ -275,25 +285,27 @@ internal fun videoExportSchedule(
     timing: VideoExportTiming,
     fps: Int
 ): VideoExportSchedule {
-    require(fps > 0) { "Frame rate must be positive." }
-    val passFrames = ceil(videoExportPassSeconds(trackSeconds, timing) * fps).toLong()
-    val planned = when (timing.loopType) {
-        AudioExportLoopType.Duration -> passFrames
-        AudioExportLoopType.Repeat -> Math.multiplyExact(passFrames, timing.repeatCount.toLong())
+    val result = exportModelObject(
+        "videoSchedule",
+        JSONObject()
+            .put("trackSeconds", trackSeconds)
+            .put("loopType", timing.loopType.name)
+            .put("repeatCount", timing.repeatCount)
+            .put("loopDurationSeconds", timing.loopDurationSeconds ?: JSONObject.NULL)
+            .put("durationCapSeconds", timing.durationCapSeconds ?: JSONObject.NULL)
+            .put("endFadeDurationMs", timing.endFadeDurationMs)
+            .put("endFadePlacement", timing.endFadePlacement.name)
+            .put("fps", fps)
+    )
+    require(result?.optBoolean("ok", false) == true) {
+        result?.optString("error", "Invalid video export schedule.") ?: "Invalid video export schedule."
     }
-    val capped = timing.durationCapSeconds
-        ?.let { cap -> minOf(ceil(cap * fps).toLong(), planned) }
-        ?: planned
-    val fadeFrames = videoExportFadeFrames(timing.endFadeDurationMs, fps)
-    val extension = if (timing.endFadePlacement == AudioExportFadePlacement.NextLoop) {
-        fadeFrames
-    } else {
-        0L
-    }
+    val schedule = result!!.getJSONObject("schedule")
     return VideoExportSchedule(
-        passFrames = passFrames,
-        totalFrames = Math.addExact(capped, extension),
-        fadeFrames = fadeFrames
+        passFrames = schedule.getLong("passFrames"),
+        totalFrames = schedule.getLong("totalFrames"),
+        fadeFrames = schedule.getLong("fadeFrames"),
+        continuousPlayback = schedule.optBoolean("continuousPlayback", false)
     )
 }
 
@@ -303,13 +315,27 @@ internal fun plannedVideoExportSeconds(
     fps: Int
 ): Double = videoExportSchedule(trackSeconds, timing, fps).totalFrames.toDouble() / fps
 
-internal fun videoExportFrameCount(durationSeconds: Double, fps: Int): Long =
-    ceil(durationSeconds * fps).toLong()
+internal fun videoExportFrameCount(durationSeconds: Double, fps: Int): Long {
+    val result = exportModelObject(
+        "videoFrameCount",
+        JSONObject().put("durationSeconds", durationSeconds).put("fps", fps)
+    )
+    require(result?.optBoolean("ok", false) == true) {
+        result?.optString("error", "Frame rate must be positive.") ?: "Frame rate must be positive."
+    }
+    return result!!.getLong("frames")
+}
 
 internal fun videoExportFadeFrames(fadeDurationMs: Int, fps: Int): Long {
     if (fadeDurationMs <= 0) return 0L
-    require(fps > 0) { "Frame rate must be positive." }
-    return (fadeDurationMs.toLong() * fps + 999L) / 1_000L
+    val result = exportModelObject(
+        "videoFadeFrames",
+        JSONObject().put("fadeDurationMs", fadeDurationMs).put("fps", fps)
+    )
+    require(result?.optBoolean("ok", false) == true) {
+        result?.optString("error", "Frame rate must be positive.") ?: "Frame rate must be positive."
+    }
+    return result!!.getLong("frames")
 }
 
 internal fun formatVideoExportSizeEstimate(
@@ -317,31 +343,25 @@ internal fun formatVideoExportSizeEstimate(
     videoBitrateBps: Long?,
     audioCodec: VideoExportAudioCodec,
     audioBitrateBps: Int?
-): String {
-    if (videoBitrateBps == null) return "Size depends on quality"
-    if (durationSeconds <= 0.0 || !durationSeconds.isFinite()) return "Size depends on duration"
-    val audioBps = if (audioCodec == VideoExportAudioCodec.Flac) {
-        0L
-    } else {
-        (audioBitrateBps ?: 192_000).toLong()
-    }
-    val bytes = durationSeconds * (videoBitrateBps + audioBps) / 8.0
-    val suffix = if (audioCodec == VideoExportAudioCodec.Flac) " · lossless audio" else ""
-    return "≈ ${formatByteCount(bytes.roundToLong())}$suffix"
-}
+): String = exportModelString(
+    "videoSizeEstimate",
+    JSONObject()
+        .put("durationSeconds", durationSeconds)
+        .put("videoBitrateBps", videoBitrateBps ?: JSONObject.NULL)
+        .put("audioCodec", audioCodec.name)
+        .put("audioBitrateBps", audioBitrateBps ?: JSONObject.NULL)
+).orEmpty()
 
 internal fun isVideoExportTriggerApplicable(mode: VisualizationMode): Boolean =
-    mode == VisualizationMode.ChannelScope || mode == VisualizationMode.Oscilloscope
+    exportModelBool("isVideoExportTriggerApplicable", JSONObject().put("visualizer", mode.name))
 
 internal fun suggestedVideoExportFileName(
     title: String,
     container: VideoExportContainer = VideoExportContainer.Mp4
-): String {
-    val base = title.trim()
-        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-        .ifBlank { "video-export" }
-    return "$base.${container.extension}"
-}
+): String = exportModelString(
+    "suggestedVideoFileName",
+    JSONObject().put("title", title).put("container", container.name)
+).orEmpty()
 
 /** "<title>[-<visualizer>]-<yyyymmdd-hhmm>.<ext>", local time. */
 internal fun defaultVideoExportFileName(
@@ -350,13 +370,14 @@ internal fun defaultVideoExportFileName(
     container: VideoExportContainer,
     nowMs: Long = System.currentTimeMillis()
 ): String {
-    val base = title.trim()
-        .replace(Regex("[\\/:*?\"<>|]"), "_")
-        .ifBlank { "video-export" }
-    val stamp = formatVideoExportTimestamp(nowMs)
-    val vis = visualizer.storageValue.trim()
-    val stem = if (vis.isEmpty()) "$base-$stamp" else "$base-$vis-$stamp"
-    return "$stem.${container.extension}"
+    return exportModelString(
+        "defaultVideoFileName",
+        JSONObject()
+            .put("title", title)
+            .put("visualizer", visualizer.storageValue)
+            .put("container", container.name)
+            .put("stamp", formatVideoExportTimestamp(nowMs))
+    ).orEmpty()
 }
 
 /** Local "yyyymmdd-hhmm" stamp. */
@@ -372,10 +393,9 @@ internal fun formatVideoExportTimestamp(nowMs: Long): String {
     return "$year$month$day-$hour$minute"
 }
 
-internal fun videoExportContainerOf(fileName: String): VideoExportContainer? {
-    val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-    return VideoExportContainer.entries.firstOrNull { it.extension == extension }
-}
+internal fun videoExportContainerOf(fileName: String): VideoExportContainer? =
+    exportModelString("videoContainerOf", JSONObject().put("fileName", fileName))
+        ?.let { name -> VideoExportContainer.entries.firstOrNull { it.name == name } }
 
 internal fun VideoExportUiRequest.schedule(): VideoExportSchedule =
     videoExportSchedule(videoExportTrackSeconds(source), timing, fps)

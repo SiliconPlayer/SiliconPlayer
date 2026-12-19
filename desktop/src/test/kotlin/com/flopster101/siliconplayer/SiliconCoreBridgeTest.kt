@@ -422,4 +422,39 @@ class SiliconCoreBridgeTest {
         assertTrue(spec.getBoolean("default"))
     }
 
+
+    @Test
+    fun exportArgumentBuildersAndFadeAnswerFromRustCore() {
+        val metadata = org.json.JSONObject().put("title", "Song").put("artist", "Artist")
+        val metadataArgs = org.json.JSONArray(
+            SiliconCoreBridge.exportFfmpegMetadataArguments(metadata.toString())
+        )
+        assertEquals("-metadata", metadataArgs.getString(0))
+        assertEquals("title=Song", metadataArgs.getString(1))
+        val parsed = org.json.JSONObject(
+            SiliconCoreBridge.exportParseFfmpegArgumentList("-c:a flac -metadata \"title=A B\"")
+        )
+        assertEquals(true, parsed.getBoolean("ok"))
+        assertEquals(4, parsed.getJSONArray("arguments").length())
+        val amr = org.json.JSONArray(
+            SiliconCoreBridge.exportEasyFfmpegOutputArguments("AmrNb", 12_200)
+        )
+        assertEquals("amr_nb", amr.getString(1))
+        val encoders = org.json.JSONArray(
+            SiliconCoreBridge.exportParseFfmpegEncoderNames(
+                " V....D libvpx-vp9           libvpx VP9\n"
+            )
+        )
+        assertEquals("libvpx-vp9", encoders.getString(0))
+        val samples = floatArrayOf(1f, 1f, 1f, 1f)
+        assertEquals(
+            null,
+            SiliconCoreBridge.exportApplyAudioExportFade(
+                samples, 0, 2, 2, 500, "linear", 10
+            )
+        )
+        assertEquals(0f, samples[3], 0.0001f)
+        assertEquals(3723.0, SiliconCoreBridge.exportParseAudioExportTime("1:02:03"), 0.0001)
+        assertEquals("204.8 KB/s", SiliconCoreBridge.exportFormatAudioExportByteRate(2 * 1024 * 1024, 10.0))
+    }
 }

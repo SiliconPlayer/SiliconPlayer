@@ -2,9 +2,8 @@ package com.flopster101.siliconplayer.export
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.flopster101.siliconplayer.EndFadeCurve
-import com.flopster101.siliconplayer.formatByteCount
 import java.io.File
-import kotlin.math.roundToLong
+import org.json.JSONObject
 
 internal enum class AudioExportEncoder(val label: String) {
     MediaCodec("MediaCodec"),
@@ -148,61 +147,39 @@ internal data class AudioExportDestinationConflict(
 )
 
 /** " (2)" suffix used when a rename is confirmed; supports further bumps. */
-internal fun exportDestinationRenamedFileName(fileName: String): String? {
-    val trimmed = fileName.trim()
-    if (trimmed.isEmpty()) return null
-    val dot = trimmed.lastIndexOf('.')
-    val base = if (dot > 0) trimmed.substring(0, dot) else trimmed
-    val extension = if (dot > 0) trimmed.substring(dot + 1).trim() else ""
-    if (base.isEmpty()) return null
-    val bumped = Regex("^(.*) \\((\\d+)\\)$").matchEntire(base)?.let { match ->
-        match.groupValues[1] + " (" + (match.groupValues[2].toInt() + 1) + ")"
-    } ?: "$base (2)"
-    val suffix = if (extension.isEmpty()) "" else ".$extension"
-    return "$bumped$suffix"
-}
+internal fun exportDestinationRenamedFileName(fileName: String): String? =
+    exportModelString("renamedDestinationFileName", JSONObject().put("fileName", fileName))
 
 /** True when [name] is a usable bare file name distinct from [currentName]. */
-internal fun isExportDestinationNameValid(name: String, currentName: String): Boolean {
-    val trimmed = name.trim()
-    return trimmed.isNotEmpty() && trimmed != currentName &&
-        trimmed.none { it in "\\/:*?\"<>|" }
-}
+internal fun isExportDestinationNameValid(name: String, currentName: String): Boolean =
+    exportModelBool(
+        "isDestinationNameValid",
+        JSONObject().put("name", name).put("currentName", currentName)
+    )
 
 internal val LocalAudioExportPlatformAdapter = staticCompositionLocalOf<AudioExportPlatformAdapter?> { null }
 
-internal fun AudioExportContainer.impliedCodec(): AudioExportCodec = when (this) {
-    AudioExportContainer.M4a, AudioExportContainer.Adts -> AudioExportCodec.Aac
-    AudioExportContainer.Amr -> AudioExportCodec.AmrNb
-    AudioExportContainer.WebM -> AudioExportCodec.Opus
-    AudioExportContainer.ThreeGpp -> AudioExportCodec.AmrNb
-    AudioExportContainer.Mp3 -> AudioExportCodec.Mp3
-    AudioExportContainer.Ogg -> AudioExportCodec.Opus
-    AudioExportContainer.Flac -> AudioExportCodec.Flac
-    AudioExportContainer.Wav -> AudioExportCodec.Pcm24
-}
+internal fun AudioExportContainer.impliedCodec(): AudioExportCodec =
+    exportModelString("impliedCodec", JSONObject().put("container", name))
+        ?.let { value -> AudioExportCodec.entries.firstOrNull { it.name == value } }
+        ?: throw IllegalStateException("Unknown codec for $this")
 
-internal fun AudioExportCodec.impliedContainer(): AudioExportContainer = when (this) {
-    AudioExportCodec.Aac -> AudioExportContainer.M4a
-    AudioExportCodec.AmrNb -> AudioExportContainer.Amr
-    AudioExportCodec.Flac -> AudioExportContainer.Flac
-    AudioExportCodec.Mp3 -> AudioExportContainer.Mp3
-    AudioExportCodec.Opus -> AudioExportContainer.Ogg
-    AudioExportCodec.Pcm24 -> AudioExportContainer.Wav
-}
+internal fun AudioExportCodec.impliedContainer(): AudioExportContainer =
+    exportModelString("impliedContainer", JSONObject().put("codec", name))
+        ?.let { value -> AudioExportContainer.entries.firstOrNull { it.name == value } }
+        ?: throw IllegalStateException("Unknown container for $this")
 
-internal fun audioExportDestinationWithExtension(location: String, container: AudioExportContainer): String? {
-    val file = File(location)
-    val renamed = file.resolveSibling("${file.nameWithoutExtension}.${container.extension}")
-    return if (renamed.name != file.name) renamed.absolutePath else null
-}
+internal fun audioExportDestinationWithExtension(location: String, container: AudioExportContainer): String? =
+    exportModelString(
+        "audioDestinationWithExtension",
+        JSONObject().put("location", location).put("container", container.name)
+    )
 
-internal fun suggestedAudioExportFileName(title: String, container: AudioExportContainer): String {
-    val base = title.trim()
-        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-        .ifBlank { "audio-export" }
-    return "$base.${container.extension}"
-}
+internal fun suggestedAudioExportFileName(title: String, container: AudioExportContainer): String =
+    exportModelString(
+        "suggestedAudioFileName",
+        JSONObject().put("title", title).put("container", container.name)
+    ).orEmpty()
 
 internal fun formatAudioExportSizeEstimate(
     durationSeconds: Double,
@@ -210,98 +187,43 @@ internal fun formatAudioExportSizeEstimate(
     codec: AudioExportCodec,
     sampleRateHz: Int,
     bitrateBps: Int?
-): String {
-    if (container == AudioExportContainer.Flac || codec == AudioExportCodec.Flac) {
-        return "Lossless · size varies"
-    }
-    if (durationSeconds <= 0.0 || !durationSeconds.isFinite()) return "Size depends on duration"
-    val bytes = if (container == AudioExportContainer.Wav || codec == AudioExportCodec.Pcm24) {
-        durationSeconds * sampleRateHz * 6.0
-    } else {
-        val bitrate = bitrateBps ?: return "Size depends on quality"
-        durationSeconds * bitrate / 8.0
-    }
-    val channels = if (codec == AudioExportCodec.AmrNb) "mono" else "stereo"
-    return "≈ ${formatByteCount(bytes.roundToLong())} · $channels"
-}
+): String = exportModelString(
+    "audioSizeEstimate",
+    JSONObject()
+        .put("durationSeconds", durationSeconds)
+        .put("container", container.name)
+        .put("codec", codec.name)
+        .put("sampleRateHz", sampleRateHz)
+        .put("bitrateBps", bitrateBps ?: JSONObject.NULL)
+).orEmpty()
 
-internal fun audioExportSubtuneLabel(subtuneIndex: Int, subtuneCount: Int): String? {
-    if (subtuneCount <= 1) {
-        return if (subtuneIndex > 0) "Subtune ${subtuneIndex + 1}" else null
-    }
-    return "Subtune ${subtuneIndex + 1} of $subtuneCount"
-}
+internal fun audioExportSubtuneLabel(subtuneIndex: Int, subtuneCount: Int): String? =
+    exportModelString(
+        "audioSubtuneLabel",
+        JSONObject().put("subtuneIndex", subtuneIndex).put("subtuneCount", subtuneCount)
+    )
 
 internal fun supportedAudioExportContainers(
     codec: AudioExportCodec,
     encoder: AudioExportEncoder
 ): List<AudioExportContainer> {
-    if (encoder == AudioExportEncoder.MediaCodec) {
-        return when (codec) {
-            AudioExportCodec.Aac -> listOf(
-                AudioExportContainer.M4a,
-                AudioExportContainer.ThreeGpp,
-                AudioExportContainer.Adts
-            )
-            AudioExportCodec.AmrNb -> listOf(
-                AudioExportContainer.Amr,
-                AudioExportContainer.ThreeGpp,
-                AudioExportContainer.M4a
-            )
-            AudioExportCodec.Opus -> listOf(
-                AudioExportContainer.Ogg,
-                AudioExportContainer.WebM,
-                AudioExportContainer.M4a
-            )
-            AudioExportCodec.Flac -> listOf(AudioExportContainer.Flac, AudioExportContainer.M4a)
-            AudioExportCodec.Mp3, AudioExportCodec.Pcm24 -> emptyList()
-        }
-    }
-    return when (codec) {
-        AudioExportCodec.Aac -> listOf(
-            AudioExportContainer.M4a,
-            AudioExportContainer.Adts,
-            AudioExportContainer.ThreeGpp
-        )
-        AudioExportCodec.AmrNb -> listOf(
-            AudioExportContainer.Amr,
-            AudioExportContainer.ThreeGpp,
-            AudioExportContainer.M4a
-        )
-        AudioExportCodec.Flac -> listOf(
-            AudioExportContainer.Flac,
-            AudioExportContainer.Ogg,
-            AudioExportContainer.M4a
-        )
-        AudioExportCodec.Mp3 -> listOf(AudioExportContainer.Mp3, AudioExportContainer.M4a)
-        AudioExportCodec.Opus -> listOf(
-            AudioExportContainer.Ogg,
-            AudioExportContainer.WebM,
-            AudioExportContainer.M4a
-        )
-        AudioExportCodec.Pcm24 -> listOf(AudioExportContainer.Wav)
-    }
+    val containerNames = exportModelStringList(
+        "supportedContainers",
+        JSONObject().put("codec", codec.name).put("encoder", encoder.name)
+    )
+    return containerNames.mapNotNull { name -> AudioExportContainer.entries.firstOrNull { it.name == name } }
 }
 
 internal fun AudioExportCodec.mediaCodecContainer(): AudioExportContainer =
     supportedAudioExportContainers(this, AudioExportEncoder.MediaCodec).first()
 
-internal fun audioExportBitrates(codec: AudioExportCodec): List<Int> = when (codec) {
-    AudioExportCodec.Aac, AudioExportCodec.Opus ->
-        listOf(64_000, 96_000, 128_000, 192_000, 256_000, 320_000, 384_000, 510_000)
-    AudioExportCodec.AmrNb -> listOf(4_750, 5_150, 5_900, 6_700, 7_400, 7_950, 10_200, 12_200)
-    AudioExportCodec.Mp3 -> listOf(64_000, 96_000, 128_000, 192_000, 256_000, 320_000)
-    AudioExportCodec.Flac, AudioExportCodec.Pcm24 -> emptyList()
-}
+internal fun audioExportBitrates(codec: AudioExportCodec): List<Int> =
+    exportModelLongList("audioBitrates", JSONObject().put("codec", codec.name))
+        .map { it.toInt() }
 
-internal fun defaultAudioExportBitrate(codec: AudioExportCodec): Int? = when (codec) {
-    AudioExportCodec.AmrNb -> 12_200
-    AudioExportCodec.Flac, AudioExportCodec.Pcm24 -> null
-    else -> 256_000
-}
+internal fun defaultAudioExportBitrate(codec: AudioExportCodec): Int? =
+    exportModelLong("defaultAudioBitrate", JSONObject().put("codec", codec.name))
+        ?.toInt()
 
-internal fun formatAudioExportBitrate(bitrateBps: Int): String {
-    val kbps = bitrateBps / 1000.0
-    val value = String.format(java.util.Locale.ROOT, "%.2f", kbps).trimEnd('0').trimEnd('.')
-    return "$value kbps"
-}
+internal fun formatAudioExportBitrate(bitrateBps: Int): String =
+    exportModelString("formatAudioBitrate", JSONObject().put("bitrateBps", bitrateBps)).orEmpty()

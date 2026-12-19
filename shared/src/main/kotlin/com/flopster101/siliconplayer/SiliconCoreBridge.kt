@@ -316,4 +316,75 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun portingParseDocument(text: String): String
+
+    @JvmStatic
+    external fun exportFfmpegMetadataArguments(metadataJson: String): String
+
+    @JvmStatic
+    external fun exportParseFfmpegArgumentList(raw: String): String
+
+    @JvmStatic
+    external fun exportEasyFfmpegOutputArguments(codec: String, bitrateBps: Int): String
+
+    @JvmStatic
+    external fun exportParseFfmpegEncoderNames(output: String): String
+
+    @JvmStatic
+    external fun exportAvailableVideoCodecs(encodersJson: String): String
+
+    @JvmStatic
+    external fun exportAvailableVideoAudioCodecs(encodersJson: String): String
+
+    @JvmStatic
+    external fun exportResolveVideoEncoder(codec: String, encodersJson: String): String
+
+    @JvmStatic
+    external fun exportResolveVideoAudioEncoder(codec: String, encodersJson: String): String
+
+    @JvmStatic
+    external fun exportVideoEncoderPresetArguments(encoder: String): String
+
+    @JvmStatic
+    external fun exportBuildFfmpegVideoArguments(paramsJson: String): String
+
+    @JvmStatic
+    external fun exportEndFadeGain(progress: Double, curve: String): Float
+
+    @JvmStatic
+    external fun exportVideoExportFadeGain(
+        frameIndex: Long,
+        totalFrames: Long,
+        fadeFrames: Long,
+        curve: String
+    ): Float
+
+    @JvmStatic
+    external fun exportAudioExportFadeFrames(fadeDurationMs: Int, sampleRateHz: Int): Long
+
+    @JvmStatic
+    external fun exportApplyAudioExportFade(
+        samples: FloatArray,
+        frameOffset: Long,
+        frameCount: Int,
+        totalFrames: Long,
+        fadeDurationMs: Int,
+        curve: String,
+        sampleRateHz: Int
+    ): String?
+
+    @JvmStatic
+    external fun exportParseAudioExportTime(raw: String): Double
+
+    @JvmStatic
+    external fun exportAudioExportEstimatedRemainingSeconds(
+        renderedFrames: Long,
+        totalFrames: Long,
+        elapsedSeconds: Double
+    ): Double
+
+    @JvmStatic
+    external fun exportFormatAudioExportByteRate(bytes: Long, elapsedSeconds: Double): String
+
+    @JvmStatic
+    external fun exportModelCall(op: String, argsJson: String): String
 }
