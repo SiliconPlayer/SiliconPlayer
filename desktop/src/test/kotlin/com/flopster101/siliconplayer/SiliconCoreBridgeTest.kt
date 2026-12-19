@@ -457,4 +457,27 @@ class SiliconCoreBridgeTest {
         assertEquals(3723.0, SiliconCoreBridge.exportParseAudioExportTime("1:02:03"), 0.0001)
         assertEquals("204.8 KB/s", SiliconCoreBridge.exportFormatAudioExportByteRate(2 * 1024 * 1024, 10.0))
     }
+
+    @Test
+    fun playlistPackageCodecAnswersFromRustCore() {
+        val entries = org.json.JSONArray()
+            .put(
+                org.json.JSONObject()
+                    .put("id", "p1")
+                    .put("extension", "json")
+                    .put("content", "{\"title\":\"One\"}")
+                    .put("cover", "AQID")
+            )
+        val packed = SiliconCoreBridge.playlistCreatePackage(
+            "{\"version\":1,\"playlists\":[],\"folders\":[]}",
+            entries.toString()
+        )
+        assertTrue(packed != null && packed.isNotBlank())
+        val parsed = org.json.JSONObject(SiliconCoreBridge.playlistParsePackage(packed!!))
+        assertEquals(true, parsed.getBoolean("ok"))
+        assertEquals("p1", parsed.getJSONArray("playlists").getJSONObject(0).getString("id"))
+        assertEquals("AQID", parsed.getJSONObject("covers").getString("p1"))
+        assertEquals("Playlist", SiliconCoreBridge.playlistSanitizeFileName("  "))
+        assertEquals("List.m3u8", SiliconCoreBridge.playlistSuggestedExportFileName("List", "m3u8"))
+    }
 }

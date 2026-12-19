@@ -1,11 +1,8 @@
 package com.flopster101.siliconplayer
 
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal const val PLAYLIST_PACKAGE_EXTENSION = "sppl"
 internal const val PLAYLIST_PACKAGE_MIME_TYPE = "application/zip"
@@ -20,68 +17,57 @@ internal data class PlaylistPackageImport(
     val covers: Map<String, ByteArray>
 )
 
+private fun playlistPackageExtension(format: PlaylistStoredFormat): String = when (format) {
+    PlaylistStoredFormat.Internal -> "json"
+    PlaylistStoredFormat.M3u -> "m3u"
+    PlaylistStoredFormat.M3u8 -> "m3u8"
+}
+
+private fun playlistPackageBase64(playlist: StoredPlaylist): String = when (playlist.format) {
+    PlaylistStoredFormat.Internal -> writeStoredPlaylistToJson(playlist)
+    PlaylistStoredFormat.M3u,
+    PlaylistStoredFormat.M3u8 -> serializePlaylistToM3u(playlist)
+}
+
 internal fun createPlaylistPackage(state: PlaylistLibraryState): ByteArray {
-    return ByteArrayOutputStream().use { output ->
-        ZipOutputStream(output).use { zip ->
-            zip.putNextEntry(ZipEntry(PLAYLIST_PACKAGE_INDEX))
-            zip.write(writePlaylistBackupIndex(state).toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
-            state.playlists.forEach { playlist ->
-                val extension = when (playlist.format) {
-                    PlaylistStoredFormat.Internal -> "json"
-                    PlaylistStoredFormat.M3u -> "m3u"
-                    PlaylistStoredFormat.M3u8 -> "m3u8"
-                }
-                zip.putNextEntry(ZipEntry("playlists/${playlist.id}.$extension"))
-                val content = when (playlist.format) {
-                    PlaylistStoredFormat.Internal -> writeStoredPlaylistToJson(playlist)
-                    PlaylistStoredFormat.M3u,
-                    PlaylistStoredFormat.M3u8 -> serializePlaylistToM3u(playlist)
-                }
-                zip.write(content.toByteArray(Charsets.UTF_8))
-                zip.closeEntry()
-                playlist.customArtworkUri?.let { artworkUri ->
-                    val artworkFile = File(artworkUri)
-                    if (artworkFile.isFile) {
-                        zip.putNextEntry(ZipEntry("$PLAYLIST_PACKAGE_COVERS${playlist.id}"))
-                        artworkFile.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
-                    }
-                }
+    val entries = JSONArray()
+    state.playlists.forEach { playlist ->
+        val entry = JSONObject()
+            .put("id", playlist.id)
+            .put("extension", playlistPackageExtension(playlist.format))
+            .put("content", playlistPackageBase64(playlist))
+        playlist.customArtworkUri?.let { artworkUri ->
+            val artworkFile = File(artworkUri)
+            if (artworkFile.isFile) {
+                entry.put("cover", playlistPackageCoverBase64(artworkFile.readBytes()))
             }
         }
-        output.toByteArray()
+        entries.put(entry)
     }
+    val encoded = SiliconCoreBridge.playlistCreatePackage(
+        writePlaylistBackupIndex(state),
+        entries.toString()
+    ) ?: return ByteArray(0)
+    return playlistPackageDecodeBase64(encoded)
 }
 
 internal fun parsePlaylistPackage(bytes: ByteArray): PlaylistPackageImport? {
     if (bytes.isEmpty() || bytes.size > PLAYLIST_PACKAGE_MAX_BYTES) return null
-    var index: String? = null
+    val parsed = runCatching {
+        JSONObject(SiliconCoreBridge.playlistParsePackage(playlistPackageEncodeBase64(bytes)))
+    }.getOrNull() ?: return null
+    if (!parsed.optBoolean("ok", false)) return null
+    val index = parsed.optString("index", "")
+    val state = index.takeIf { it.isNotBlank() }?.let(::readPlaylistBackupIndex) ?: return null
     val covers = mutableMapOf<String, ByteArray>()
-    var entryCount = 0
-    var totalBytes = 0L
-    ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-        while (true) {
-            val entry = zip.nextEntry ?: break
-            entryCount++
-            if (entryCount > PLAYLIST_PACKAGE_MAX_ENTRIES) return null
-            val name = entry.name
-            if (name != PLAYLIST_PACKAGE_INDEX &&
-                ((!name.startsWith("playlists/") && !name.startsWith(PLAYLIST_PACKAGE_COVERS)) ||
-                    name.contains("..") || name.endsWith('/'))
-            ) return null
-            val content = readPlaylistPackageEntry(zip, PLAYLIST_PACKAGE_MAX_BYTES - totalBytes)
-                ?: return null
-            totalBytes += content.size
-            when {
-                name == PLAYLIST_PACKAGE_INDEX -> index = content.toString(Charsets.UTF_8)
-                name.startsWith(PLAYLIST_PACKAGE_COVERS) -> {
-                    covers[name.removePrefix(PLAYLIST_PACKAGE_COVERS)] = content
-                }
+    parsed.optJSONObject("covers")?.let { coverMap ->
+        coverMap.keys().forEach { id ->
+            val encoded = coverMap.optString(id, "")
+            if (encoded.isNotBlank()) {
+                playlistPackageDecodeBase64(encoded).takeIf { it.isNotEmpty() }?.let { covers[id] = it }
             }
         }
     }
-    val state = index?.let(::readPlaylistBackupIndex) ?: return null
     return PlaylistPackageImport(
         state = state,
         covers = state.playlists.mapNotNull { playlist ->
@@ -105,17 +91,11 @@ internal fun restorePlaylistPackageCovers(
     return imported.state.copy(playlists = playlists)
 }
 
-private fun readPlaylistPackageEntry(input: ZipInputStream, remaining: Long): ByteArray? {
-    if (remaining <= 0L) return null
-    val output = ByteArrayOutputStream()
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-    var total = 0L
-    while (true) {
-        val count = input.read(buffer)
-        if (count < 0) break
-        total += count
-        if (total > remaining) return null
-        output.write(buffer, 0, count)
-    }
-    return output.toByteArray()
-}
+private fun playlistPackageEncodeBase64(bytes: ByteArray): String =
+    java.util.Base64.getEncoder().encodeToString(bytes)
+
+private fun playlistPackageDecodeBase64(encoded: String): ByteArray =
+    java.util.Base64.getDecoder().decode(encoded)
+
+private fun playlistPackageCoverBase64(bytes: ByteArray): String =
+    playlistPackageEncodeBase64(bytes)

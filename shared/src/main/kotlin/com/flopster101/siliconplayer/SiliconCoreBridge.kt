@@ -387,4 +387,16 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun exportModelCall(op: String, argsJson: String): String
+
+    @JvmStatic
+    external fun playlistCreatePackage(indexJson: String, entriesJson: String): String?
+
+    @JvmStatic
+    external fun playlistParsePackage(bytesBase64: String): String
+
+    @JvmStatic
+    external fun playlistSanitizeFileName(title: String): String
+
+    @JvmStatic
+    external fun playlistSuggestedExportFileName(title: String, extension: String): String
 }

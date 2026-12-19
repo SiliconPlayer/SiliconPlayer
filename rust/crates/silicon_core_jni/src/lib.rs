@@ -2233,3 +2233,82 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_expo
     .unwrap_or_else(|_| "null".to_string());
     new_jstring(&mut env, &result)
 }
+
+fn base64_encode_bytes(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn base64_decode_text(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistCreatePackage<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    index_json: JString<'local>,
+    entries_json: JString<'local>,
+) -> jstring {
+    let index = jstring_arg(&mut env, &index_json).unwrap_or_default();
+    let entries_raw = jstring_arg(&mut env, &entries_json).unwrap_or_else(|| "[]".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let entries: serde_json::Value =
+            serde_json::from_str(&entries_raw).unwrap_or(serde_json::json!([]));
+        silicon_core::playlists::create_playlist_package(&index, &entries)
+            .map(|bytes| base64_encode_bytes(&bytes))
+    }))
+    .unwrap_or(None);
+    match result {
+        Some(encoded) => new_jstring(&mut env, &encoded),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistParsePackage<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bytes_base64: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &bytes_base64).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let Some(bytes) = base64_decode_text(&raw) else {
+            return r#"{"ok":false}"#.to_string();
+        };
+        silicon_core::playlists::parse_playlist_package(&bytes).to_string()
+    }))
+    .unwrap_or_else(|_| r#"{"ok":false}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistSanitizeFileName<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    title: JString<'local>,
+) -> jstring {
+    let title = jstring_arg(&mut env, &title).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playlists::sanitize_playlist_file_name(&title)
+    }))
+    .unwrap_or_else(|_| "Playlist".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistSuggestedExportFileName<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    title: JString<'local>,
+    extension: JString<'local>,
+) -> jstring {
+    let title = jstring_arg(&mut env, &title).unwrap_or_default();
+    let extension = jstring_arg(&mut env, &extension).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playlists::suggested_playlist_export_file_name(&title, &extension)
+    }))
+    .unwrap_or_else(|_| "Playlist".to_string());
+    new_jstring(&mut env, &result)
+}

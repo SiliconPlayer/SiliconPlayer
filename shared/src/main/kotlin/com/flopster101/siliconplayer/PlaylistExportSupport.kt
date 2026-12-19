@@ -34,14 +34,10 @@ internal object PlaylistExportRegistry {
     fun defaultExporter(): PlaylistExporter = exporterFor(PlaylistExportFormat.M3U8)
 }
 
-internal fun sanitizePlaylistFileName(title: String): String {
-    val trimmed = title.trim().replace(Regex("""[\\/:*?"<>|]"""), "_")
-    return trimmed.ifBlank { "Playlist" }
-}
+internal fun sanitizePlaylistFileName(title: String): String =
+    SiliconCoreBridge.playlistSanitizeFileName(title)
 
 internal fun suggestedPlaylistExportFileName(
     playlist: StoredPlaylist,
     format: PlaylistExportFormat = PlaylistExportFormat.M3U8
-): String {
-    return "${sanitizePlaylistFileName(playlist.title)}.${format.extension}"
-}
+): String = SiliconCoreBridge.playlistSuggestedExportFileName(playlist.title, format.extension)

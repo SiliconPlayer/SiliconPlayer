@@ -401,6 +401,22 @@ val rustNativeAbis = buildList {
     add("x86_64")
     if (enableX86) add("x86")
 }
+val rustHostNativeDir = layout.buildDirectory.dir("rustHostNative")
+val buildRustCoreHost by tasks.registering(Exec::class) {
+    group = "build setup"
+    description = "Build the Rust silicon_core library for host JVM unit tests."
+    val script = rootProject.file("rust/build.sh")
+    val outDir = rustHostNativeDir.get().asFile
+    inputs.dir(rootProject.file("rust/crates"))
+    inputs.file(rootProject.file("rust/Cargo.toml"))
+    inputs.file(rootProject.file("rust/Cargo.lock"))
+    inputs.file(rootProject.file("rust-toolchain.toml"))
+    inputs.file(script)
+    outputs.dir(outDir)
+    workingDir = rootProject.projectDir
+    commandLine(script.absolutePath, "host", outDir.absolutePath)
+}
+
 val buildRustCoreAndroid = tasks.register<Exec>("buildRustCoreAndroid") {
     group = "build setup"
     description = "Build the Rust silicon_core library for each configured Android ABI."
@@ -531,6 +547,16 @@ val syncProjectMPresetAssets = tasks.register("syncProjectMPresetAssets") {
             }
         }
     }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildRustCoreHost)
+    val rustDir = rustHostNativeDir.get().asFile.absolutePath
+    val currentPath = System.getProperty("java.library.path") ?: ""
+    systemProperty(
+        "java.library.path",
+        if (currentPath.isNotEmpty()) "$rustDir:$currentPath" else rustDir
+    )
 }
 
 tasks.named("preBuild").configure {
