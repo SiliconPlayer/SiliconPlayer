@@ -3,6 +3,7 @@ package com.flopster101.siliconplayer.data
 import android.net.Uri
 import android.content.Context
 import com.flopster101.siliconplayer.REMOTE_SOURCE_CACHE_DIR
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import com.flopster101.siliconplayer.buildHttpRequestUri
 import com.flopster101.siliconplayer.buildSmbRequestUri
 import com.flopster101.siliconplayer.data.findExistingCachedFileForSource
@@ -13,10 +14,8 @@ import com.flopster101.siliconplayer.parseHttpSourceSpecFromInput
 import com.flopster101.siliconplayer.parseSmbSourceSpecFromInput
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.util.Locale
 import kotlin.math.max
-import java.util.zip.ZipFile
 
 private const val ARCHIVE_READY_MARKER = ".ready"
 private const val MAX_ARCHIVE_ENTRIES = 20_000
@@ -181,49 +180,12 @@ private fun ensureArchiveEntryExtracted(
 ) {
     // Placeholder files are zero-byte. Non-empty files are already extracted.
     if (outputFile.length() > 0L) return
-
-    val normalizedEntryPath = entryPath.replace('\\', '/').trimStart('/')
-    val mountCanonical = mountDir.canonicalPath
-    val mountCanonicalPrefix = mountCanonical + File.separator
-    val outputCanonical = outputFile.canonicalPath
-    if (outputCanonical != mountCanonical && !outputCanonical.startsWith(mountCanonicalPrefix)) {
-        error("Archive entry escapes mount root: $normalizedEntryPath")
-    }
-
-    ZipFile(archiveFile).use { zip ->
-        val zipEntry = zip.getEntry(normalizedEntryPath)
-            ?: error("Missing archive entry: $normalizedEntryPath")
-        if (zipEntry.isDirectory) {
-            error("Archive entry is a directory: $normalizedEntryPath")
-        }
-        val declaredSize = zipEntry.size
-        if (declaredSize > MAX_ARCHIVE_ENTRY_UNCOMPRESSED_BYTES) {
-            error("Archive entry too large: $normalizedEntryPath")
-        }
-
-        outputFile.parentFile?.mkdirs()
-        val tempFile = File(outputFile.parentFile, "${outputFile.name}.extracting")
-        zip.getInputStream(zipEntry).use { input ->
-            FileOutputStream(tempFile).use { output ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var entryBytes = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    output.write(buffer, 0, read)
-                    entryBytes += read
-                    if (entryBytes > MAX_ARCHIVE_ENTRY_UNCOMPRESSED_BYTES) {
-                        error("Archive entry exceeded size limit: $normalizedEntryPath")
-                    }
-                }
-            }
-        }
-        if (outputFile.exists()) {
-            outputFile.delete()
-        }
-        if (!tempFile.renameTo(outputFile)) {
-            tempFile.delete()
-            error("Failed to finalize extracted entry: $normalizedEntryPath")
-        }
-    }
+    val error = SiliconCoreBridge.archiveExtractEntry(
+        archiveFile = archiveFile.absolutePath,
+        mountDir = mountDir.absolutePath,
+        entryPath = entryPath,
+        outputFile = outputFile.absolutePath,
+        maxEntryBytes = MAX_ARCHIVE_ENTRY_UNCOMPRESSED_BYTES
+    )
+    if (error != null) error(error)
 }

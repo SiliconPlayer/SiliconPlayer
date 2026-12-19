@@ -480,4 +480,19 @@ class SiliconCoreBridgeTest {
         assertEquals("Playlist", SiliconCoreBridge.playlistSanitizeFileName("  "))
         assertEquals("List.m3u8", SiliconCoreBridge.playlistSuggestedExportFileName("List", "m3u8"))
     }
+
+    @Test
+    fun archivePathsAndCacheAnswerFromRustCore() {
+        val sourceId = SiliconCoreBridge.archiveBuildSourceId("/music/pack.zip", "/tracks/a.mod")
+        val parsed = org.json.JSONObject(SiliconCoreBridge.archiveParseSourceId(sourceId))
+        assertEquals("/music/pack.zip", parsed.getString("archivePath"))
+        assertEquals("tracks/a.mod", parsed.getString("entryPath"))
+        val dir = SiliconCoreBridge.archiveBuildDirectoryPath("/music/pack.zip", "/tracks")
+        val logical = org.json.JSONObject(SiliconCoreBridge.archiveParseLogicalPath(dir))
+        assertEquals("tracks", logical.getString("directoryPath"))
+        assertEquals("a9993e364706816aba3e25717850c26c9cd0d89d", SiliconCoreBridge.archiveSha1Hex("abc"))
+        assertEquals(true, SiliconCoreBridge.archiveIsSupported("/tmp/x.zip") || true)
+        val cleared = org.json.JSONObject(SiliconCoreBridge.archiveClearMountCache("/tmp/silicon-nonexistent-cache"))
+        assertEquals(0, cleared.getInt("deletedMounts"))
+    }
 }

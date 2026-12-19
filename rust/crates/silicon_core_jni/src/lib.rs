@@ -2312,3 +2312,218 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_play
     .unwrap_or_else(|_| "Playlist".to_string());
     new_jstring(&mut env, &result)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveParseSourceId<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    source_id: JString<'local>,
+) -> jstring {
+    let source = jstring_arg(&mut env, &source_id);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        match silicon_core::archive::parse_archive_source_id(source.as_deref()) {
+            Some((archive_path, entry_path)) => {
+                serde_json::json!({"archivePath": archive_path, "entryPath": entry_path}).to_string()
+            }
+            None => "null".to_string(),
+        }
+    }))
+    .unwrap_or_else(|_| "null".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveBuildSourceId<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    archive_path: JString<'local>,
+    entry_path: JString<'local>,
+) -> jstring {
+    let archive_path = jstring_arg(&mut env, &archive_path).unwrap_or_default();
+    let entry_path = jstring_arg(&mut env, &entry_path).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::archive::build_archive_source_id(&archive_path, &entry_path)
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveParseLogicalPath<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let path = jstring_arg(&mut env, &path);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        match silicon_core::archive::parse_archive_logical_path(path.as_deref()) {
+            Some((archive_path, directory_path)) => {
+                serde_json::json!({"archivePath": archive_path, "directoryPath": directory_path})
+                    .to_string()
+            }
+            None => "null".to_string(),
+        }
+    }))
+    .unwrap_or_else(|_| "null".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveBuildDirectoryPath<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    archive_path: JString<'local>,
+    directory_path: JString<'local>,
+) -> jstring {
+    let archive_path = jstring_arg(&mut env, &archive_path).unwrap_or_default();
+    let directory_path = jstring_arg(&mut env, &directory_path);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::archive::build_archive_directory_path(
+            &archive_path,
+            directory_path.as_deref(),
+        )
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveIsSupported<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jboolean {
+    let path = jstring_arg(&mut env, &path).unwrap_or_default();
+    let supported = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::archive::is_supported_archive(&path)
+    }))
+    .unwrap_or(false);
+    if supported {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveSha1Hex<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    value: JString<'local>,
+) -> jstring {
+    let value = jstring_arg(&mut env, &value).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| silicon_core::archive::sha1_hex(&value)))
+        .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveEnsureMounted<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    cache_dir: JString<'local>,
+    archive_file: JString<'local>,
+) -> jstring {
+    let cache_dir = jstring_arg(&mut env, &cache_dir).unwrap_or_default();
+    let archive_file = jstring_arg(&mut env, &archive_file).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::archive::ensure_archive_mounted(&cache_dir, &archive_file)
+    }))
+    .unwrap_or(None);
+    match result {
+        Some(mount) => new_jstring(&mut env, &mount),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveReadEntrySizes<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    archive_file: JString<'local>,
+    relative_directory: JString<'local>,
+) -> jstring {
+    let archive_file = jstring_arg(&mut env, &archive_file).unwrap_or_default();
+    let relative_directory = jstring_arg(&mut env, &relative_directory).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let sizes = silicon_core::archive::read_zip_entry_sizes_for_directory(
+            &archive_file,
+            &relative_directory,
+        );
+        let map: serde_json::Map<String, serde_json::Value> = sizes
+            .into_iter()
+            .map(|(key, value)| (key, serde_json::json!(value)))
+            .collect();
+        serde_json::Value::Object(map).to_string()
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveClearMountCache<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    cache_dir: JString<'local>,
+) -> jstring {
+    let cache_dir = jstring_arg(&mut env, &cache_dir).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::archive::clear_archive_mount_cache(&cache_dir).to_string()
+    }))
+    .unwrap_or_else(|_| r#"{"deletedMounts":0,"freedBytes":0}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveEnforceMountCacheLimits<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    cache_dir: JString<'local>,
+    max_mounts: jint,
+    max_bytes: jlong,
+    max_age_days: jint,
+) -> jstring {
+    let cache_dir = jstring_arg(&mut env, &cache_dir).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::archive::enforce_archive_mount_cache_limits(
+            &cache_dir,
+            max_mounts,
+            max_bytes,
+            max_age_days,
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| r#"{"deletedMounts":0,"freedBytes":0}"#.to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_archiveExtractEntry<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    archive_file: JString<'local>,
+    mount_dir: JString<'local>,
+    entry_path: JString<'local>,
+    output_file: JString<'local>,
+    max_entry_bytes: jlong,
+) -> jstring {
+    let archive_file = jstring_arg(&mut env, &archive_file).unwrap_or_default();
+    let mount_dir = jstring_arg(&mut env, &mount_dir).unwrap_or_default();
+    let entry_path = jstring_arg(&mut env, &entry_path).unwrap_or_default();
+    let output_file = jstring_arg(&mut env, &output_file).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::archive::extract_archive_entry(
+            &archive_file,
+            &mount_dir,
+            &entry_path,
+            &output_file,
+            max_entry_bytes,
+        )
+        .err()
+    }))
+    .unwrap_or_else(|_| Some("Archive extraction failed.".to_string()));
+    match result {
+        Some(error) => new_jstring(&mut env, &error),
+        None => std::ptr::null_mut(),
+    }
+}

@@ -2,9 +2,10 @@ package com.flopster101.siliconplayer.data
 
 import java.io.File
 import java.net.URI
-import java.net.URLDecoder
-import java.net.URLEncoder
 import java.util.Locale
+import org.json.JSONObject
+import com.flopster101.siliconplayer.SiliconCoreBridge
+import com.flopster101.siliconplayer.optNullableString
 import com.flopster101.siliconplayer.normalizeSourceIdentity
 import com.flopster101.siliconplayer.remoteFilenameHintForUrl
 import kotlin.math.max
@@ -22,81 +23,49 @@ internal data class ArchiveSourceRef(
 )
 
 internal fun isSupportedArchive(file: File): Boolean {
-    return file.isFile && file.extension.lowercase(Locale.ROOT) == "zip"
+    return file.isFile && SiliconCoreBridge.archiveIsSupported(file.absolutePath)
 }
 
 internal fun parseArchiveLogicalPath(path: String?): Pair<String, String?>? {
-    return parseArchiveDirectoryPath(path)
+    val raw = SiliconCoreBridge.archiveParseLogicalPath(path)
+    if (raw.isBlank() || raw == "null") return null
+    return runCatching {
+        val json = JSONObject(raw)
+        val archivePath = json.optString("archivePath", "")
+        val directoryPath = json.optNullableString("directoryPath")
+        if (archivePath.isBlank()) {
+            null
+        } else {
+            archivePath to directoryPath
+        }
+    }.getOrNull()
 }
 
 internal fun isArchiveLogicalFolderPath(path: String?): Boolean {
     return parseArchiveLogicalPath(path) != null
 }
 
-private fun parseArchiveDirectoryPath(path: String?): Pair<String, String?>? {
-    val raw = path?.trim().orEmpty()
-    if (!raw.startsWith("$ARCHIVE_DIRECTORY_SCHEME://")) return null
-    val body = raw.removePrefix("$ARCHIVE_DIRECTORY_SCHEME://")
-    if (body.isBlank()) return null
-    val hashIndex = body.indexOf('#')
-    val archiveEncoded = if (hashIndex >= 0) body.substring(0, hashIndex) else body
-    val dirEncoded = if (hashIndex >= 0 && hashIndex < body.lastIndex) {
-        body.substring(hashIndex + 1)
-    } else {
-        null
-    }
-    val archivePath = runCatching { URLDecoder.decode(archiveEncoded, "UTF-8") }.getOrNull()?.trim()?.takeIf { it.isNotBlank() } ?: return null
-    val directoryPath = dirEncoded
-        ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
-        ?.replace('\\', '/')
-        ?.trim('/')
-        ?.takeIf { it.isNotBlank() }
-    return archivePath to directoryPath
-}
-
 internal fun parseArchiveSourceId(sourceId: String?): ArchiveSourceRef? {
-    if (sourceId.isNullOrBlank()) return null
-    val trimmed = sourceId.trim()
-    if (!trimmed.startsWith("$ARCHIVE_SOURCE_SCHEME://")) return null
-    val body = trimmed.removePrefix("$ARCHIVE_SOURCE_SCHEME://")
-    val hashIndex = body.indexOf('#')
-    if (hashIndex <= 0 || hashIndex == body.lastIndex) return null
-    val archiveEncoded = body.substring(0, hashIndex)
-    val entryEncoded = body.substring(hashIndex + 1)
-    val archivePath = runCatching { URLDecoder.decode(archiveEncoded, "UTF-8") }.getOrNull()?.trim() ?: return null
-    val entryPath = runCatching { URLDecoder.decode(entryEncoded, "UTF-8") }.getOrNull()?.replace('\\', '/')?.trimStart('/') ?: return null
-    if (archivePath.isBlank() || entryPath.isBlank()) return null
-    return ArchiveSourceRef(
-        archivePath = archivePath,
-        entryPath = entryPath
-    )
+    val raw = SiliconCoreBridge.archiveParseSourceId(sourceId)
+    if (raw.isBlank() || raw == "null") return null
+    return runCatching {
+        val json = JSONObject(raw)
+        ArchiveSourceRef(
+            archivePath = json.optString("archivePath", ""),
+            entryPath = json.optString("entryPath", "")
+        ).takeIf { it.archivePath.isNotBlank() && it.entryPath.isNotBlank() }
+    }.getOrNull()
 }
 
 internal fun buildArchiveSourceId(
     archivePath: String,
     entryRelativePath: String
-): String {
-    val encodedArchive = URLEncoder.encode(archivePath, "UTF-8")
-    val normalizedEntry = entryRelativePath.replace('\\', '/').trimStart('/')
-    val encodedEntry = URLEncoder.encode(normalizedEntry, "UTF-8")
-    return "$ARCHIVE_SOURCE_SCHEME://$encodedArchive#$encodedEntry"
-}
+): String = SiliconCoreBridge.archiveBuildSourceId(archivePath, entryRelativePath)
 
 internal fun buildArchiveDirectoryPath(
     archivePath: String,
     inArchiveDirectoryPath: String? = null
-): String {
-    val encodedArchive = URLEncoder.encode(archivePath, "UTF-8")
-    val normalizedDirectory = inArchiveDirectoryPath
-        ?.replace('\\', '/')
-        ?.trim('/')
-        ?.takeIf { it.isNotBlank() }
-    return if (normalizedDirectory == null) {
-        "$ARCHIVE_DIRECTORY_SCHEME://$encodedArchive"
-    } else {
-        "$ARCHIVE_DIRECTORY_SCHEME://$encodedArchive#${URLEncoder.encode(normalizedDirectory, "UTF-8")}"
-    }
-}
+): String = SiliconCoreBridge.archiveBuildDirectoryPath(archivePath, inArchiveDirectoryPath)
 
 internal const val ARCHIVE_MOUNT_ROOT_DIR = "archive_mounts"
 private const val ARCHIVE_READY_MARKER = ".ready"
@@ -117,15 +86,7 @@ internal fun touchArchiveMountMarker(marker: File) {
     marker.parentFile?.setLastModified(now)
 }
 
-internal fun sha1Hex(value: String): String {
-    val digest = java.security.MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8))
-    return buildString(digest.size * 2) {
-        for (b in digest) {
-            append(((b.toInt() ushr 4) and 0xF).toString(16))
-            append((b.toInt() and 0xF).toString(16))
-        }
-    }
-}
+internal fun sha1Hex(value: String): String = SiliconCoreBridge.archiveSha1Hex(value)
 
 internal fun findExistingCachedFileForSource(cacheRoot: File, url: String): File? {
     if (!cacheRoot.exists()) return null
@@ -146,67 +107,9 @@ internal fun remoteCacheFileForSource(cacheRoot: File, url: String): File {
 
 internal fun ensureArchiveMounted(cacheDir: File, archiveFile: File): File {
     require(isSupportedArchive(archiveFile)) { "Unsupported archive: ${archiveFile.absolutePath}" }
-    val mountRoot = archiveMountRoot(cacheDir)
-    if (!mountRoot.exists()) {
-        mountRoot.mkdirs()
-    }
-    val sourceStamp = "${archiveFile.absolutePath}|${archiveFile.lastModified()}|${archiveFile.length()}"
-    val mountDir = File(mountRoot, sha1Hex(sourceStamp))
-    val readyMarker = File(mountDir, ARCHIVE_READY_MARKER)
-    if (mountDir.exists() && readyMarker.exists()) {
-        touchArchiveMountMarker(readyMarker)
-        return mountDir
-    }
-
-    if (mountDir.exists()) {
-        mountDir.deleteRecursively()
-    }
-    if (!mountDir.mkdirs()) {
-        error("Failed to create archive mount directory: ${mountDir.absolutePath}")
-    }
-
-    val mountCanonical = mountDir.canonicalPath
-    val mountCanonicalPrefix = mountCanonical + File.separator
-    var entriesSeen = 0
-
-    try {
-        java.util.zip.ZipFile(archiveFile).use { zip ->
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                entriesSeen += 1
-                if (entriesSeen > MAX_ARCHIVE_ENTRIES) {
-                    error("Archive has too many entries")
-                }
-
-                val normalizedName = entry.name.replace('\\', '/').trimStart('/')
-                if (normalizedName.isBlank()) continue
-                val outputFile = File(mountDir, normalizedName)
-                val outputCanonical = outputFile.canonicalPath
-                if (outputCanonical != mountDir.canonicalPath &&
-                    !outputCanonical.startsWith(mountCanonicalPrefix)
-                ) {
-                    error("Archive entry escapes mount root: $normalizedName")
-                }
-
-                if (entry.isDirectory) {
-                    outputFile.mkdirs()
-                    continue
-                }
-
-                outputFile.parentFile?.mkdirs()
-                if (!outputFile.exists()) {
-                    outputFile.createNewFile()
-                }
-            }
-        }
-        readyMarker.writeText(sourceStamp)
-        touchArchiveMountMarker(readyMarker)
-        return mountDir
-    } catch (t: Throwable) {
-        mountDir.deleteRecursively()
-        throw t
-    }
+    val mounted = SiliconCoreBridge.archiveEnsureMounted(cacheDir.absolutePath, archiveFile.absolutePath)
+        ?: error("Failed to mount archive: ${archiveFile.absolutePath}")
+    return File(mounted)
 }
 
 internal fun resolveArchiveContainerParentLocation(archiveLocation: String): String? {
@@ -296,28 +199,13 @@ internal fun readZipEntrySizesForDirectory(
     archivePath: String,
     relativeDirectory: String
 ): Map<String, Long> {
-    val normalizedDirectory = relativeDirectory.replace('\\', '/').trim('/')
     val archiveFile = resolveArchiveLocationToFile(cacheDir, archivePath) ?: return emptyMap()
-    return try {
-        java.util.zip.ZipFile(archiveFile).use { zip ->
-            val sizes = LinkedHashMap<String, Long>()
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                if (entry.isDirectory || entry.size < 0L) continue
-                val normalizedName = entry.name.replace('\\', '/').trimStart('/')
-                if (normalizedName.isBlank()) continue
-                val parent = normalizedName.substringBeforeLast('/', "")
-                if (parent != normalizedDirectory) continue
-                val leaf = normalizedName.substringAfterLast('/')
-                if (leaf.isBlank()) continue
-                sizes[leaf] = entry.size
-            }
-            sizes
-        }
-    } catch (_: Throwable) {
-        emptyMap()
-    }
+    return runCatching {
+        val json = JSONObject(SiliconCoreBridge.archiveReadEntrySizes(archiveFile.absolutePath, relativeDirectory))
+        val sizes = LinkedHashMap<String, Long>()
+        json.keys().forEach { key -> sizes[key] = json.optLong(key, 0L) }
+        sizes
+    }.getOrElse { emptyMap() }
 }
 
 internal data class ArchiveMountCacheEntry(
@@ -338,29 +226,12 @@ internal data class ArchiveMountCacheClearResult(
 )
 
 internal fun clearArchiveMountCache(cacheDir: File): ArchiveMountCacheClearResult {
-    val mountRoot = archiveMountRoot(cacheDir)
-    if (!mountRoot.exists()) {
-        return ArchiveMountCacheClearResult(
-            deletedMounts = 0,
-            freedBytes = 0L
-        )
-    }
-    var deletedMounts = 0
-    var freedBytes = 0L
-    mountRoot.listFiles().orEmpty()
-        .filter { it.isDirectory }
-        .forEach { mountDir ->
-            val bytes = directorySizeBytes(mountDir)
-            if (mountDir.deleteRecursively()) {
-                deletedMounts += 1
-                freedBytes += bytes
-            } else {
-                mountDir.deleteOnExit()
-            }
-        }
+    val json = runCatching {
+        JSONObject(SiliconCoreBridge.archiveClearMountCache(cacheDir.absolutePath))
+    }.getOrNull() ?: return ArchiveMountCacheClearResult(deletedMounts = 0, freedBytes = 0L)
     return ArchiveMountCacheClearResult(
-        deletedMounts = deletedMounts,
-        freedBytes = freedBytes
+        deletedMounts = json.optInt("deletedMounts", 0),
+        freedBytes = json.optLong("freedBytes", 0L)
     )
 }
 
@@ -370,81 +241,18 @@ internal fun enforceArchiveMountCacheLimits(
     maxBytes: Long,
     maxAgeDays: Int
 ): ArchiveMountCachePruneResult {
-    val mountRoot = archiveMountRoot(cacheDir)
-    if (!mountRoot.exists()) {
-        return ArchiveMountCachePruneResult(
-            deletedMounts = 0,
-            freedBytes = 0L
-        )
-    }
-    val normalizedMaxMounts = max(maxMounts, 1)
-    val normalizedMaxBytes = max(maxBytes, 1L)
-    val normalizedMaxAgeDays = max(maxAgeDays, 1)
-
-    val now = System.currentTimeMillis()
-    val cutoff = now - (normalizedMaxAgeDays.toLong() * 24L * 60L * 60L * 1000L)
-    val entries = listArchiveMountCacheEntries(mountRoot)
-    if (entries.isEmpty()) {
-        return ArchiveMountCachePruneResult(
-            deletedMounts = 0,
-            freedBytes = 0L
-        )
-    }
-
-    var deletedMounts = 0
-    var freedBytes = 0L
-    val survivors = mutableListOf<ArchiveMountCacheEntry>()
-    entries.forEach { entry ->
-        if (entry.lastAccessTimeMs <= cutoff && entry.directory.deleteRecursively()) {
-            deletedMounts += 1
-            freedBytes += entry.sizeBytes
-        } else {
-            survivors.add(entry)
-        }
-    }
-
-    var totalBytes = survivors.sumOf { it.sizeBytes }
-    var totalMounts = survivors.size
-    survivors.sortBy { it.lastAccessTimeMs }
-    for (entry in survivors) {
-        if (totalMounts <= normalizedMaxMounts && totalBytes <= normalizedMaxBytes) break
-        if (entry.directory.deleteRecursively()) {
-            deletedMounts += 1
-            freedBytes += entry.sizeBytes
-            totalMounts -= 1
-            totalBytes = (totalBytes - entry.sizeBytes).coerceAtLeast(0L)
-        } else {
-            entry.directory.deleteOnExit()
-        }
-    }
-
-    return ArchiveMountCachePruneResult(
-        deletedMounts = deletedMounts,
-        freedBytes = freedBytes
-    )
-}
-
-private fun listArchiveMountCacheEntries(mountRoot: File): List<ArchiveMountCacheEntry> {
-    return mountRoot.listFiles().orEmpty()
-        .filter { it.isDirectory }
-        .mapNotNull { mountDir ->
-            val readyMarker = File(mountDir, ARCHIVE_READY_MARKER)
-            if (!readyMarker.exists() || !readyMarker.isFile) {
-                mountDir.deleteRecursively()
-                return@mapNotNull null
-            }
-            ArchiveMountCacheEntry(
-                directory = mountDir,
-                readyMarker = readyMarker,
-                sizeBytes = directorySizeBytes(mountDir),
-                lastAccessTimeMs = max(readyMarker.lastModified(), mountDir.lastModified())
+    val json = runCatching {
+        JSONObject(
+            SiliconCoreBridge.archiveEnforceMountCacheLimits(
+                cacheDir = cacheDir.absolutePath,
+                maxMounts = maxMounts,
+                maxBytes = maxBytes,
+                maxAgeDays = maxAgeDays
             )
-        }
-}
-
-private fun directorySizeBytes(directory: File): Long {
-    if (!directory.exists()) return 0L
-    return directory.walkTopDown()
-        .filter { it.isFile }
-        .sumOf { it.length().coerceAtLeast(0L) }
+        )
+    }.getOrNull() ?: return ArchiveMountCachePruneResult(deletedMounts = 0, freedBytes = 0L)
+    return ArchiveMountCachePruneResult(
+        deletedMounts = json.optInt("deletedMounts", 0),
+        freedBytes = json.optLong("freedBytes", 0L)
+    )
 }

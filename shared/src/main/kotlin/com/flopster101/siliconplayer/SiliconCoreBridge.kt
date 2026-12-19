@@ -399,4 +399,48 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun playlistSuggestedExportFileName(title: String, extension: String): String
+
+    @JvmStatic
+    external fun archiveParseSourceId(sourceId: String?): String
+
+    @JvmStatic
+    external fun archiveBuildSourceId(archivePath: String, entryPath: String): String
+
+    @JvmStatic
+    external fun archiveParseLogicalPath(path: String?): String
+
+    @JvmStatic
+    external fun archiveBuildDirectoryPath(archivePath: String, directoryPath: String?): String
+
+    @JvmStatic
+    external fun archiveIsSupported(path: String): Boolean
+
+    @JvmStatic
+    external fun archiveSha1Hex(value: String): String
+
+    @JvmStatic
+    external fun archiveEnsureMounted(cacheDir: String, archiveFile: String): String?
+
+    @JvmStatic
+    external fun archiveReadEntrySizes(archiveFile: String, relativeDirectory: String): String
+
+    @JvmStatic
+    external fun archiveClearMountCache(cacheDir: String): String
+
+    @JvmStatic
+    external fun archiveEnforceMountCacheLimits(
+        cacheDir: String,
+        maxMounts: Int,
+        maxBytes: Long,
+        maxAgeDays: Int
+    ): String
+
+    @JvmStatic
+    external fun archiveExtractEntry(
+        archiveFile: String,
+        mountDir: String,
+        entryPath: String,
+        outputFile: String,
+        maxEntryBytes: Long
+    ): String?
 }
