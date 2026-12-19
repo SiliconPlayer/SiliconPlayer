@@ -12,3 +12,10 @@ internal const val SETTINGS_PORTING_FORMAT_ID = "siliconplayer.settings"
 
 internal const val SETTINGS_PORTING_EXTENSION = "spxs"
 internal const val SETTINGS_PORTING_MIME = "application/x-siliconplayer-settings"
+
+internal data class PortingFileMeta(
+    val configVersion: Int,
+    val appVersion: String,
+    val appPlatform: String,
+    val generatedAt: Long
+)

@@ -280,7 +280,4 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun portingParseDocument(text: String): String
-
-    @JvmStatic
-    external fun portingWriteDocument(metaJson: String, entriesJson: String): String
 }
