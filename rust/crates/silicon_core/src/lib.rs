@@ -5,6 +5,7 @@ pub mod library;
 pub mod migration;
 pub mod playback;
 pub mod playlists;
+pub mod porting;
 pub mod recents;
 pub mod network;
 pub mod session;

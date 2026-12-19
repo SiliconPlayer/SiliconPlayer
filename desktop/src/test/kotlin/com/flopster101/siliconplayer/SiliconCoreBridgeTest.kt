@@ -275,4 +275,80 @@ class SiliconCoreBridgeTest {
         assertFalse(SiliconCoreBridge.sessionHasValidPosition(180.06, 180.0))
     }
 
+
+    @Test
+    fun portingEngineAnswersFromRustCore() {
+        val catalog = org.json.JSONObject(
+            """
+            {
+              "sections": [{"id": "ui", "label": "UI"}],
+              "entries": [{
+                "id": "ui.theme",
+                "label": "UI theme",
+                "sectionId": "ui",
+                "keys": [
+                  {"key": "theme_mode", "t": "s", "default": "auto"},
+                  {"key": "theme_use_monet", "t": "b", "default": false}
+                ]
+              }]
+            }
+            """.trimIndent()
+        )
+        val values = org.json.JSONObject()
+            .put("theme_mode", "auto")
+            .put("theme_use_monet", true)
+        val catalogJson = catalog.toString()
+        val valuesJson = values.toString()
+        val export = org.json.JSONObject(
+            SiliconCoreBridge.portingBuildExport(
+                configVersion = 1,
+                appVersion = "1.0",
+                appPlatform = "desktop",
+                generatedAt = 7L,
+                catalogJson = catalogJson,
+                valuesJson = valuesJson,
+                selectionJson = org.json.JSONArray(listOf("ui.theme")).toString()
+            )
+        )
+        assertEquals(1, export.getInt("keyCount"))
+        val text = export.getString("text")
+        assertTrue(text.contains("theme_use_monet"))
+        assertTrue(!text.contains("theme_mode"))
+
+        val preview = org.json.JSONObject(SiliconCoreBridge.portingPrepareImport(catalogJson, text))
+        assertEquals(false, preview.getBoolean("unreadable"))
+        assertEquals(1, preview.getJSONArray("sections").length())
+
+        val plan = org.json.JSONObject(
+            SiliconCoreBridge.portingApplyImport(
+                catalogJson,
+                text,
+                org.json.JSONArray(listOf("ui.theme")).toString()
+            )
+        )
+        assertEquals(1, plan.getJSONArray("writes").length())
+        assertEquals("theme_mode", plan.getJSONArray("removes").getString(0))
+
+        val dynamic = org.json.JSONObject(
+            SiliconCoreBridge.portingDynamicKey("audio_dsp_core_Furnace_bass_enabled")
+        )
+        assertEquals(true, dynamic.getBoolean("found"))
+        assertEquals("b", dynamic.getString("t"))
+
+        val reset = org.json.JSONArray(
+            SiliconCoreBridge.portingAudioResetKeys(
+                org.json.JSONArray(listOf("Furnace")).toString(),
+                org.json.JSONArray(listOf("audio_dsp_core_Old_bass_depth", "theme_mode")).toString()
+            )
+        )
+        val resetKeys = (0 until reset.length()).map { reset.getString(it) }.toSet()
+        assertTrue(resetKeys.contains("audio_effect_chain_core_Furnace"))
+        assertTrue(resetKeys.contains("audio_dsp_core_Old_bass_depth"))
+        assertTrue(!resetKeys.contains("theme_mode"))
+
+        val parsed = org.json.JSONObject(SiliconCoreBridge.portingParseDocument(text))
+        assertEquals(true, parsed.getBoolean("ok"))
+        assertEquals(1, parsed.getJSONArray("items").length())
+    }
+
 }

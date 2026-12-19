@@ -1,6 +1,7 @@
 package com.flopster101.siliconplayer.settings.porting
 
 import com.flopster101.siliconplayer.AdPlugDefaults
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.AyflyDefaults
@@ -140,26 +141,32 @@ internal fun perCoreDspPortingEntries(prefs: AppPreferences): List<PortingNode> 
     return nodes
 }
 
-internal fun effectChainCoreDynamicKey(key: String): TypedPrefValue? {
-    if (!key.startsWith(AppPreferenceKeys.AUDIO_EFFECT_CHAIN_CORE_PREFIX)) return null
-    val token = key.removePrefix(AppPreferenceKeys.AUDIO_EFFECT_CHAIN_CORE_PREFIX)
-    if (token.isEmpty()) return null
-    return stringV(key, "", onlyWhenSet = true)
+internal fun dynamicPortingKey(key: String): TypedPrefValue? {
+    val result = runCatching {
+        org.json.JSONObject(SiliconCoreBridge.portingDynamicKey(key))
+    }.getOrNull() ?: return null
+    if (!result.optBoolean("found", false)) return null
+    val type = PrefType.entries.firstOrNull { it.tag == result.optString("t", "") } ?: return null
+    val onlyWhenSet = result.optBoolean("onlyWhenSet", false)
+    val default: Any = when (type) {
+        PrefType.Boolean -> result.optBoolean("default", false)
+        PrefType.Int -> result.optInt("default", 0)
+        PrefType.Long -> result.optLong("default", 0L)
+        PrefType.Float -> result.optDouble("default", 0.0).toFloat()
+        PrefType.String -> result.optString("default", "")
+        PrefType.StringSet -> emptySet<String>()
+    }
+    return TypedPrefValue(key, type, { default }, onlyWhenSet)
 }
 
-internal fun pluginVolumeDynamicKey(key: String): TypedPrefValue? {
-    if (!key.startsWith("decoder_") || !key.endsWith("_plugin_volume_db")) return null
-    val name = key.removePrefix("decoder_").removeSuffix("_plugin_volume_db")
-    if (name.isEmpty()) return null
-    return floatV(key, 0f, onlyWhenSet = true)
-}
+internal fun effectChainCoreDynamicKey(key: String): TypedPrefValue? =
+    dynamicPortingKey(key)?.takeIf { it.type == PrefType.String && key.startsWith(AppPreferenceKeys.AUDIO_EFFECT_CHAIN_CORE_PREFIX) }
 
-internal fun vgmChipCoreDynamicKey(key: String): TypedPrefValue? {
-    val prefix = CorePreferenceKeys.vgmPlayChipCoreKey("")
-    if (!key.startsWith(prefix)) return null
-    if (key.length <= prefix.length) return null
-    return intV(key, -1, onlyWhenSet = true)
-}
+internal fun pluginVolumeDynamicKey(key: String): TypedPrefValue? =
+    dynamicPortingKey(key)?.takeIf { it.type == PrefType.Float }
+
+internal fun vgmChipCoreDynamicKey(key: String): TypedPrefValue? =
+    dynamicPortingKey(key)?.takeIf { key.startsWith(CorePreferenceKeys.vgmPlayChipCoreKey("")) }
 
 private val DSP_CORE_BOOL_SUFFIXES = listOf(
     "bass_enabled", "surround_enabled", "reverb_enabled", "bitcrush_enabled", "ignore_global"
@@ -170,17 +177,8 @@ private val DSP_CORE_INT_SUFFIXES = listOf(
 )
 private val DSP_CORE_SUFFIXES = DSP_CORE_INT_SUFFIXES + DSP_CORE_BOOL_SUFFIXES
 
-internal fun dspCoreDynamicKey(key: String): TypedPrefValue? {
-    if (!key.startsWith("audio_dsp_core_")) return null
-    val suffix = DSP_CORE_SUFFIXES.firstOrNull { key.endsWith("_$it") } ?: return null
-    val token = key.removePrefix("audio_dsp_core_").removeSuffix("_$suffix")
-    if (token.isEmpty()) return null
-    return if (suffix in DSP_CORE_BOOL_SUFFIXES) {
-        boolV(key, false, onlyWhenSet = true)
-    } else {
-        intV(key, 0, onlyWhenSet = true)
-    }
-}
+internal fun dspCoreDynamicKey(key: String): TypedPrefValue? =
+    dynamicPortingKey(key)?.takeIf { key.startsWith("audio_dsp_core_") }
 
 private fun dspCoreTokenOf(key: String): String? {
     if (!key.startsWith("audio_dsp_core_")) return null

@@ -360,26 +360,41 @@ internal fun clearAllAudioParameterPrefs(prefs: AppPreferences) {
         addAll(DecoderNames.gameFileDecoders)
         addAll(runCatching { NativeBridge.getRegisteredDecoderNames().toList() }.getOrDefault(emptyList()))
     }
-    allKnownCores.forEach { coreName ->
-        editor.remove(AppPreferenceKeys.audioEffectChainCoreKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreBassEnabledKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreBassDepthKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreBassRangeKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreSurroundEnabledKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreSurroundDepthKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreSurroundDelayMsKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreReverbEnabledKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreReverbDepthKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreReverbPresetKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreBitCrushEnabledKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreBitCrushBitsKey(coreName))
-        editor.remove(AppPreferenceKeys.audioDspCoreIgnoreGlobalKey(coreName))
-    }
-    prefs.allKeys().toList().forEach { key ->
-        if (key.startsWith(AppPreferenceKeys.AUDIO_EFFECT_CHAIN_CORE_PREFIX) ||
-            key.startsWith("audio_dsp_core_")
-        ) {
-            editor.remove(key)
+    val resetKeys = runCatching {
+        org.json.JSONArray(
+            SiliconCoreBridge.portingAudioResetKeys(
+                org.json.JSONArray(allKnownCores.toList()).toString(),
+                org.json.JSONArray(prefs.allKeys().toList()).toString()
+            )
+        )
+    }.getOrNull()
+    if (resetKeys != null) {
+        for (i in 0 until resetKeys.length()) {
+            val key = resetKeys.optString(i, "")
+            if (key.isNotEmpty()) editor.remove(key)
+        }
+    } else {
+        allKnownCores.forEach { coreName ->
+            editor.remove(AppPreferenceKeys.audioEffectChainCoreKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreBassEnabledKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreBassDepthKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreBassRangeKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreSurroundEnabledKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreSurroundDepthKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreSurroundDelayMsKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreReverbEnabledKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreReverbDepthKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreReverbPresetKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreBitCrushEnabledKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreBitCrushBitsKey(coreName))
+            editor.remove(AppPreferenceKeys.audioDspCoreIgnoreGlobalKey(coreName))
+        }
+        prefs.allKeys().toList().forEach { key ->
+            if (key.startsWith(AppPreferenceKeys.AUDIO_EFFECT_CHAIN_CORE_PREFIX) ||
+                key.startsWith("audio_dsp_core_")
+            ) {
+                editor.remove(key)
+            }
         }
     }
     editor.apply()

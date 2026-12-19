@@ -1404,3 +1404,254 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sess
         JNI_FALSE
     }
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_portingBuildExport<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_version: jint,
+    app_version: JString<'local>,
+    app_platform: JString<'local>,
+    generated_at: jlong,
+    catalog_json: JString<'local>,
+    values_json: JString<'local>,
+    selection_json: JString<'local>,
+) -> jstring {
+    let app_version = jstring_arg(&mut env, &app_version).unwrap_or_default();
+    let app_platform = jstring_arg(&mut env, &app_platform).unwrap_or_default();
+    let catalog = jstring_arg(&mut env, &catalog_json).unwrap_or_default();
+    let values = jstring_arg(&mut env, &values_json).unwrap_or_default();
+    let selection = jstring_arg(&mut env, &selection_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let selection = parse_selection(&selection);
+        let env_spec = silicon_core::porting::PortingEnv {
+            config_version,
+            app_version,
+            app_platform,
+            generated_at,
+        };
+        let (text, key_count) =
+            silicon_core::porting::build_export(&env_spec, &catalog, &values, &selection);
+        serde_json::json!({"text": text, "keyCount": key_count}).to_string()
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+fn parse_selection(json_text: &str) -> silicon_core::porting::PortingSelection {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json_text) else {
+        return silicon_core::porting::PortingSelection::new(Vec::new());
+    };
+    let ids = value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    silicon_core::porting::PortingSelection::new(ids)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_portingPrepareImport<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    catalog_json: JString<'local>,
+    text: JString<'local>,
+) -> jstring {
+    let catalog = jstring_arg(&mut env, &catalog_json).unwrap_or_default();
+    let text = jstring_arg(&mut env, &text).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::porting::prepare_import(&catalog, &text).to_string()
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_portingApplyImport<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    catalog_json: JString<'local>,
+    text: JString<'local>,
+    selection_json: JString<'local>,
+) -> jstring {
+    let catalog = jstring_arg(&mut env, &catalog_json).unwrap_or_default();
+    let text = jstring_arg(&mut env, &text).unwrap_or_default();
+    let selection = jstring_arg(&mut env, &selection_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let selection = parse_selection(&selection);
+        silicon_core::porting::apply_import(&catalog, &text, &selection).to_string()
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_portingDynamicKey<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    key: JString<'local>,
+) -> jstring {
+    let key = jstring_arg(&mut env, &key).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        match silicon_core::porting::dynamic_key(&key) {
+            Some((tag, default, only_when_set)) => serde_json::json!({
+                "found": true,
+                "t": tag,
+                "default": default.as_json(),
+                "onlyWhenSet": only_when_set,
+            })
+            .to_string(),
+            None => "{\"found\":false}".to_string(),
+        }
+    }))
+    .unwrap_or_else(|_| "{\"found\":false}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_portingAudioResetKeys<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    cores_json: JString<'local>,
+    all_keys_json: JString<'local>,
+) -> jstring {
+    let cores = jstring_arg(&mut env, &cores_json).unwrap_or_default();
+    let all_keys = jstring_arg(&mut env, &all_keys_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let cores: Vec<String> = serde_json::from_str(&cores).unwrap_or_default();
+        let all_keys: Vec<String> = serde_json::from_str(&all_keys).unwrap_or_default();
+        serde_json::Value::Array(
+            silicon_core::porting::audio_reset_keys(&cores, &all_keys)
+                .into_iter()
+                .map(serde_json::Value::String)
+                .collect(),
+        )
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_portingParseDocument<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    text: JString<'local>,
+) -> jstring {
+    let text = jstring_arg(&mut env, &text).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let Some(meta) = silicon_core::porting::read_meta(&text) else {
+            return serde_json::json!({"ok": false}).to_string();
+        };
+        let mut items = Vec::new();
+        let ok = silicon_core::porting::iterate_entries(&text, |entry_id, key, raw| {
+            let item = match raw {
+                silicon_core::porting::RawValue::Known(ty, value) => serde_json::json!({
+                    "entryId": entry_id,
+                    "key": key,
+                    "malformed": false,
+                    "t": ty.tag(),
+                    "v": value,
+                }),
+                silicon_core::porting::RawValue::Malformed(reason) => serde_json::json!({
+                    "entryId": entry_id,
+                    "key": key,
+                    "malformed": true,
+                    "reason": reason,
+                }),
+            };
+            items.push(item);
+        });
+        if !ok {
+            return serde_json::json!({"ok": false}).to_string();
+        }
+        serde_json::json!({
+            "ok": true,
+            "meta": {
+                "configVersion": meta.config_version,
+                "appVersion": meta.app_version,
+                "appPlatform": meta.app_platform,
+                "generatedAt": meta.generated_at,
+            },
+            "items": items,
+        })
+        .to_string()
+    }))
+    .unwrap_or_else(|_| "{\"ok\":false}".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_portingWriteDocument<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    meta_json: JString<'local>,
+    entries_json: JString<'local>,
+) -> jstring {
+    let meta_json = jstring_arg(&mut env, &meta_json).unwrap_or_default();
+    let entries_json = jstring_arg(&mut env, &entries_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(meta_value) = serde_json::from_str::<serde_json::Value>(&meta_json) else {
+            return String::new();
+        };
+        let meta = silicon_core::porting::PortingFileMeta {
+            config_version: meta_value
+                .get("configVersion")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0) as i32,
+            app_version: meta_value
+                .get("appVersion")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            app_platform: meta_value
+                .get("appPlatform")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            generated_at: meta_value
+                .get("generatedAt")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0),
+        };
+        let Ok(serde_json::Value::Array(entries)) =
+            serde_json::from_str::<serde_json::Value>(&entries_json)
+        else {
+            return String::new();
+        };
+        let mut payload: Vec<(String, Vec<(String, silicon_core::porting::PrefType, serde_json::Value)>)> =
+            Vec::new();
+        for entry in entries {
+            let Some(entry_id) = entry.get("entryId").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let mut keys = Vec::new();
+            if let Some(items) = entry.get("keys").and_then(serde_json::Value::as_array) {
+                for item in items {
+                    let (Some(key), Some(tag)) = (
+                        item.get("key").and_then(serde_json::Value::as_str),
+                        item.get("t").and_then(serde_json::Value::as_str),
+                    ) else {
+                        continue;
+                    };
+                    let Some(ty) = silicon_core::porting::PrefType::from_tag(tag) else {
+                        continue;
+                    };
+                    keys.push((
+                        key.to_string(),
+                        ty,
+                        item.get("value").cloned().unwrap_or(serde_json::Value::Null),
+                    ));
+                }
+            }
+            payload.push((entry_id.to_string(), keys));
+        }
+        silicon_core::porting::write_file(&meta, &payload)
+    }))
+    .unwrap_or_default();
+    new_jstring(&mut env, &result)
+}

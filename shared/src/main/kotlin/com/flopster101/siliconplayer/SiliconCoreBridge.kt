@@ -250,4 +250,37 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun sessionHasValidPosition(positionSeconds: Double, durationSeconds: Double): Boolean
+
+    @JvmStatic
+    external fun portingBuildExport(
+        configVersion: Int,
+        appVersion: String,
+        appPlatform: String,
+        generatedAt: Long,
+        catalogJson: String,
+        valuesJson: String,
+        selectionJson: String
+    ): String
+
+    @JvmStatic
+    external fun portingPrepareImport(catalogJson: String, text: String): String
+
+    @JvmStatic
+    external fun portingApplyImport(
+        catalogJson: String,
+        text: String,
+        selectionJson: String
+    ): String
+
+    @JvmStatic
+    external fun portingDynamicKey(key: String): String
+
+    @JvmStatic
+    external fun portingAudioResetKeys(coresJson: String, allKeysJson: String): String
+
+    @JvmStatic
+    external fun portingParseDocument(text: String): String
+
+    @JvmStatic
+    external fun portingWriteDocument(metaJson: String, entriesJson: String): String
 }

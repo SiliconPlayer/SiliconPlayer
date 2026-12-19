@@ -550,10 +550,8 @@ private fun channelScopeVisibleTokenOf(key: String): String? {
         .takeIf { it.isNotEmpty() }
 }
 
-internal fun channelScopeVisibleDynamicKey(key: String): TypedPrefValue? {
-    if (channelScopeVisibleTokenOf(key) == null) return null
-    return boolV(key, false)
-}
+internal fun channelScopeVisibleDynamicKey(key: String): TypedPrefValue? =
+    dynamicPortingKey(key)?.takeIf { channelScopeVisibleTokenOf(key) != null }
 
 private fun audioEffectsDynamicKey(key: String): TypedPrefValue? =
     dspCoreDynamicKey(key) ?: effectChainCoreDynamicKey(key) ?: pluginVolumeDynamicKey(key)
