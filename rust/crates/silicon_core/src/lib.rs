@@ -7,6 +7,7 @@ pub mod core_prefs;
 pub mod effects;
 pub mod export;
 pub mod library;
+pub mod http_browser;
 pub mod migration;
 pub mod playback;
 pub mod playlists;

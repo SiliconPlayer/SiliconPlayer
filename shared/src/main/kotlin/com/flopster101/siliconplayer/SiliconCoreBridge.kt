@@ -446,4 +446,7 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun cachePolicyCall(op: String, argsJson: String): String
+
+    @JvmStatic
+    external fun httpBrowserCall(op: String, argsJson: String): String
 }

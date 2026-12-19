@@ -513,4 +513,24 @@ class SiliconCoreBridgeTest {
         ).getInt(0)
         assertEquals(3, count)
     }
+
+    @Test
+    fun httpBrowserListingAnswersFromRustCore() {
+        val baseSpec = HttpSourceSpec(
+            scheme = "http",
+            host = "example.test",
+            port = null,
+            path = "/music/",
+            query = null,
+            username = null,
+            password = null
+        )
+        val html = """<a href="sub/">Sub/</a><a href="song.mod">Song</a><a href="../">Parent</a>"""
+        val entries = parseHttpDirectoryListingEntries(html, baseSpec)
+        assertEquals(listOf("Sub", "Song"), entries.map { it.name })
+        assertTrue(entries[0].isDirectory)
+        val redirect = resolveHttpListingRedirect(baseSpec, "/other/")!!
+        assertEquals("/other/", redirect.first.path)
+        assertEquals("http://example.test/other/", redirect.second)
+    }
 }

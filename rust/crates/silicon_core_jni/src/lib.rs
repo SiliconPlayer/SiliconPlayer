@@ -2545,3 +2545,21 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_cach
     .unwrap_or_else(|_| "null".to_string());
     new_jstring(&mut env, &result)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_httpBrowserCall<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    op: JString<'local>,
+    args_json: JString<'local>,
+) -> jstring {
+    let op = jstring_arg(&mut env, &op).unwrap_or_default();
+    let raw = jstring_arg(&mut env, &args_json).unwrap_or_else(|| "{}".to_string());
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let args: serde_json::Value =
+            serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+        silicon_core::http_browser::call(&op, &args).to_string()
+    }))
+    .unwrap_or_else(|_| "null".to_string());
+    new_jstring(&mut env, &result)
+}

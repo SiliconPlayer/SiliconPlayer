@@ -1,12 +1,13 @@
 package com.flopster101.siliconplayer
 
-import java.net.URLDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import org.json.JSONObject
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import kotlin.coroutines.coroutineContext
 
 internal data class HttpBrowserEntry(
@@ -126,20 +127,9 @@ private fun openHttpDirectoryListingConnection(
             if (location.isNullOrBlank()) {
                 throw IllegalStateException("Redirect missing Location header (HTTP $responseCode)")
             }
-            val redirectedUrl = URL(URL(requestUrl), location).toString()
-            val redirectedSpec = parseHttpSourceSpecFromInput(redirectedUrl)
-                ?: throw IllegalStateException("Invalid redirect URL: $redirectedUrl")
-            currentSpec = if (
-                redirectedSpec.username.isNullOrBlank() &&
-                redirectedSpec.password.isNullOrBlank()
-            ) {
-                redirectedSpec.copy(
-                    username = currentSpec.username,
-                    password = currentSpec.password
-                )
-            } else {
-                redirectedSpec
-            }
+            val resolved = resolveHttpListingRedirect(currentSpec, location)
+                ?: throw IllegalStateException("Invalid redirect URL: $location")
+            currentSpec = resolved.first
             return@repeat
         }
         if (
@@ -185,11 +175,9 @@ private suspend fun readHttpDirectoryListingIncremental(
         val completeAnchorEndIndex = findLastCompleteAnchorEndIndex(rollingBuffer)
         if (completeAnchorEndIndex > 0) {
             val completeChunk = rollingBuffer.substring(0, completeAnchorEndIndex)
-            parseHttpDirectoryListingInto(
-                html = completeChunk,
-                baseRequestSpec = baseRequestSpec,
-                entriesByKey = entriesByKey
-            )
+            parseHttpDirectoryListingEntries(completeChunk, baseRequestSpec).forEach { entry ->
+                entriesByKey[entry.sourceId] = entry
+            }
             rollingBuffer.delete(0, completeAnchorEndIndex)
             if (onProgress != null) {
                 val nowNs = System.nanoTime()
@@ -207,11 +195,9 @@ private suspend fun readHttpDirectoryListingIncremental(
         }
     }
     if (rollingBuffer.isNotEmpty()) {
-        parseHttpDirectoryListingInto(
-            html = rollingBuffer.toString(),
-            baseRequestSpec = baseRequestSpec,
-            entriesByKey = entriesByKey
-        )
+        parseHttpDirectoryListingEntries(rollingBuffer.toString(), baseRequestSpec).forEach { entry ->
+            entriesByKey[entry.sourceId] = entry
+        }
     }
     if (onProgress != null && entriesByKey.isNotEmpty()) {
         emitHttpDirectoryListingProgress(entriesByKey, onProgress)
@@ -232,142 +218,13 @@ private suspend fun emitHttpDirectoryListingProgress(
     }
 }
 
-private fun parseHttpDirectoryListingInto(
-    html: String,
-    baseRequestSpec: HttpSourceSpec,
-    entriesByKey: LinkedHashMap<String, HttpBrowserEntry>
-) {
-    val baseRequestUrl = buildHttpRequestUri(
-        baseRequestSpec.copy(path = normalizeHttpDirectoryPath(baseRequestSpec.path))
-    )
-    HTTP_ANCHOR_REGEX.findAll(html).forEach { match ->
-        val href = match.groups[2]?.value
-            ?: match.groups[3]?.value
-            ?: match.groups[4]?.value
-            ?: return@forEach
-        val normalizedHref = href.trim()
-        if (normalizedHref.isBlank()) return@forEach
-        if (normalizedHref.startsWith("#")) return@forEach
-        if (normalizedHref.equals(".", ignoreCase = true)) return@forEach
-        if (normalizedHref.equals("..", ignoreCase = true) || normalizedHref.startsWith("../")) {
-            return@forEach
-        }
-        if (normalizedHref.startsWith("javascript:", ignoreCase = true)) return@forEach
-
-        val absoluteUrl = URL(URL(baseRequestUrl), normalizedHref).toString()
-        val absoluteSpec = parseHttpSourceSpecFromInput(absoluteUrl) ?: return@forEach
-        val normalizedPath = normalizeHttpPath(absoluteSpec.path)
-        val rawLeaf = normalizedPath.substringAfterLast('/').trim()
-        if (rawLeaf == "..") return@forEach
-
-        val renderedLabel = decodeHtmlEntities(
-            HTTP_TAG_REGEX.replace(match.groups[5]?.value.orEmpty(), "")
-        ).trim()
-        val normalizedLabel = normalizeHttpListingLabel(renderedLabel)
-        if (shouldIgnoreHttpListingEntry(normalizedHref, absoluteSpec, baseRequestSpec, normalizedLabel)) {
-            return@forEach
-        }
-
-        val fallbackLeaf = try { URLDecoder.decode(rawLeaf, "UTF-8") } catch (_: Exception) { rawLeaf }.ifBlank {
-            absoluteSpec.host
-        }
-        val isDirectory = normalizedHref.endsWith("/") || renderedLabel.endsWith("/")
-        val displayName = renderedLabel
-            .removeSuffix("/")
-            .ifBlank { fallbackLeaf.removeSuffix("/") }
-            .ifBlank { absoluteSpec.host }
-        val normalizedSpec = if (isDirectory) {
-            absoluteSpec.copy(path = normalizeHttpDirectoryPath(absoluteSpec.path))
-        } else {
-            absoluteSpec.copy(path = normalizeHttpPath(absoluteSpec.path))
-        }
-        val sourceId = buildHttpSourceId(normalizedSpec)
-        entriesByKey[sourceId] = HttpBrowserEntry(
-            name = displayName,
-            sourceId = sourceId,
-            requestUrl = buildHttpRequestUri(normalizedSpec),
-            isDirectory = isDirectory
-        )
-    }
-}
-
 private fun findLastCompleteAnchorEndIndex(buffer: StringBuilder): Int {
-    val lower = buffer.toString().lowercase(Locale.ROOT)
-    val index = lower.lastIndexOf("</a>")
-    return if (index < 0) -1 else index + 4
+    val raw = SiliconCoreBridge.httpBrowserCall(
+        "lastCompleteAnchorEnd",
+        JSONObject().put("html", buffer.toString()).toString()
+    )
+    return raw.trim().toIntOrNull() ?: -1
 }
-
-private fun decodeHtmlEntities(value: String): String {
-    return value
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&darr;", "↓")
-        .replace("&uarr;", "↑")
-        .replace("&nbsp;", " ")
-}
-
-private fun shouldIgnoreHttpListingEntry(
-    normalizedHref: String,
-    absoluteSpec: HttpSourceSpec,
-    baseRequestSpec: HttpSourceSpec,
-    normalizedLabel: String
-): Boolean {
-    if (normalizedLabel.isBlank()) return false
-    if (normalizedLabel == "parent directory") return true
-    if (normalizedLabel in HTTP_DECORATIVE_ARROW_LABELS) return true
-    val samePath = normalizeHttpDirectoryPath(absoluteSpec.path) == normalizeHttpDirectoryPath(baseRequestSpec.path)
-    if (!samePath) return false
-    if (normalizedLabel in HTTP_LISTING_HEADER_LABELS) return true
-    if (normalizedHref.startsWith("?")) return true
-    if (!absoluteSpec.query.isNullOrBlank()) {
-        val queryLower = absoluteSpec.query.lowercase(Locale.ROOT)
-        if (
-            "c=" in queryLower ||
-            "o=" in queryLower ||
-            "sort" in queryLower ||
-            "order" in queryLower
-        ) {
-            return true
-        }
-    }
-    return false
-}
-
-private fun normalizeHttpListingLabel(raw: String): String {
-    return decodeHtmlEntities(raw)
-        .replace(Regex("\\s+"), " ")
-        .trim()
-        .trimEnd(':')
-        .lowercase(Locale.ROOT)
-}
-
-private val HTTP_LISTING_HEADER_LABELS = setOf(
-    "name",
-    "file name",
-    "file size",
-    "size",
-    "date",
-    "last modified",
-    "description"
-)
-
-private val HTTP_DECORATIVE_ARROW_LABELS = setOf(
-    "↓",
-    "↑",
-    "darr",
-    "uarr",
-    "&darr;",
-    "&uarr;"
-)
-
-private val HTTP_ANCHOR_REGEX = Regex(
-    pattern = "<a\\b[^>]*?href\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))[^>]*>(.*?)</a>",
-    options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-)
-private val HTTP_TAG_REGEX = Regex("<[^>]+>", setOf(RegexOption.IGNORE_CASE))
 
 private inline fun <T> HttpURLConnection.useConnection(block: (HttpURLConnection) -> T): T {
     return try {
