@@ -50,6 +50,7 @@ class DesktopSmbStreamingTest {
         try {
             val sizeBytes = NativeBridge.getSmbAvioHandleSize(handleId)
             assertTrue("SMB file size should be positive", sizeBytes > 0L)
+            assertEquals(sizeBytes, SiliconCoreBridge.smbCachedSourceSize(uri))
 
             val head = ByteArray(4096)
             val headRead = NativeBridge.readSmbAvioHandle(handleId, 0L, head, head.size)

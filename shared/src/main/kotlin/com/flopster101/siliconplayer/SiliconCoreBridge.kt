@@ -43,6 +43,9 @@ object SiliconCoreBridge {
     external fun smbCachedSize(handle: Long): Long
 
     @JvmStatic
+    external fun smbCachedSourceSize(uri: String): Long
+
+    @JvmStatic
     external fun smbCachedPrefix(handle: Long): Long
 
     @JvmStatic

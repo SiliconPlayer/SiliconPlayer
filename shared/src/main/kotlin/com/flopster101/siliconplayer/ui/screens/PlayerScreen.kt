@@ -2315,6 +2315,7 @@ internal fun PlayerScreen(
             isDialogVisible = showTrackInfoDialog,
             playbackSourceLabel = playbackSourceLabel,
             pathOrUrl = pathOrUrl,
+            playbackSourceId = playbackSourceId,
             playlistTitle = playlistTitle,
             playlistFormatLabel = playlistFormatLabel,
             playlistTrackCount = playlistTrackCount,

@@ -144,12 +144,18 @@ fn writable(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+fn cache_path(root: &Path, spec: &SmbSourceSpec) -> PathBuf {
+    let source = build_smb_source_id(spec);
+    root.join(cache::PROGRESSIVE_REMOTE_SOURCE_CACHE_DIR)
+        .join(format!("{}_{}", sha1_hex(&source), safe_leaf(spec)))
+}
+
 fn cache_for(root: &Path, spec: &SmbSourceSpec, size: i64) -> io::Result<Arc<Cache>> {
+    let path = cache_path(root, spec);
     let source = build_smb_source_id(spec);
     let root = root.join(cache::PROGRESSIVE_REMOTE_SOURCE_CACHE_DIR);
     fs::create_dir_all(&root)?;
-    let leaf = format!("{}_{}", sha1_hex(&source), safe_leaf(spec));
-    let path = root.join(&leaf);
+    let leaf = path.file_name().unwrap().to_string_lossy().into_owned();
     let mut caches = CACHES.lock().unwrap();
     caches.retain(|_, cache| cache.strong_count() > 0);
     if let Some(cache) = caches.get(&path).and_then(Weak::upgrade) {
@@ -430,6 +436,28 @@ pub fn size(id: i64) -> io::Result<i64> {
     Ok(handle(id)?.cache.size)
 }
 
+fn cached_source_size(root: &Path, spec: &SmbSourceSpec) -> Option<i64> {
+    let path = cache_path(root, spec);
+    if let Some(cache) = CACHES.lock().unwrap().get(&path).and_then(Weak::upgrade) {
+        return Some(cache.size);
+    }
+    let mut meta_path = path.into_os_string();
+    meta_path.push(".meta");
+    let contents = fs::read_to_string(meta_path).ok()?;
+    let size = contents
+        .lines()
+        .find_map(|line| line.strip_prefix("sizeBytes="))?
+        .parse::<i64>()
+        .ok()?;
+    (size > 0 && cache::meta_matches(Some(&contents), size, CHUNK_SIZE as i32)).then_some(size)
+}
+
+pub fn source_size(input: &str) -> Option<i64> {
+    let (root, _) = configured_paths().ok()?;
+    let spec = crate::source::parse_smb_source_spec(input)?;
+    cached_source_size(&root, &spec)
+}
+
 pub fn prefix(id: i64) -> io::Result<i64> {
     let handle = handle(id)?;
     if handle.prefetch_failed.load(Ordering::Acquire) {
@@ -562,6 +590,29 @@ mod tests {
         let spec = load_credentials(&root).apply_smb(&spec);
         assert_eq!(spec.username.as_deref(), Some("test"));
         assert_eq!(spec.password.as_deref(), Some("dummy"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn source_size_reports_full_length_of_partial_cache() {
+        let root = fixture_dir();
+        let spec = crate::source::parse_smb_source_spec("smb://fixture/media/test.flac").unwrap();
+        let credentialed = crate::source::parse_smb_source_spec(
+            "smb://user:secret@fixture/media/test.flac",
+        ).unwrap();
+        let other = crate::source::parse_smb_source_spec("smb://fixture/other/test.flac").unwrap();
+        let size = 5 * 1024 * 1024 * 1024i64;
+        assert_eq!(cached_source_size(&root, &spec), None);
+        let cache = cache_for(&root, &spec, size).unwrap();
+        assert_eq!(cache.data.metadata().unwrap().len(), 0);
+        assert_eq!(cached_source_size(&root, &credentialed), Some(size));
+        assert_eq!(cached_source_size(&root, &other), None);
+        drop(cache);
+        assert_eq!(cached_source_size(&root, &spec), Some(size));
+        let mut meta_path = cache_path(&root, &spec).into_os_string();
+        meta_path.push(".meta");
+        fs::write(meta_path, "sizeBytes=123\n").unwrap();
+        assert_eq!(cached_source_size(&root, &spec), None);
         fs::remove_dir_all(root).unwrap();
     }
 

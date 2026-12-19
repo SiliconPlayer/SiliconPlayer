@@ -66,6 +66,7 @@ internal fun TrackInfoDialog(
     isDialogVisible: Boolean = true,
     playbackSourceLabel: String? = null,
     pathOrUrl: String? = null,
+    playbackSourceId: String? = null,
     playlistTitle: String? = null,
     playlistFormatLabel: String? = null,
     playlistTrackCount: Int = 0,
@@ -85,6 +86,7 @@ internal fun TrackInfoDialog(
     }
     val liveMetadata = rememberTrackInfoLiveMetadata(
         filePath = file?.absolutePath,
+        sourceId = playbackSourceId ?: pathOrUrl,
         decoderName = decoderName,
         isDialogVisible = isDialogVisible
     )
@@ -98,7 +100,7 @@ internal fun TrackInfoDialog(
         scrollState = detailsScrollState,
         label = "trackInfoDetailsScrollbarAlpha"
     )
-    val fileSizeBytes = file?.length() ?: 0L
+    val fileSizeBytes = file?.length()?.takeIf { it > 0L } ?: liveMetadata.sourceSizeBytes
     val filename = file?.name ?: "No file loaded"
     val extension = file?.name?.let(::inferredPrimaryExtensionForName)?.uppercase() ?: "UNKNOWN"
     val decoderLabel = decoderName?.ifBlank { "Unknown" } ?: "Unknown"
@@ -402,6 +404,7 @@ internal fun TrackInfoDetailsDialog(
     isDialogVisible: Boolean = true,
     playbackSourceLabel: String? = null,
     pathOrUrl: String? = null,
+    playbackSourceId: String? = null,
     playlistTitle: String? = null,
     playlistFormatLabel: String? = null,
     playlistTrackCount: Int = 0,
@@ -420,6 +423,7 @@ internal fun TrackInfoDetailsDialog(
     isDialogVisible = isDialogVisible,
     playbackSourceLabel = playbackSourceLabel,
     pathOrUrl = pathOrUrl,
+    playbackSourceId = playbackSourceId,
     playlistTitle = playlistTitle,
     playlistFormatLabel = playlistFormatLabel,
     playlistTrackCount = playlistTrackCount,

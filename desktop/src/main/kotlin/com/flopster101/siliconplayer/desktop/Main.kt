@@ -3723,6 +3723,7 @@ fun main(args: Array<String>) = application {
                                 networkNodes
                             ),
                             pathOrUrl = formatSourceIdForDisplay(session.currentSourceId, networkNodes),
+                            playbackSourceId = session.currentSourceId,
                             sampleRateHz = session.sampleRateHz,
                             channelCount = session.channelCount,
                             bitDepthLabel = session.bitDepthLabel,

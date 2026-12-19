@@ -2841,6 +2841,21 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbC
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCachedSourceSize<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    uri: JString<'local>,
+) -> jlong {
+    let Some(uri) = jstring_arg(&mut env, &uri) else {
+        return -1;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::smb::avio::source_size(&uri).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbCachedPrefix<
     'local,
 >(

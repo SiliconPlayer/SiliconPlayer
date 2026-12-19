@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.PlaybackIo
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import com.flopster101.siliconplayer.matchesDecoderName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -296,6 +297,7 @@ internal data class UadeMetadata(
 )
 
 internal data class TrackInfoLiveMetadata(
+    val sourceSizeBytes: Long = 0L,
     val bitrate: Long = 0L,
     val isVbr: Boolean = false,
     val audioBackendLabel: String = "(inactive)",
@@ -385,16 +387,17 @@ private fun hasDecoderDetails(metadata: TrackInfoLiveMetadata, decoderName: Stri
 @Composable
 internal fun rememberTrackInfoLiveMetadata(
     filePath: String?,
+    sourceId: String?,
     decoderName: String?,
     isDialogVisible: Boolean
 ): TrackInfoLiveMetadata {
-    var metadata by remember(filePath, decoderName) { mutableStateOf(TrackInfoLiveMetadata()) }
+    var metadata by remember(filePath, sourceId, decoderName) { mutableStateOf(TrackInfoLiveMetadata()) }
 
-    LaunchedEffect(filePath, decoderName, isDialogVisible) {
+    LaunchedEffect(filePath, sourceId, decoderName, isDialogVisible) {
         if (!isDialogVisible) return@LaunchedEffect
         while (isDialogVisible) {
             val fresh = withContext(Dispatchers.PlaybackIo) {
-                queryTrackInfoLiveMetadata(decoderName)
+                queryTrackInfoLiveMetadata(decoderName, sourceId)
             }
             //A contended poll comes back blank; keep the last complete snapshot
             if (!hasDecoderDetails(metadata, decoderName) || hasDecoderDetails(fresh, decoderName)) {
@@ -407,8 +410,13 @@ internal fun rememberTrackInfoLiveMetadata(
     return metadata
 }
 
-private fun queryTrackInfoLiveMetadata(decoderName: String?): TrackInfoLiveMetadata {
+private fun queryTrackInfoLiveMetadata(decoderName: String?, sourceId: String?): TrackInfoLiveMetadata {
     val common = TrackInfoLiveMetadata(
+        sourceSizeBytes = if (sourceId?.startsWith("smb://", ignoreCase = true) == true) {
+            SiliconCoreBridge.smbCachedSourceSize(sourceId)
+        } else {
+            0L
+        },
         bitrate = NativeBridge.getTrackBitrate(),
         isVbr = NativeBridge.isTrackVBR(),
         audioBackendLabel = NativeBridge.getAudioBackendLabel(),
