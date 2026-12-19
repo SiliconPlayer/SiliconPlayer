@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.min
 
 internal const val PROGRESSIVE_REMOTE_SOURCE_CACHE_DIR = "progressive_remote_sources"
-private const val PROGRESSIVE_REMOTE_SOURCE_CACHE_VERSION = 1
 private const val DEFAULT_PROGRESSIVE_CACHE_CHUNK_SIZE_BYTES = 64 * 1024
 private const val CHUNK_STATE_UNCACHED: Byte = 0
 private const val CHUNK_STATE_CACHED: Byte = 1
@@ -60,19 +59,8 @@ private fun progressiveRandomAccessCacheFiles(
     )
 }
 
-private fun progressiveRandomAccessMetaContents(sizeBytes: Long, chunkSizeBytes: Int): String {
-    return buildString {
-        append("version=")
-        append(PROGRESSIVE_REMOTE_SOURCE_CACHE_VERSION)
-        append('\n')
-        append("sizeBytes=")
-        append(sizeBytes)
-        append('\n')
-        append("chunkSizeBytes=")
-        append(chunkSizeBytes)
-        append('\n')
-    }
-}
+private fun progressiveRandomAccessMetaContents(sizeBytes: Long, chunkSizeBytes: Int): String =
+    ProgressiveCachePolicy.metaContents(sizeBytes, chunkSizeBytes)
 
 private fun progressiveRandomAccessMetaMatches(
     file: File,
@@ -81,7 +69,7 @@ private fun progressiveRandomAccessMetaMatches(
 ): Boolean {
     if (!file.exists() || !file.isFile) return false
     return runCatching {
-        file.readText() == progressiveRandomAccessMetaContents(sizeBytes, chunkSizeBytes)
+        ProgressiveCachePolicy.metaMatches(file.readText(), sizeBytes, chunkSizeBytes)
     }.getOrDefault(false)
 }
 
@@ -95,10 +83,7 @@ internal class ProgressiveRandomAccessCache(
     private val lock = Object()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val files = progressiveRandomAccessCacheFiles(cacheDir, transport.sourceId)
-    private val chunkCount = when {
-        transport.sizeBytes <= 0L -> 0
-        else -> ((transport.sizeBytes + chunkSizeBytes - 1L) / chunkSizeBytes).toInt()
-    }
+    private val chunkCount = ProgressiveCachePolicy.chunkCount(transport.sizeBytes, chunkSizeBytes)
     private var closed = false
     private var prefetchJob: Job? = null
     private var prefetchTransport: ProgressiveRandomAccessTransport? = null
@@ -143,23 +128,18 @@ internal class ProgressiveRandomAccessCache(
             }
             chunkMapRaf.seek(0L)
             val toRead = min(chunkCount, chunkMapLength.toInt())
-            if (toRead > 0) {
-                val persistedStates = ByteArray(toRead)
-                chunkMapRaf.readFully(persistedStates, 0, toRead)
-                for (chunkIndex in 0 until toRead) {
-                    chunkStates[chunkIndex] =
-                        if (persistedStates[chunkIndex].toInt() != 0 && isChunkPersistedLocked(chunkIndex)) {
-                            CHUNK_STATE_CACHED
-                        } else {
-                            CHUNK_STATE_UNCACHED
-                        }
-                }
+            val persistedStates = if (toRead > 0) {
+                ByteArray(toRead).also { chunkMapRaf.readFully(it, 0, toRead) }
+            } else {
+                ByteArray(0)
             }
-            for (chunkIndex in 0 until chunkCount) {
-                if (chunkStates[chunkIndex] == CHUNK_STATE_CACHED) continue
-                chunkStates[chunkIndex] = CHUNK_STATE_UNCACHED
-            }
-            sanitizePersistedChunkStateLocked()
+            val restored = ProgressiveCachePolicy.restoreChunkStates(
+                persistedStates,
+                dataFileRaf.length(),
+                transport.sizeBytes,
+                chunkSizeBytes
+            )
+            restored.copyInto(chunkStates, 0, 0, min(chunkCount, restored.size))
         }
 
         if (
@@ -281,11 +261,12 @@ internal class ProgressiveRandomAccessCache(
                         val fetchedByThisCall = ensureChunkCached(chunkIndex, backgroundTransport)
                         if (fetchedByThisCall && rateLimitBytesPerSecond != null) {
                             backgroundBytesFetched += currentChunkSizeBytes(chunkIndex).toLong()
-                            val targetElapsedMs =
-                                (backgroundBytesFetched * 1000L) / rateLimitBytesPerSecond
-                            val actualElapsedMs =
-                                (elapsedRealtimeMs() - startedAtMs).coerceAtLeast(0L)
-                            val delayMs = (targetElapsedMs - actualElapsedMs).coerceAtLeast(0L)
+                            val delayMs = ProgressiveCachePolicy.rateLimitDelayMs(
+                                backgroundBytesFetched,
+                                startedAtMs,
+                                elapsedRealtimeMs(),
+                                rateLimitBytesPerSecond
+                            )
                             if (delayMs > 0L) {
                                 delay(delayMs)
                             }
@@ -307,51 +288,25 @@ internal class ProgressiveRandomAccessCache(
         }
     }
 
-    private fun currentChunkSizeBytes(chunkIndex: Int): Int {
-        val chunkOffset = chunkIndex.toLong() * chunkSizeBytes.toLong()
-        val remainingBytes = (transport.sizeBytes - chunkOffset).coerceAtLeast(0L)
-        return min(chunkSizeBytes.toLong(), remainingBytes).toInt()
-    }
+    private fun currentChunkSizeBytes(chunkIndex: Int): Int =
+        ProgressiveCachePolicy.chunkSize(chunkIndex, transport.sizeBytes, chunkSizeBytes)
 
-    private fun currentChunkEndOffset(chunkIndex: Int): Long {
-        return chunkIndex.toLong() * chunkSizeBytes.toLong() + currentChunkSizeBytes(chunkIndex)
-    }
+    private fun currentChunkEndOffset(chunkIndex: Int): Long =
+        ProgressiveCachePolicy.chunkEndOffset(chunkIndex, transport.sizeBytes, chunkSizeBytes)
 
-    private fun cachedPrefixBytesLocked(): Long {
-        if (chunkCount <= 0) return 0L
-        var prefixBytes = 0L
-        for (chunkIndex in 0 until chunkCount) {
-            if (chunkStates[chunkIndex] != CHUNK_STATE_CACHED) break
-            prefixBytes = currentChunkEndOffset(chunkIndex)
-        }
-        return prefixBytes.coerceAtMost(transport.sizeBytes)
-    }
+    private fun cachedPrefixBytesLocked(): Long =
+        ProgressiveCachePolicy.cachedPrefixBytes(chunkStates, transport.sizeBytes, chunkSizeBytes)
 
-    private fun prefetchTargetBytes(): Long {
-        val requested = prefetchConfig.maxBytesToPrefetch?.coerceAtLeast(0L)
-            ?: transport.sizeBytes
-        return requested.coerceAtMost(transport.sizeBytes)
-    }
+    private fun prefetchTargetBytes(): Long =
+        ProgressiveCachePolicy.prefetchTargetBytes(prefetchConfig.maxBytesToPrefetch, transport.sizeBytes)
 
-    private fun hasRemainingPrefetchWorkLocked(): Boolean {
-        val targetBytes = prefetchTargetBytes()
-        if (targetBytes <= 0L) return false
-        return cachedPrefixBytesLocked() < targetBytes
-    }
-
-    private fun isChunkPersistedLocked(chunkIndex: Int): Boolean {
-        return currentChunkEndOffset(chunkIndex) <= dataFileRaf.length()
-    }
-
-    private fun sanitizePersistedChunkStateLocked() {
-        for (chunkIndex in 0 until chunkCount) {
-            if (chunkStates[chunkIndex] != CHUNK_STATE_CACHED) continue
-            if (isChunkPersistedLocked(chunkIndex)) continue
-            chunkStates[chunkIndex] = CHUNK_STATE_UNCACHED
-            chunkMapRaf.seek(chunkIndex.toLong())
-            chunkMapRaf.write(0)
-        }
-    }
+    private fun hasRemainingPrefetchWorkLocked(): Boolean =
+        ProgressiveCachePolicy.hasRemainingPrefetchWork(
+            chunkStates,
+            transport.sizeBytes,
+            chunkSizeBytes,
+            prefetchConfig.maxBytesToPrefetch
+        )
 
     private fun ensureChunkCached(
         chunkIndex: Int,

@@ -495,4 +495,22 @@ class SiliconCoreBridgeTest {
         val cleared = org.json.JSONObject(SiliconCoreBridge.archiveClearMountCache("/tmp/silicon-nonexistent-cache"))
         assertEquals(0, cleared.getInt("deletedMounts"))
     }
+
+    @Test
+    fun progressiveCachePolicyAnswersFromRustCore() {
+        val meta = org.json.JSONArray(
+            "[" + SiliconCoreBridge.cachePolicyCall(
+                "metaContents",
+                org.json.JSONObject().put("sizeBytes", 1000).put("chunkSizeBytes", 64).toString()
+            ) + "]"
+        ).getString(0)
+        assertEquals("version=1\nsizeBytes=1000\nchunkSizeBytes=64\n", meta)
+        val count = org.json.JSONArray(
+            "[" + SiliconCoreBridge.cachePolicyCall(
+                "chunkCount",
+                org.json.JSONObject().put("sizeBytes", 129).put("chunkSizeBytes", 64).toString()
+            ) + "]"
+        ).getInt(0)
+        assertEquals(3, count)
+    }
 }

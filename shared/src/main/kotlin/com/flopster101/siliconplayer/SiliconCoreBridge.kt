@@ -443,4 +443,7 @@ object SiliconCoreBridge {
         outputFile: String,
         maxEntryBytes: Long
     ): String?
+
+    @JvmStatic
+    external fun cachePolicyCall(op: String, argsJson: String): String
 }
