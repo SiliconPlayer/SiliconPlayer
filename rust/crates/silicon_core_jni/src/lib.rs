@@ -3,7 +3,7 @@
 //! Keep this crate a thin shim: all logic belongs in `silicon_core`.
 
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jdouble, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use silicon_core::config;
 use silicon_core::library::{self, json as library_json, LibraryDatabase, LibrarySourceEntity};
@@ -1359,4 +1359,48 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_cred
     }))
     .unwrap_or_else(|_| model);
     new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sessionDecodeSnapshotJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    raw: JString<'local>,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &raw).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| silicon_core::session::decode_snapshot_json(&raw)))
+        .unwrap_or_else(|_| "null".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sessionEncodeSnapshotJson<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    snapshot_json: JString<'local>,
+) -> jstring {
+    let snapshot = jstring_arg(&mut env, &snapshot_json).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::session::encode_snapshot_json(&snapshot).unwrap_or_default()
+    }))
+    .unwrap_or_else(|_| String::new());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_sessionHasValidPosition<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    position_seconds: jdouble,
+    duration_seconds: jdouble,
+) -> jboolean {
+    let valid = catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::session::has_valid_position(position_seconds, duration_seconds)
+    }))
+    .unwrap_or(false);
+    if valid {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }

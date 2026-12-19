@@ -3,6 +3,7 @@ package com.flopster101.siliconplayer
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -251,4 +252,27 @@ class SiliconCoreBridgeTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun sessionSnapshotCodecAnswersFromRustCore() {
+        val payload = org.json.JSONObject()
+            .put("sourceId", " /music/track.mod ")
+            .put("positionSeconds", 42.5)
+            .put("durationSeconds", 180.0)
+            .put("playlistId", org.json.JSONObject.NULL)
+            .put("entryId", "entry-7")
+            .put("shuffleActive", false)
+            .put("subtuneIndex", 2)
+        val encoded = SiliconCoreBridge.sessionEncodeSnapshotJson(payload.toString())
+        val decoded = org.json.JSONObject(SiliconCoreBridge.sessionDecodeSnapshotJson(encoded))
+        assertEquals("/music/track.mod", decoded.getString("sourceId"))
+        assertEquals("entry-7", decoded.getString("entryId"))
+        assertEquals(2, decoded.getInt("subtuneIndex"))
+        assertEquals(false, decoded.getBoolean("shuffleActive"))
+        assertTrue(decoded.isNull("playlistId"))
+        assertEquals("null", SiliconCoreBridge.sessionDecodeSnapshotJson("{\"sourceId\":\"  \"}"))
+        assertTrue(SiliconCoreBridge.sessionHasValidPosition(180.04, 180.0))
+        assertFalse(SiliconCoreBridge.sessionHasValidPosition(180.06, 180.0))
+    }
+
 }

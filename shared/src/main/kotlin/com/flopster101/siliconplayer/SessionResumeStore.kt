@@ -37,38 +37,49 @@ internal fun writeSessionResumeSnapshot(configDir: File, snapshot: SessionResume
         deleteStoreFile(file)
         return
     }
-    val json = JSONObject()
+    val payload = JSONObject()
         .put("sourceId", snapshot.sourceId)
         .put("positionSeconds", snapshot.positionSeconds)
         .put("durationSeconds", snapshot.durationSeconds)
-    if (snapshot.playlistId != null) json.put("playlistId", snapshot.playlistId)
-    if (snapshot.entryId != null) json.put("entryId", snapshot.entryId)
-    if (snapshot.shuffleActive) json.put("shuffleActive", true)
-    if (snapshot.playlistSource != null) json.put("playlistSource", snapshot.playlistSource)
-    if (snapshot.entrySource != null) json.put("entrySource", snapshot.entrySource)
-    if (snapshot.subtuneIndex != null) json.put("subtuneIndex", snapshot.subtuneIndex)
-    writeTextAtomic(file, json.toString())
+        .put("playlistId", snapshot.playlistId ?: JSONObject.NULL)
+        .put("entryId", snapshot.entryId ?: JSONObject.NULL)
+        .put("shuffleActive", snapshot.shuffleActive)
+        .put("playlistSource", snapshot.playlistSource ?: JSONObject.NULL)
+        .put("entrySource", snapshot.entrySource ?: JSONObject.NULL)
+        .put("subtuneIndex", snapshot.subtuneIndex ?: JSONObject.NULL)
+    val encoded = SiliconCoreBridge.sessionEncodeSnapshotJson(payload.toString())
+    if (encoded.isBlank()) {
+        deleteStoreFile(file)
+        return
+    }
+    writeTextAtomic(file, encoded)
 }
 
 internal fun SessionResumeSnapshot.hasValidPosition(): Boolean =
-    durationSeconds > 0.0 &&
-        positionSeconds >= 0.0 &&
-        positionSeconds <= durationSeconds + SESSION_RESUME_POSITION_EPSILON_SECONDS
+    runCatching {
+        SiliconCoreBridge.sessionHasValidPosition(positionSeconds, durationSeconds)
+    }.getOrElse {
+        durationSeconds > 0.0 &&
+            positionSeconds >= 0.0 &&
+            positionSeconds <= durationSeconds + SESSION_RESUME_POSITION_EPSILON_SECONDS
+    }
 
 internal fun readSessionResumeSnapshot(configDir: File): SessionResumeSnapshot? {
     val raw = firstParsableJson(readCandidateTexts(sessionResumeFile(configDir)), isObject = true)
         ?: return null
-    val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-    val sourceId = json.optString("sourceId").trim().takeUnless { it.isBlank() } ?: return null
-    return SessionResumeSnapshot(
-        sourceId = sourceId,
-        positionSeconds = json.optDouble("positionSeconds", 0.0),
-        durationSeconds = json.optDouble("durationSeconds", 0.0),
-        playlistId = json.optString("playlistId", null)?.trim()?.takeUnless { it.isBlank() },
-        entryId = json.optString("entryId", null)?.trim()?.takeUnless { it.isBlank() },
-        shuffleActive = json.optBoolean("shuffleActive", false),
-        playlistSource = json.optString("playlistSource", null)?.trim()?.takeUnless { it.isBlank() },
-        entrySource = json.optString("entrySource", null)?.trim()?.takeUnless { it.isBlank() },
-        subtuneIndex = json.optInt("subtuneIndex", -1).takeIf { it >= 0 }
-    )
+    val canonical = SiliconCoreBridge.sessionDecodeSnapshotJson(raw)
+    return runCatching {
+        val json = JSONObject(canonical)
+        SessionResumeSnapshot(
+            sourceId = json.getString("sourceId"),
+            positionSeconds = json.optDouble("positionSeconds", 0.0),
+            durationSeconds = json.optDouble("durationSeconds", 0.0),
+            playlistId = json.optString("playlistId", "").ifBlank { null },
+            entryId = json.optString("entryId", "").ifBlank { null },
+            shuffleActive = json.optBoolean("shuffleActive", false),
+            playlistSource = json.optString("playlistSource", "").ifBlank { null },
+            entrySource = json.optString("entrySource", "").ifBlank { null },
+            subtuneIndex = json.optInt("subtuneIndex", -1).takeIf { it >= 0 }
+        )
+    }.getOrNull()
 }

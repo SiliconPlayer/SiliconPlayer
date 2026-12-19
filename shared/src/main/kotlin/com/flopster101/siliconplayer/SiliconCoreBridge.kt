@@ -241,4 +241,13 @@ object SiliconCoreBridge {
         title: String?,
         artist: String?
     ): String
+
+    @JvmStatic
+    external fun sessionDecodeSnapshotJson(raw: String?): String
+
+    @JvmStatic
+    external fun sessionEncodeSnapshotJson(snapshotJson: String): String
+
+    @JvmStatic
+    external fun sessionHasValidPosition(positionSeconds: Double, durationSeconds: Double): Boolean
 }
