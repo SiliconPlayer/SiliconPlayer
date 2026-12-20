@@ -203,7 +203,7 @@ fun registerDesktopNativesCopy(name: String, appDir: Provider<Directory>) {
         dependsOn(buildDesktopNative)
         dependsOn(buildRustCoreHost)
         from(nativeBuildDir.get().asFile) { include("*.so") }
-        from(rustNativeDir.get().asFile) { include("libsilicon_core.so") }
+        from(rustNativeDir.get().asFile) { include("libsilicon_core.so", "libsilicon_smb.so") }
         from(nativeBuildDir.get().asFile.resolve("silicon_vis")) { include("*.so") }
         from(file("prebuilt/x86_64/lib")) { include("*.so*") }
         from(file("prebuilt/x86_64/lib/uade")) { include("uadecore"); into("uade") }

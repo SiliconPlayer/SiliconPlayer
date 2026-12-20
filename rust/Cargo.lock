@@ -590,6 +590,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link",
+]
+
+[[package]]
 name = "libsqlite3-sys"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -916,12 +926,13 @@ name = "silicon_core"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "libc",
+ "libloading",
  "quick-xml",
  "rusqlite",
  "serde",
  "serde_json",
- "smb2",
- "tokio",
+ "silicon_smb_abi",
  "url",
  "zip",
 ]
@@ -934,6 +945,24 @@ dependencies = [
  "jni",
  "serde_json",
  "silicon_core",
+]
+
+[[package]]
+name = "silicon_smb"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "silicon_smb_abi",
+ "smb2",
+ "tokio",
+]
+
+[[package]]
+name = "silicon_smb_abi"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

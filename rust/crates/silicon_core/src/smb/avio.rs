@@ -76,7 +76,7 @@ fn resolve_spec(input: &str, config: &Path) -> io::Result<SmbSourceSpec> {
     Ok(spec)
 }
 
-fn error(error: smb2::Error) -> io::Error {
+fn error(error: super::SmbError) -> io::Error {
     io::Error::other(super::error_message(&error))
 }
 

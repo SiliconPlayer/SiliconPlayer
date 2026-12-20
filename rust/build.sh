@@ -7,8 +7,8 @@
 #
 # Android ABIs default to arm64-v8a,armeabi-v7a,x86_64; set RUST_ABIS to add
 # x86 or restrict the set. Output layout:
-#   host:    <out-dir>/libsilicon_core.so
-#   android: <out-dir>/<abi>/libsilicon_core.so
+#   host:    <out-dir>/libsilicon_{core,smb}.so
+#   android: <out-dir>/<abi>/libsilicon_{core,smb}.so
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,10 +37,11 @@ find_ndk() {
 
 build_host() {
     cd "$SCRIPT_DIR"
-    cargo build --release --package silicon_core_jni
+    cargo build --release --package silicon_core_jni --package silicon_smb
     local dst="${OUT_DIR:-$SCRIPT_DIR/target/host}"
     mkdir -p "$dst"
     cp "$SCRIPT_DIR/target/release/libsilicon_core.so" "$dst/libsilicon_core.so"
+    cp "$SCRIPT_DIR/target/release/libsilicon_smb.so" "$dst/libsilicon_smb.so"
 }
 
 build_android() {
@@ -96,10 +97,12 @@ build_android() {
             "CC_${triple//-/_}=$clang" \
             "CXX_${triple//-/_}=${clang}++" \
             "AR_${triple//-/_}=$tc/llvm-ar" \
-            cargo build --release --target "$triple" --package silicon_core_jni
+            cargo build --release --target "$triple" --package silicon_core_jni --package silicon_smb
         mkdir -p "$dst_root/$abi"
         cp "$SCRIPT_DIR/target/$triple/release/libsilicon_core.so" \
             "$dst_root/$abi/libsilicon_core.so"
+        cp "$SCRIPT_DIR/target/$triple/release/libsilicon_smb.so" \
+            "$dst_root/$abi/libsilicon_smb.so"
     done
 }
 

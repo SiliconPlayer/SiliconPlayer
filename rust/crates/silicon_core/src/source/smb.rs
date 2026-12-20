@@ -3,14 +3,7 @@
 
 use super::http::{java_url_decode, java_url_encode};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SmbSourceSpec {
-    pub host: String,
-    pub share: String,
-    pub path: Option<String>,
-    pub username: Option<String>,
-    pub password: Option<String>,
-}
+pub use silicon_smb_abi::SmbSourceSpec;
 
 fn trim_to_option(value: Option<&str>) -> Option<String> {
     value

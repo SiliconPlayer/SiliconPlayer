@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/silicon_core",
     "crates/silicon_core_jni",
+    "crates/silicon_smb",
+    "crates/silicon_smb_abi",
 ]
 
 [workspace.package]

@@ -1,0 +1,15 @@
+[package]
+name = "silicon_smb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde = "1"
+serde_json = "1"
+silicon_smb_abi = { path = "../silicon_smb_abi" }
+smb2 = "0.44.0"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }

@@ -2585,7 +2585,7 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbC
         };
         Some(match result {
             Ok(value) => serde_json::json!({"value": value}),
-            Err(error) => serde_json::json!({"error": silicon_core::smb::error_message(&error), "kind": format!("{:?}", error.kind())}),
+            Err(error) => serde_json::json!({"error": silicon_core::smb::error_message(&error), "kind": error.kind}),
         }.to_string())
     })).ok().flatten().unwrap_or_else(|| "{}".into());
     new_jstring(&mut env, &result)
