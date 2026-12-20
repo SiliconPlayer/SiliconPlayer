@@ -7,6 +7,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import kotlin.math.roundToInt
+import org.json.JSONArray
 
 data class ResolvedNowPlayingText(
     val title: String,
@@ -76,15 +77,6 @@ fun resolveSubtuneNowPlayingText(
     subtuneCount: Int,
     subtuneTitle: String
 ): ResolvedNowPlayingText {
-    if (subtuneCount > 1) {
-        val trimmedSubtuneTitle = subtuneTitle.trim()
-        val trimmedFileTitle = fileTitle.trim()
-        if (trimmedSubtuneTitle.isNotEmpty() && trimmedSubtuneTitle != trimmedFileTitle) {
-            return ResolvedNowPlayingText(
-                title = trimmedSubtuneTitle,
-                album = trimmedFileTitle.ifEmpty { fileAlbum }
-            )
-        }
-    }
-    return ResolvedNowPlayingText(title = fileTitle, album = fileAlbum)
+    val text = JSONArray(SiliconCoreBridge.playbackNowPlayingText(fileTitle, fileAlbum, subtuneCount, subtuneTitle))
+    return ResolvedNowPlayingText(text.getString(0), text.getString(1))
 }

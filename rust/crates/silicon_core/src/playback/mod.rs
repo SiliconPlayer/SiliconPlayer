@@ -1,3 +1,4 @@
+pub mod snapshot;
 pub mod queue;
 pub mod repeat_mode;
 

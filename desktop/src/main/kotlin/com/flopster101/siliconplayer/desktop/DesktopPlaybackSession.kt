@@ -15,7 +15,7 @@ import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.GmeOptionKeys
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.RepeatMode
-import com.flopster101.siliconplayer.resolveSubtuneNowPlayingText
+import com.flopster101.siliconplayer.readNativeTrackSnapshot
 import com.flopster101.siliconplayer.SidPlayFpOptionKeys
 import com.flopster101.siliconplayer.SubtuneEntry
 import com.flopster101.siliconplayer.UadeOptionKeys
@@ -523,27 +523,21 @@ class DesktopPlaybackSession(
     }
 
     private fun refreshMetadata() {
-        val fileTitle = NativeBridge.getTrackTitle().trim()
-        val currentArtist = NativeBridge.getTrackArtist().trim()
-        val fileAlbum = NativeBridge.getTrackAlbum().trim()
+        val snapshot = readNativeTrackSnapshot(trimMetadata = true)
         val fileLeaf = currentFile?.nameWithoutExtension ?: "Unknown"
-
-        subtuneCount = NativeBridge.getSubtuneCount()
-        subtuneIndex = NativeBridge.getCurrentSubtuneIndex().coerceIn(0, (subtuneCount - 1).coerceAtLeast(0))
-        val subtuneTitle = if (subtuneCount > 1) NativeBridge.getSubtuneTitle(subtuneIndex) else ""
-        val resolvedText = resolveSubtuneNowPlayingText(fileTitle, fileAlbum, subtuneCount, subtuneTitle)
-        title = if (resolvedText.title.isNotBlank()) resolvedText.title else fileLeaf
-        artist = if (currentArtist.isNotBlank()) currentArtist else "Unknown Artist"
-        album = resolvedText.album
-        val currentDecoderName = NativeBridge.getCurrentDecoderName()
-        decoderName = currentDecoderName
-        currentDecoderName?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        subtuneCount = snapshot.subtuneCount
+        subtuneIndex = snapshot.currentSubtuneIndex
+        title = snapshot.title.ifBlank { fileLeaf }
+        artist = snapshot.artist.ifBlank { "Unknown Artist" }
+        album = snapshot.album
+        decoderName = snapshot.decoderName
+        snapshot.decoderName?.trim()?.takeIf { it.isNotEmpty() }?.let {
             lastUsedCoreName = it
         }
-        sampleRateHz = NativeBridge.getTrackSampleRate()
-        channelCount = NativeBridge.getTrackChannelCount()
+        sampleRateHz = snapshot.sampleRateHz
+        channelCount = snapshot.channelCount
         bitDepthLabel = resolveTrackBitDepthLabel()
-        durationSeconds = NativeBridge.getDuration()
+        durationSeconds = snapshot.durationSeconds
         subtuneEntries = if (subtuneCount > 1) {
             (0 until subtuneCount).map { idx ->
                 val subTitle = NativeBridge.getSubtuneTitle(idx).trim()
@@ -559,8 +553,8 @@ class DesktopPlaybackSession(
         } else {
             emptyList()
         }
-        playbackCapabilitiesFlags = NativeBridge.getPlaybackCapabilities()
-        repeatModeCapabilitiesFlags = NativeBridge.getRepeatModeCapabilities()
+        playbackCapabilitiesFlags = snapshot.playbackCapabilitiesFlags
+        repeatModeCapabilitiesFlags = snapshot.repeatModeCapabilitiesFlags
         canSeek = canSeekPlayback(playbackCapabilitiesFlags)
         hasReliableDuration = hasReliableDuration(playbackCapabilitiesFlags)
     }

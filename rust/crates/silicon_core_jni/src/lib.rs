@@ -631,6 +631,62 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_play
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSubtuneIndex(
+    _env: JNIEnv,
+    _class: JClass,
+    index: jint,
+    count: jint,
+) -> jint {
+    silicon_core::playback::snapshot::subtune_index(index, count)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackTrackSnapshot(
+    mut env: JNIEnv,
+    _class: JClass,
+    snapshot: JString,
+    subtune: JString,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &snapshot).unwrap_or_default();
+    let subtune = jstring_arg(&mut env, &subtune).unwrap_or_default();
+    let resolved = catch_unwind(AssertUnwindSafe(|| {
+        let snapshot =
+            serde_json::from_str::<silicon_core::playback::snapshot::TrackSnapshot>(&raw).ok()?;
+        serde_json::to_string(&snapshot.resolve(&subtune)).ok()
+    }))
+    .ok()
+    .flatten();
+    match resolved {
+        Some(value) => new_jstring(&mut env, &value),
+        None => {
+            let _ = env.throw_new(
+                "java/lang/IllegalArgumentException",
+                "Invalid playback snapshot",
+            );
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackNowPlayingText(
+    mut env: JNIEnv,
+    _class: JClass,
+    title: JString,
+    album: JString,
+    count: jint,
+    subtune: JString,
+) -> jstring {
+    let title = jstring_arg(&mut env, &title).unwrap_or_default();
+    let album = jstring_arg(&mut env, &album).unwrap_or_default();
+    let subtune = jstring_arg(&mut env, &subtune).unwrap_or_default();
+    let (title, album) =
+        silicon_core::playback::snapshot::now_playing_text(title, album, count, &subtune);
+    let result = serde_json::json!([title, album]).to_string();
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistParseLibraryStateJson<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,

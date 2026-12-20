@@ -141,6 +141,15 @@ object SiliconCoreBridge {
     external fun playbackResolveAdjacentIndex(currentIndex: Int, offset: Int, size: Int, wrap: Boolean): Int
 
     @JvmStatic
+    external fun playbackSubtuneIndex(index: Int, count: Int): Int
+
+    @JvmStatic
+    external fun playbackTrackSnapshot(snapshot: String, subtune: String): String
+
+    @JvmStatic
+    external fun playbackNowPlayingText(title: String, album: String, count: Int, subtune: String): String
+
+    @JvmStatic
     external fun playlistParseLibraryStateJson(raw: String?): String
 
     @JvmStatic
