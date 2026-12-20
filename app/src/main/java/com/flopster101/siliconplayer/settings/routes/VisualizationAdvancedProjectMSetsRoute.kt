@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -31,7 +33,7 @@ import java.io.File
 internal fun VisualizationProjectMSetsRouteContent() {
     val context = LocalContext.current
     val prefs = remember(context) {
-        context.getSharedPreferences("silicon_player_settings", Context.MODE_PRIVATE)
+        context.corePreferences("silicon_player_settings", Context.MODE_PRIVATE)
     }
 
     var sets by remember { mutableStateOf(ProjectMPresetSets.allSets(context, prefs)) }

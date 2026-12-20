@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.library
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import org.json.JSONArray
 
@@ -14,7 +16,7 @@ internal object LibraryScanRootStore {
     val DEFAULT_EXTENSIONS = SCANNER_CONVENTIONAL_EXTENSIONS
 
     private fun prefs(context: Context) =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.corePreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadRoots(context: Context): List<LibraryScanRoot> {
         val raw = prefs(context).getString(KEY_SCAN_ROOTS, null) ?: return emptyList()

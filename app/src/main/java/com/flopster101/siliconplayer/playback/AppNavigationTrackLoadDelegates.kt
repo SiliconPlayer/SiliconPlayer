@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import com.flopster101.siliconplayer.restorePlayerStateFromSessionAndNativeAction
 import com.flopster101.siliconplayer.playback.applyTrackSelectionAction
 import com.flopster101.siliconplayer.data.FileRepository
@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 internal class AppNavigationTrackLoadDelegates(
     private val appScope: CoroutineScope,
     private val context: Context,
-    private val prefs: SharedPreferences,
+    private val prefs: CorePreferences,
     private val repository: FileRepository,
     private val cacheRootProvider: () -> File,
     private val lastBrowserLocationIdProvider: () -> String?,

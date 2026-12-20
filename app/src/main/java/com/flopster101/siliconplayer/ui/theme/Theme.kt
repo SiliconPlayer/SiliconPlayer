@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.ui.theme
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.app.Activity
 import android.app.WallpaperManager
 import android.content.Context
@@ -79,7 +81,7 @@ fun SiliconPlayerTheme(
     if (!view.isInEditMode) {
         LaunchedEffect(colorScheme) {
             MonetThemeColors.update(colorScheme)
-            context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putInt(AppPreferenceKeys.THEME_EXPORT_CACHE_PRIMARY, colorScheme.primary.toArgb())
                 .putInt(

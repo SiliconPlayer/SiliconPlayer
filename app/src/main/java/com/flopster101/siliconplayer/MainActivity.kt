@@ -1,4 +1,6 @@
 package com.flopster101.siliconplayer
+
+import com.flopster101.siliconplayer.platform.corePreferences
 import com.flopster101.siliconplayer.audio.applySpatializerConfigToNative
 import com.flopster101.siliconplayer.audio.readSpatializerConfig
 import com.flopster101.siliconplayer.data.findExistingCachedFileForSource
@@ -353,25 +355,6 @@ class MainActivity : ComponentActivity() {
         }
         NetworkCredentialStore.configDirProvider = { applicationContext.filesDir }
         DomainStoreDirs.configDir = applicationContext.filesDir
-        runCatching {
-            val settingsPrefs = applicationContext.getSharedPreferences(
-                AppPreferenceKeys.PREFS_NAME,
-                Context.MODE_PRIVATE
-            )
-            val libraryPrefs = applicationContext.getSharedPreferences(
-                "library_prefs",
-                Context.MODE_PRIVATE
-            )
-            val outcome = SiliconCoreBridge.migrationRun(
-                applicationContext.filesDir.absolutePath,
-                AndroidSettingsSnapshot.from(settingsPrefs),
-                AndroidSettingsSnapshot.from(libraryPrefs),
-                applicationContext.getDatabasePath("library.db").absolutePath
-            )
-            android.util.Log.i("SiliconCore", "Settings migration: $outcome")
-        }.onFailure { t ->
-            android.util.Log.e("SiliconCore", "Settings migration failed", t)
-        }
         pushStoredCoreOptionsToNative(
             com.flopster101.siliconplayer.platform.AndroidPreferencesProvider(applicationContext)
                 .getPreferences(AppPreferenceKeys.PREFS_NAME)
@@ -388,7 +371,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val prefs = remember {
-                getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
             }
             var themeMode by remember {
                 mutableStateOf(
@@ -1400,7 +1383,7 @@ private fun AppNavigation(
     val seekUiBusyThresholdMs = 300L
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) {
-        context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
     }
     val defaultScopeTextSizeSp = remember(context) { defaultChannelScopeTextSizeSp(context) }
     val volumeDatabase = remember(context) {
@@ -1735,7 +1718,7 @@ private fun AppNavigation(
     var decoderIconHintsVersion by remember { mutableIntStateOf(0) }
 
     androidx.compose.runtime.DisposableEffect(prefs) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val listener = com.flopster101.siliconplayer.platform.AppPreferences.OnChangeListener { _, key ->
             if (key == AppPreferenceKeys.VISUALIZATION_KEEP_SCREEN_ON) {
                 visualizationKeepScreenOn = prefs.getBoolean(key, AppDefaults.Visualization.keepScreenOn)
             } else if (key == AppPreferenceKeys.PLAYLIST_LIBRARY_JSON) {
@@ -1748,8 +1731,8 @@ private fun AppNavigation(
                 decoderIconHintsVersion++
             }
         }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        prefs.addListener(listener)
+        onDispose { prefs.removeListener(listener) }
     }
     var playerArtworkCornerRadiusDp by remember {
         mutableIntStateOf(
@@ -1955,7 +1938,7 @@ private fun AppNavigation(
 
     val settingsStates = rememberAppNavigationSettingsStates(prefs)
     androidx.compose.runtime.DisposableEffect(prefs) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        val listener = com.flopster101.siliconplayer.platform.AppPreferences.OnChangeListener { _, key ->
             if (key == AppPreferenceKeys.AUDIO_SPATIALIZER_CONFIG) {
                 val config = readSpatializerConfig(
                     com.flopster101.siliconplayer.platform.AndroidAppPreferences(prefs)
@@ -1964,8 +1947,8 @@ private fun AppNavigation(
                 applySpatializerConfigToNative(config)
             }
         }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        prefs.addListener(listener)
+        onDispose { prefs.removeListener(listener) }
     }
 
 
@@ -3040,7 +3023,7 @@ private fun AppNavigation(
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                             if (res.isSuccess) {
                                 com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetDownloader.ensureTexturesForPack(context, pack.id)
-                                val prefs = context.getSharedPreferences("silicon_player_settings", Context.MODE_PRIVATE)
+                                val prefs = context.corePreferences("silicon_player_settings", Context.MODE_PRIVATE)
                                 com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets.setEnabled(prefs, pack.id, true)
                                 try { com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets.reindex(context, prefs) } catch (_: Throwable) {}
                             } else if (res.exceptionOrNull() !is kotlinx.coroutines.CancellationException) {

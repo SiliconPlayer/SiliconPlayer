@@ -2,14 +2,14 @@
 
 package com.flopster101.siliconplayer.data
 
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import com.flopster101.siliconplayer.BrowserNameSortMode
 import com.flopster101.siliconplayer.platform.AndroidAppPreferences
 import java.io.File
 
 fun FileRepository(
     supportedExtensions: Set<String>,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     sortArchivesBeforeFiles: Boolean,
     nameSortMode: BrowserNameSortMode,
     rootDirectoryProvider: () -> File = { android.os.Environment.getExternalStorageDirectory() }

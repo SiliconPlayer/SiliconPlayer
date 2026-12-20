@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.playback
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import com.flopster101.siliconplayer.SpLog
 import android.media.MediaCodecList
@@ -262,7 +264,7 @@ internal object PlatformDolbyPlayer {
     @JvmStatic
     fun setVisSourceStorageValue(value: Int) {
         try {
-            NativeBridge.requireAppContext().getSharedPreferences(
+            NativeBridge.requireAppContext().corePreferences(
                 AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE
             ).edit().putInt(AppPreferenceKeys.PLATFORM_DOLBY_VIS_SOURCE, value).apply()
         } catch (ignored: Throwable) {}
@@ -270,7 +272,7 @@ internal object PlatformDolbyPlayer {
 
     @JvmStatic
     fun visSourceStorageValue(): Int = try {
-        NativeBridge.requireAppContext().getSharedPreferences(
+        NativeBridge.requireAppContext().corePreferences(
             AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE
         ).getInt(AppPreferenceKeys.PLATFORM_DOLBY_VIS_SOURCE, VIS_SOURCE_SHADOW)
     } catch (t: Throwable) {
@@ -297,7 +299,7 @@ internal object PlatformDolbyPlayer {
     fun isParallelVisEnabled(): Boolean {
         if (visSource() != VIS_SOURCE_SHADOW) return false
         return try {
-            NativeBridge.requireAppContext().getSharedPreferences(
+            NativeBridge.requireAppContext().corePreferences(
                 AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE
             ).getBoolean(AppPreferenceKeys.PLATFORM_DOLBY_PARALLEL_VIS, true)
         } catch (t: Throwable) {
@@ -506,7 +508,7 @@ internal object PlatformDolbyPlayer {
             return false
         }
         if (playWithRouting == PLAY_WITH_SUPPRESS) return false
-        val prefs = context.getSharedPreferences(
+        val prefs = context.corePreferences(
             AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE
         )
         if (playWithRouting != PLAY_WITH_FORCE &&

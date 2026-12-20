@@ -1,7 +1,6 @@
 package com.flopster101.siliconplayer.ui.visualization.gl
 
 import android.content.Context
-import android.content.SharedPreferences
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.downloads.downloadFileTo
 import com.flopster101.siliconplayer.downloads.extractZipTo

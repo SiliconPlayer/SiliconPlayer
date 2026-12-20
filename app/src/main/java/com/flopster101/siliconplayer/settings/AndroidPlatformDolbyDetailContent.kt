@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.settings
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -26,7 +28,7 @@ import com.flopster101.siliconplayer.SettingsSectionLabel
 fun AndroidPlatformDolbyDetailContent() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember(context) {
-        context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        context.corePreferences(AppPreferenceKeys.PREFS_NAME, android.content.Context.MODE_PRIVATE)
     }
     var useForMultichannel by remember {
         mutableStateOf(

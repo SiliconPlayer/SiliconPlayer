@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 
@@ -21,7 +21,7 @@ internal data class AppNavigationRuntimeDelegates(
 
 internal fun buildAppNavigationRuntimeDelegates(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     recentFoldersProvider: () -> List<RecentPathEntry>,
     recentFoldersLimitProvider: () -> Int,

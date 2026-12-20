@@ -70,7 +70,7 @@ import kotlinx.coroutines.launch
 internal fun AndroidBitPerfectSection(params: BitPerfectSectionParams) {
     val context = LocalContext.current
     val prefs = remember(context) {
-        context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
     }
     val driverMethod = remember(prefs) {
         BitPerfectDriverMethod.fromStorage(prefs.getString(AppPreferenceKeys.BIT_PERFECT_DRIVER_METHOD, null))
@@ -586,7 +586,7 @@ internal object AndroidAudioInspectorSupport : AudioInspectorSupport {
         val context = LocalContext.current
         val driverMethod = remember(context) {
             BitPerfectDriverMethod.fromStorage(
-                context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
                     .getString(AppPreferenceKeys.BIT_PERFECT_DRIVER_METHOD, null)
             )
         }

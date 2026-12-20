@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -11,7 +11,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun AppNavigationUiEffects(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     keepScreenOn: Boolean,
     visualizationKeepScreenOn: Boolean,
     visualizationMode: VisualizationMode,

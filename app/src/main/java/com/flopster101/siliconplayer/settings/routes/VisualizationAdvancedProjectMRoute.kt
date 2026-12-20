@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -54,7 +56,7 @@ internal fun VisualizationAdvancedProjectMRouteContent(
 ) {
     val context = LocalContext.current
     val prefs = remember(context) {
-        context.getSharedPreferences("silicon_player_settings", Context.MODE_PRIVATE)
+        context.corePreferences("silicon_player_settings", Context.MODE_PRIVATE)
     }
     val scope = rememberCoroutineScope()
 

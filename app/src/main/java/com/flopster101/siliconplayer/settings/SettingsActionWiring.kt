@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import android.widget.Toast
 import com.flopster101.siliconplayer.audio.applySpatializerConfigToNative
 import com.flopster101.siliconplayer.audio.writeSpatializerConfig
@@ -10,7 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 
 internal fun clearAllSettingsFromMainAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     defaultScopeTextSizeSp: Int,
     selectableVisualizationModes: List<VisualizationMode>,
     onThemeModeChanged: (ThemeMode) -> Unit,
@@ -291,7 +291,7 @@ internal fun clearAllSettingsFromMainAction(
 
 internal fun clearAllPluginSettingsFromMainAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     pluginCoreActions: SettingsPluginCoreActions,
 ) {
     clearAllPluginSettingsAction(
@@ -308,7 +308,7 @@ internal fun clearAllPluginSettingsFromMainAction(
 
 internal fun resetPluginSettingsFromMainAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     pluginName: String,
     pluginCoreActions: SettingsPluginCoreActions,
 ) {
@@ -326,7 +326,7 @@ internal fun resetPluginSettingsFromMainAction(
 }
 
 internal fun updateAudioBackendPreferenceSelection(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     selectedBackend: AudioBackendPreference,
     currentBackend: AudioBackendPreference,
     currentPerformanceMode: AudioPerformanceMode,
@@ -367,7 +367,7 @@ internal fun updateAudioBackendPreferenceSelection(
 
 internal fun clearSavedNetworkSourcesFromSettings(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     onNetworkNodesChanged: (List<NetworkNode>) -> Unit
 ) {
     onNetworkNodesChanged(emptyList())
@@ -377,7 +377,7 @@ internal fun clearSavedNetworkSourcesFromSettings(
 
 internal fun buildMainActivitySettingsScreenActions(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     volumeDatabase: VolumeDatabase,
     settingsStates: AppNavigationSettingsStates,

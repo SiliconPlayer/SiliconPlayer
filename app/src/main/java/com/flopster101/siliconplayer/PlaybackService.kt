@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.ForegroundServiceStartNotAllowedException
@@ -42,7 +44,7 @@ import kotlinx.coroutines.withContext
 
 class PlaybackService : Service() {
     private val prefs by lazy {
-        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        corePreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
     private val notificationManager by lazy {
         NotificationManagerCompat.from(this)

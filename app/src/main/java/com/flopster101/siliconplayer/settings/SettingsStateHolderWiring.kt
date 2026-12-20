@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 
 internal fun buildSettingsScreenStateFromStateHolders(
     selectedPluginName: String?,
@@ -385,7 +385,7 @@ internal fun buildSettingsPluginCoreActionsFromStateHolders(
 
 internal fun clearAllSettingsUsingStateHolders(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     defaultScopeTextSizeSp: Int,
     selectableVisualizationModes: List<VisualizationMode>,
     onThemeModeChanged: (ThemeMode) -> Unit,
@@ -516,7 +516,7 @@ internal fun clearAllSettingsUsingStateHolders(
 
 internal fun clearAllPluginSettingsUsingStateHolders(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     settingsStates: AppNavigationSettingsStates
 ) {
     clearAllPluginSettingsFromMainAction(
@@ -528,7 +528,7 @@ internal fun clearAllPluginSettingsUsingStateHolders(
 
 internal fun resetPluginSettingsUsingStateHolders(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     pluginName: String,
     settingsStates: AppNavigationSettingsStates
 ) {

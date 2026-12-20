@@ -392,21 +392,6 @@ private val initNativeEngineEarly = runCatching { NativeBridge.getSupportedExten
 fun main(args: Array<String>) = application {
     DesktopPaths.install()
     DomainStoreDirs.configDir = DesktopPaths.configDir()
-    runCatching {
-        val prefs = java.util.prefs.Preferences.userRoot()
-            .node("com/flopster101/siliconplayer/silicon_player_settings")
-        val settings = org.json.JSONObject()
-        runCatching { prefs.keys().forEach { key -> prefs.get(key, null)?.let { settings.put(key, it) } } }
-        val outcome = com.flopster101.siliconplayer.SiliconCoreBridge.migrationRun(
-            DesktopPaths.configDir().absolutePath,
-            settings.toString(),
-            null,
-            null
-        )
-        println("[SiliconPlayer] Settings migration: $outcome")
-    }.onFailure { t ->
-        System.err.println("[SiliconPlayer] Settings migration failed: $t")
-    }
     val desktopPreferences = remember {
         DesktopPreferencesProvider().getPreferences(AppPreferenceKeys.PREFS_NAME)
     }

@@ -1,8 +1,10 @@
 package com.flopster101.siliconplayer.ui.visualization.gl
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import com.flopster101.siliconplayer.SpLog
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import android.graphics.Bitmap
 import android.graphics.Outline
 import android.graphics.PixelFormat
@@ -596,11 +598,11 @@ internal class SiliconNativeVkRenderThread(
         SiliconVisNativeBridge.nativeResizeVulkan(visHandle, surfaceWidth, surfaceHeight, density)
 
         try {
-            visPrefs.registerOnSharedPreferenceChangeListener(fpsModeListener)
+            visPrefs.addListener(fpsModeListener)
             Choreographer.getInstance().postFrameCallback(frameCallback)
             Looper.loop()
         } finally {
-            runCatching { visPrefs.unregisterOnSharedPreferenceChangeListener(fpsModeListener) }
+            runCatching { visPrefs.removeListener(fpsModeListener) }
             if (visHandle != 0L) {
                 try {
                     SiliconVisNativeBridge.nativeReleaseTransitionSnapshot(visHandle)
@@ -613,14 +615,14 @@ internal class SiliconNativeVkRenderThread(
         }
     }
 
-    private val visPrefs: SharedPreferences by lazy {
-        context.applicationContext.getSharedPreferences(
+    private val visPrefs: CorePreferences by lazy {
+        context.applicationContext.corePreferences(
             "silicon_player_settings",
             Context.MODE_PRIVATE
         )
     }
 
-    private val fpsModeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    private val fpsModeListener = com.flopster101.siliconplayer.platform.AppPreferences.OnChangeListener { _, key ->
         if (key == cachedFpsModeKey) cachedFpsModeKey = null
     }
 

@@ -62,6 +62,8 @@ interface AppPreferences {
     fun removeListener(listener: OnChangeListener)
 }
 
+interface CorePreferences : AppPreferences
+
 val LocalAppPreferences = staticCompositionLocalOf<AppPreferences> {
     error("No AppPreferences provided")
 }

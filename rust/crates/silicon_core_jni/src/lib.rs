@@ -48,6 +48,43 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_heal
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_preferencesOpen(
+    mut env: JNIEnv, _class: JClass, path: JString, legacy: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let path = jstring_arg(&mut env, &path).ok_or_else(|| std::io::Error::other("Missing path"))?;
+        let legacy = jstring_arg(&mut env, &legacy)
+            .map(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text))
+            .transpose().map_err(std::io::Error::other)?;
+        config::preferences::open(Path::new(&path), legacy)
+    }));
+    match result {
+        Ok(Ok(Some(values))) => new_jstring(&mut env, &serde_json::Value::Object(values).to_string()),
+        Ok(Ok(None)) => std::ptr::null_mut(),
+        _ => {
+            let _ = env.throw_new("java/io/IOException", "Could not open core preferences");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_preferencesEdit(
+    mut env: JNIEnv, _class: JClass, path: JString, clear: jboolean, changes: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let path = jstring_arg(&mut env, &path)?;
+        let changes = jstring_arg(&mut env, &changes)?;
+        let changes = serde_json::from_str(&changes).ok()?;
+        config::preferences::edit(Path::new(&path), clear != 0, changes).ok()
+    })).ok().flatten();
+    match result {
+        Some(values) => new_jstring(&mut env, &serde_json::Value::Object(values).to_string()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_settingsLoad<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,

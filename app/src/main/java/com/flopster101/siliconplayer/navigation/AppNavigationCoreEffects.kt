@@ -1,13 +1,13 @@
 package com.flopster101.siliconplayer
 
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import java.util.Locale
 
 @Composable
 internal fun AppNavigationCoreEffects(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     ffmpegCoreSampleRateHz: Int,
     ffmpegGaplessRepeatTrack: Boolean,
     openMptCoreSampleRateHz: Int,
@@ -1190,7 +1190,7 @@ internal fun AppNavigationCoreEffects(
 
 @Composable
 internal fun AppNavigationCoreEffectsFromSettingsStates(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     settingsStates: AppNavigationSettingsStates,
     unknownTrackDurationSeconds: Int,
     applyCoreOptionWithPolicyFn: (

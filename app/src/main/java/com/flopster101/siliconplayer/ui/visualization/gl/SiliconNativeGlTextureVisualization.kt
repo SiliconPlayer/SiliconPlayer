@@ -1,8 +1,10 @@
 package com.flopster101.siliconplayer.ui.visualization.gl
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import com.flopster101.siliconplayer.SpLog
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.defaultMeshSize
 import com.flopster101.siliconplayer.AppPreferenceKeys
@@ -365,14 +367,14 @@ internal class SiliconNativeTextureRenderThread(
     private var cachedFpsModeKey: String? = null
     private var cachedFrameIntervalNs = 0L
 
-    private val visPrefs: SharedPreferences by lazy {
-        context.applicationContext.getSharedPreferences(
+    private val visPrefs: CorePreferences by lazy {
+        context.applicationContext.corePreferences(
             "silicon_player_settings",
             Context.MODE_PRIVATE
         )
     }
 
-    private val fpsModeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    private val fpsModeListener = com.flopster101.siliconplayer.platform.AppPreferences.OnChangeListener { _, key ->
         if (key == cachedFpsModeKey) cachedFpsModeKey = null
     }
 
@@ -468,11 +470,11 @@ internal class SiliconNativeTextureRenderThread(
         }
 
         try {
-            visPrefs.registerOnSharedPreferenceChangeListener(fpsModeListener)
+            visPrefs.addListener(fpsModeListener)
             Choreographer.getInstance().postFrameCallback(frameCallback)
             Looper.loop()
         } finally {
-            runCatching { visPrefs.unregisterOnSharedPreferenceChangeListener(fpsModeListener) }
+            runCatching { visPrefs.removeListener(fpsModeListener) }
             if (visHandle != 0L) {
                 SiliconVisNativeBridge.nativeReleaseGl(visHandle)
                 VisualizerWarmCache.put(visHandle)
@@ -509,7 +511,7 @@ internal class SiliconNativeTextureRenderThread(
                 projectMStoppedTrackEmpty = false
                 if (wasStoppedEmpty) {
                     val appContext = context.applicationContext
-                    val prefs = appContext.getSharedPreferences(
+                    val prefs = appContext.corePreferences(
                         "silicon_player_settings",
                         android.content.Context.MODE_PRIVATE
                     )
@@ -657,7 +659,7 @@ internal class SiliconNativeTextureRenderThread(
 
                     if (frame.mode == 100 && !projectMAttached) {
                         val appContext = context.applicationContext
-                        val prefs = appContext.getSharedPreferences(
+                        val prefs = appContext.corePreferences(
                             "silicon_player_settings",
                             android.content.Context.MODE_PRIVATE
                         )

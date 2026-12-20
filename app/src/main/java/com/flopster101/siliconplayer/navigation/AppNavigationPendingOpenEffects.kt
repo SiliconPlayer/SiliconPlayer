@@ -1,7 +1,8 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,7 +60,7 @@ internal fun AppNavigationPendingOpenEffects(
     val externalPlayWith = remember { ExternalPlayWithState() }
     val context = LocalContext.current
     val prefs = remember(context) {
-        context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
     }
     val playWithFile = externalPlayWith.dialogFile
     if (playWithFile != null) {

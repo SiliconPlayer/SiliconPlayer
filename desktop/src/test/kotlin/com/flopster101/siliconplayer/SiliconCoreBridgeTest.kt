@@ -42,6 +42,38 @@ class SiliconCoreBridgeTest {
     }
 
     @Test
+    fun livePreferencesCutoverUsesLatestValuesAndMergesEditors() {
+        val dir = Files.createTempDirectory("silicon-core-live-prefs-").toFile()
+        try {
+            assertTrue(SiliconCoreBridge.settingsSave(dir.absolutePath, """{"volume":1,"obsolete":true}"""))
+            val prefs = com.flopster101.siliconplayer.platform.RustAppPreferences.open(dir, "silicon_player_settings") {
+                """{"volume":7,"big":9223372036854775807,"enabled":true,"names":["one","two"]}"""
+            }
+            assertEquals(7, prefs.getInt("volume", 0))
+            assertFalse(prefs.contains("obsolete"))
+            assertEquals(Long.MAX_VALUE, prefs.getLong("big", 0L))
+            assertEquals(setOf("one", "two"), prefs.getStringSet("names", null))
+            val changed = mutableListOf<String>()
+            val listener = com.flopster101.siliconplayer.platform.AppPreferences.OnChangeListener { _, key -> changed.add(key) }
+            prefs.addListener(listener)
+            val first = prefs.edit().putInt("volume", 9)
+            val second = prefs.edit().putBoolean("enabled", false)
+            assertTrue(first.commit())
+            assertTrue(second.commit())
+            assertEquals(setOf("volume", "enabled"), changed.toSet())
+            val reopened = org.json.JSONObject(SiliconCoreBridge.preferencesOpen(File(dir, "settings.json").absolutePath, """{"volume":1}""")!!)
+            assertEquals(9, reopened.getInt("volume"))
+            assertFalse(reopened.getBoolean("enabled"))
+            assertEquals(Long.MAX_VALUE, reopened.getLong("big"))
+            prefs.removeListener(listener)
+            assertTrue(prefs.edit().clear().commit())
+            assertTrue(org.json.JSONObject(SiliconCoreBridge.preferencesOpen(File(dir, "settings.json").absolutePath, null)!!).length() == 0)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun domainTextFallsBackToBackup() {
         val dir = Files.createTempDirectory("silicon-core-domain-").toFile()
         try {

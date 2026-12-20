@@ -12,7 +12,7 @@ internal object AndroidSettingsSnapshot {
                 is Boolean -> root.put(key, value)
                 is Int -> root.put(key, value)
                 is Long -> root.put(key, value)
-                is Float -> root.put(key, value.toDouble())
+                is Float -> root.put(key, if (value.isFinite()) value.toDouble() else value.toString())
                 is String -> root.put(key, value)
                 is Set<*> -> {
                     val array = JSONArray()

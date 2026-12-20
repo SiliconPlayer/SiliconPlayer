@@ -1,4 +1,5 @@
 pub mod atomic;
+pub mod preferences;
 
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;

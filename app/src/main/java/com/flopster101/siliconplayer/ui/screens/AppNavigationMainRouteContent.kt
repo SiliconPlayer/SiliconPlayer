@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
 internal fun AppNavigationHomeContentSection(
     mainPadding: PaddingValues,
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     currentTrackPath: String?,
     currentTrackSubtuneIndex: Int? = null,
     metadataTitle: String,
@@ -555,7 +555,7 @@ internal fun AppNavigationNetworkContentSection(
 @Composable
 internal fun AppNavigationBrowserContentSection(
     mainPadding: PaddingValues,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     repository: FileRepository,
     decoderExtensionArtworkHints: Map<String, DecoderArtworkHint>,
     rememberBrowserLocation: Boolean,
@@ -702,7 +702,7 @@ internal fun AppNavigationMainContentHost(
     onRemoveLibraryTracksFromFavorites: (List<LibraryTrackEntity>) -> Unit,
     onAddLibraryTracksToPlaylist: (List<LibraryTrackEntity>, String?, String) -> Unit,
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     currentPlaybackSourceId: String?,
     currentPlaybackRequestUrl: String?,
     selectedFile: File?,

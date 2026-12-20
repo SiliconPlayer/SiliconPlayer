@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import android.widget.Toast
 import com.flopster101.siliconplayer.playback.ClearedPlaybackState
 import com.flopster101.siliconplayer.data.FileRepository
@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 internal fun applyNativeTrackSnapshotAction(
     snapshot: NativeTrackSnapshot,
     selectedFile: File?,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     ignoreCoreVolumeForCurrentSong: Boolean,
     onLastUsedCoreNameChanged: (String) -> Unit,
     onPluginVolumeDbChanged: (Float) -> Unit,
@@ -65,7 +65,7 @@ internal fun applyNativeTrackSnapshotAction(
 
 internal fun applyResolvedDecoderStateAction(
     decoderName: String?,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     ignoreCoreVolumeForCurrentSong: Boolean,
     onLastUsedCoreNameChanged: (String) -> Unit,
     onPluginVolumeDbChanged: (Float) -> Unit,
@@ -91,7 +91,7 @@ internal fun applyResolvedDecoderStateAction(
 }
 
 internal fun applyEffectiveDspSettingsForCoreAction(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     coreName: String,
     activePlaylist: StoredPlaylist? = null,
     playlistLibraryState: PlaylistLibraryState? = null,
@@ -223,7 +223,7 @@ internal fun resetAndOptionallyKeepLastTrackAction(
 internal suspend fun restorePlayerStateFromSessionAndNativeAction(
     context: Context,
     openExpanded: Boolean,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     repository: FileRepository,
     cacheRoot: File,
     onSelectedFileChanged: (File) -> Unit,
@@ -427,7 +427,7 @@ private data class SessionResumeCheckpoint(
 )
 
 private fun readSessionResumeCheckpointForSource(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     sourceId: String
 ): SessionResumeCheckpoint? {
     val storedSourceId = prefs.getString(AppPreferenceKeys.SESSION_RESUME_SOURCE_ID, null)
@@ -467,7 +467,7 @@ private fun readSessionResumeCheckpointForSource(
 }
 
 private fun readSessionResumePlaylistContextForSource(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     sourceId: String
 ): SessionResumePlaylistContext? {
     val playlist = readStoredPlaylistFromJson(

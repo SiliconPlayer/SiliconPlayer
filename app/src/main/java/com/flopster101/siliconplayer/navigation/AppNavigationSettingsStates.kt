@@ -1,6 +1,6 @@
 package com.flopster101.siliconplayer
 
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableLongState
@@ -148,7 +148,7 @@ internal data class AppNavigationSettingsStates(
 
 @Composable
 internal fun rememberAppNavigationSettingsStates(
-    prefs: SharedPreferences
+    prefs: CorePreferences
 ): AppNavigationSettingsStates {
     val spatializerConfig = remember {
         mutableStateOf(

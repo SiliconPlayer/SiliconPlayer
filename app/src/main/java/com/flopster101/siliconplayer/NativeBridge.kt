@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import com.flopster101.siliconplayer.data.resolveArchiveMountedCompanionPath
 import com.flopster101.siliconplayer.playback.PlatformDolbyPlayer
@@ -101,7 +103,7 @@ object NativeBridge {
     // Crash guard: armed synchronously around every decoder load, so it only
     // survives when the process died mid-load. A guarded path is skipped once
     // instead of re-crashing on every auto-restore.
-    private fun crashGuardPrefs() = appContext?.getSharedPreferences(
+    private fun crashGuardPrefs() = appContext?.corePreferences(
         AppPreferenceKeys.PREFS_NAME,
         Context.MODE_PRIVATE
     )

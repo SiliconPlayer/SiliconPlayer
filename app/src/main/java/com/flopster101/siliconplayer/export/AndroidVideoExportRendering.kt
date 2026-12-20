@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.export
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.view.Surface
@@ -86,8 +88,8 @@ internal class AndroidOffscreenVisualizationBridge(
         prefs: AppPreferences
     ) {
         if (mode != VisualizationMode.ProjectM) return
-        val androidPrefs = (prefs as? AndroidAppPreferences)?.sharedPreferences
-            ?: context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val androidPrefs = (prefs as? AndroidAppPreferences)?.corePreferences
+            ?: context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val enabledSets = ProjectMPresetSets.enabledSets(context, androidPrefs)
         if (enabledSets.isEmpty()) return
         val setIds = enabledSets.map { it.id }.toTypedArray()

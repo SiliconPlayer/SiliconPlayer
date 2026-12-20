@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.settings
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
@@ -42,7 +44,7 @@ fun AndroidBitPerfectSettingsCard(
     onBitPerfectUsbAudioChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    val prefs = remember(context) { context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE) }
+    val prefs = remember(context) { context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE) }
     var driverMethod by remember {
         mutableStateOf(BitPerfectDriverMethod.fromStorage(prefs.getString(AppPreferenceKeys.BIT_PERFECT_DRIVER_METHOD, null)))
     }

@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.export
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -127,7 +129,7 @@ class AndroidVideoExportService : Service() {
             val input = request.source.filePath?.let(::File)
             require(input != null && input.isFile) { "The current track has no readable local file." }
             val prefs = AndroidAppPreferences(
-                getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
             )
             NativeBridge.setOfflineRenderMode(true)
             applyStoredPluginConfigurationsToNative(prefs)

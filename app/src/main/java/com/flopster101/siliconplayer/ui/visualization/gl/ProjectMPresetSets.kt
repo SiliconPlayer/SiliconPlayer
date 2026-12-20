@@ -2,7 +2,7 @@ package com.flopster101.siliconplayer.ui.visualization.gl
 
 import android.content.Context
 import com.flopster101.siliconplayer.SpLog
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import java.io.File
 import java.util.UUID
@@ -36,7 +36,7 @@ object ProjectMPresetSets {
 
     fun internalTestDir(context: Context): String? = ensureExtracted(context)
 
-    fun userSets(prefs: SharedPreferences): List<ProjectMPresetSet> {
+    fun userSets(prefs: CorePreferences): List<ProjectMPresetSet> {
         val raw = prefs.getString(AppPreferenceKeys.VISUALIZATION_PROJECTM_USER_PRESET_PATHS, null)
             ?: return emptyList()
         return raw.split('\n').mapNotNull { line ->
@@ -76,11 +76,11 @@ object ProjectMPresetSets {
             }
 
     /** All known sets (internal + downloaded + user). */
-    fun allSets(context: Context, prefs: SharedPreferences): List<ProjectMPresetSet> =
+    fun allSets(context: Context, prefs: CorePreferences): List<ProjectMPresetSet> =
         internalSets(context) + downloadedSets(context) + userSets(prefs)
 
     /** The enabled set ids. Defaults to the internal test set on first run. */
-    fun enabledSetIds(prefs: SharedPreferences): Set<String> {
+    fun enabledSetIds(prefs: CorePreferences): Set<String> {
         val stored = prefs.getStringSet(AppPreferenceKeys.VISUALIZATION_PROJECTM_ENABLED_SET_IDS, null)
         if (stored != null) return stored.toSet()
         // First run: enable the internal test set.
@@ -88,7 +88,7 @@ object ProjectMPresetSets {
     }
 
     /** The sets currently enabled, in a stable order. */
-    fun enabledSets(context: Context, prefs: SharedPreferences): List<ProjectMPresetSet> {
+    fun enabledSets(context: Context, prefs: CorePreferences): List<ProjectMPresetSet> {
         val enabled = enabledSetIds(prefs)
         return allSets(context, prefs).filter { it.id in enabled }
     }
@@ -97,7 +97,7 @@ object ProjectMPresetSets {
      * Toggles a set on/off. Refuses to disable the last enabled set so a set
      * always exists; returns true if the change was applied.
      */
-    fun setEnabled(prefs: SharedPreferences, setId: String, enabled: Boolean): Boolean {
+    fun setEnabled(prefs: CorePreferences, setId: String, enabled: Boolean): Boolean {
         val current = enabledSetIds(prefs).toMutableSet()
         if (enabled) {
             current.add(setId)
@@ -111,7 +111,7 @@ object ProjectMPresetSets {
     }
 
     /** Adds a user preset folder path. Returns the set id it maps to. */
-    fun addUserSet(prefs: SharedPreferences, path: String): String {
+    fun addUserSet(prefs: CorePreferences, path: String): String {
         val trimmed = path.trim()
         val existing = userSets(prefs).map { it.dir }.toSet()
         val paths = userSets(prefs).map { it.dir }.toMutableList()
@@ -130,7 +130,7 @@ object ProjectMPresetSets {
     }
 
     /** Removes a user preset folder path. */
-    fun removeUserSet(prefs: SharedPreferences, setId: String) {
+    fun removeUserSet(prefs: CorePreferences, setId: String) {
         val path = userSets(prefs).firstOrNull { it.id == setId }?.dir ?: return
         val paths = userSets(prefs).map { it.dir }.filter { it != path }
         prefs.edit()
@@ -247,7 +247,7 @@ object ProjectMPresetSets {
         return scanned
     }
 
-    fun indexedPresetKeys(context: Context, prefs: SharedPreferences): Pair<List<String>, List<String>> {
+    fun indexedPresetKeys(context: Context, prefs: CorePreferences): Pair<List<String>, List<String>> {
         val sets = enabledSets(context, prefs).sortedBy { it.id }
         if (sets.isEmpty()) return emptyList<String>() to emptyList()
         val map = cachedIndex(context)
@@ -271,7 +271,7 @@ object ProjectMPresetSets {
         return allKeys to allSetIds
     }
 
-    fun reindex(context: Context, prefs: SharedPreferences): Int {
+    fun reindex(context: Context, prefs: CorePreferences): Int {
         val sets = enabledSets(context, prefs)
         val map = cachedIndex(context)
         var total = 0

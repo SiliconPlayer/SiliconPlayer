@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import android.widget.Toast
 import com.flopster101.siliconplayer.data.ARCHIVE_CACHE_MAX_AGE_DAYS_DEFAULT
 import com.flopster101.siliconplayer.data.ARCHIVE_CACHE_MAX_BYTES_DEFAULT
@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 
 internal fun clearAllAudioParametersAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     volumeDatabase: VolumeDatabase,
     onMasterVolumeDbChanged: (Float) -> Unit,
     onPluginVolumeDbChanged: (Float) -> Unit,
@@ -54,7 +54,7 @@ internal fun clearAllAudioParametersAction(
 
 internal fun clearPluginAudioParametersAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     onPluginVolumeDbChanged: (Float) -> Unit
 ) {
     clearAllDecoderPluginVolumes(prefs)
@@ -68,7 +68,7 @@ internal fun clearSongAudioParametersAction(
     volumeDatabase: VolumeDatabase,
     onSongVolumeDbChanged: (Float) -> Unit,
     onIgnoreCoreVolumeForSongChanged: (Boolean) -> Unit,
-    prefs: SharedPreferences? = null,
+    prefs: CorePreferences? = null,
     activePlaylist: StoredPlaylist? = null,
     playlistLibraryState: PlaylistLibraryState? = null,
     songPath: String? = null
@@ -92,7 +92,7 @@ internal fun clearSongAudioParametersAction(
 
 internal fun updateUrlCacheMaxTracksAction(
     value: Int,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheRoot: File,
     urlCacheMaxBytes: Long,
@@ -116,7 +116,7 @@ internal fun updateUrlCacheMaxTracksAction(
 
 internal fun updateUrlCacheMaxBytesAction(
     value: Long,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheRoot: File,
     urlCacheMaxTracks: Int,
@@ -140,7 +140,7 @@ internal fun updateUrlCacheMaxBytesAction(
 
 internal fun updateStreamingCacheMaxTracksAction(
     value: Int,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheRoot: File,
     streamingCacheMaxBytes: Long,
@@ -164,7 +164,7 @@ internal fun updateStreamingCacheMaxTracksAction(
 
 internal fun updateStreamingCacheMaxBytesAction(
     value: Long,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheRoot: File,
     streamingCacheMaxTracks: Int,
@@ -188,7 +188,7 @@ internal fun updateStreamingCacheMaxBytesAction(
 
 internal fun updateAudioFocusInterruptAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     enabled: Boolean,
     onAudioFocusInterruptChanged: (Boolean) -> Unit
 ) {
@@ -199,7 +199,7 @@ internal fun updateAudioFocusInterruptAction(
 
 internal fun updateAudioDuckingAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     enabled: Boolean,
     onAudioDuckingChanged: (Boolean) -> Unit
 ) {
@@ -209,7 +209,7 @@ internal fun updateAudioDuckingAction(
 }
 
 internal fun updateUrlCacheClearOnLaunchAction(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     enabled: Boolean,
     onUrlCacheClearOnLaunchChanged: (Boolean) -> Unit
 ) {
@@ -218,7 +218,7 @@ internal fun updateUrlCacheClearOnLaunchAction(
 }
 
 internal fun updateStreamingCacheClearOnLaunchAction(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     enabled: Boolean,
     onStreamingCacheClearOnLaunchChanged: (Boolean) -> Unit
 ) {
@@ -227,7 +227,7 @@ internal fun updateStreamingCacheClearOnLaunchAction(
 }
 
 internal fun updateArchiveCacheClearOnLaunchAction(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     enabled: Boolean,
     onArchiveCacheClearOnLaunchChanged: (Boolean) -> Unit
 ) {
@@ -237,7 +237,7 @@ internal fun updateArchiveCacheClearOnLaunchAction(
 
 internal fun updateArchiveCacheMaxMountsAction(
     value: Int,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheDir: File,
     archiveCacheMaxBytes: Long,
@@ -259,7 +259,7 @@ internal fun updateArchiveCacheMaxMountsAction(
 
 internal fun updateArchiveCacheMaxBytesAction(
     value: Long,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheDir: File,
     archiveCacheMaxMounts: Int,
@@ -281,7 +281,7 @@ internal fun updateArchiveCacheMaxBytesAction(
 
 internal fun updateArchiveCacheMaxAgeDaysAction(
     value: Int,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheDir: File,
     archiveCacheMaxMounts: Int,
@@ -320,7 +320,7 @@ internal fun clearArchiveCacheNowAction(
 
 internal fun clearUrlCacheNowAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheRoot: File,
     selectedFile: File?,
@@ -354,7 +354,7 @@ internal fun clearUrlCacheNowAction(
 
 internal fun deleteCachedSourceFilesAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     cacheRoot: File,
     selectedFile: File?,
@@ -404,7 +404,7 @@ internal fun exportCachedSourceFilesAction(
 
 internal fun clearRecentHistoryAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     onRecentFoldersChanged: (List<RecentPathEntry>) -> Unit,
     onRecentPlayedFilesChanged: (List<RecentPathEntry>) -> Unit
 ) {
@@ -424,7 +424,7 @@ internal fun clearRecentHistoryAction(
 }
 
 internal fun resetVisualizationBarsSettingsAction(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     onBarCountChanged: (Int) -> Unit,
     onBarSmoothingPercentChanged: (Int) -> Unit,
     onBarRoundnessDpChanged: (Int) -> Unit,
@@ -471,7 +471,7 @@ internal fun resetVisualizationBarsSettingsAction(
 }
 
 internal fun resetVisualizationOscilloscopeSettingsAction(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     onVisualizationOscStereoChanged: (Boolean) -> Unit
 ) {
     onVisualizationOscStereoChanged(AppDefaults.Visualization.Oscilloscope.stereo)
@@ -540,7 +540,7 @@ internal fun resetVisualizationOscilloscopeSettingsAction(
 }
 
 internal fun resetVisualizationVuSettingsAction(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     onVisualizationVuAnchorChanged: (VisualizationVuAnchor) -> Unit,
     onVisualizationVuUseThemeColorChanged: (Boolean) -> Unit,
     onVisualizationVuSmoothingPercentChanged: (Int) -> Unit,
@@ -579,7 +579,7 @@ internal fun resetVisualizationVuSettingsAction(
 }
 
 internal fun resetVisualizationChannelScopeSettingsAction(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     defaultScopeTextSizeSp: Int
 ) {
     prefs.edit()
@@ -761,7 +761,7 @@ internal fun resetVisualizationChannelScopeSettingsAction(
 }
 
 internal fun resetVisualizationProjectMSettingsAction(
-    prefs: SharedPreferences
+    prefs: CorePreferences
 ) {
     prefs.edit()
         .remove(AppPreferenceKeys.VISUALIZATION_PROJECTM_PRESET)
@@ -775,7 +775,7 @@ internal fun resetVisualizationProjectMSettingsAction(
 
 internal fun clearAllSettingsAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     defaultScopeTextSizeSp: Int,
     selectableVisualizationModes: List<VisualizationMode>,
     onThemeModeChanged: (ThemeMode) -> Unit,
@@ -1215,7 +1215,7 @@ internal fun clearAllSettingsAction(
 
 internal fun clearAllPluginSettingsAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     actions: SettingsPluginCoreActions,
     onVgmPlayChipCoreSelectionsChanged: (Map<String, Int>) -> Unit
 ) {
@@ -1403,7 +1403,7 @@ internal fun clearAllPluginSettingsAction(
 
 internal fun resetPluginSettingsAction(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     pluginName: String,
     actions: SettingsPluginCoreActions,
     onVgmPlayChipCoreSelectionsChanged: (Map<String, Int>) -> Unit

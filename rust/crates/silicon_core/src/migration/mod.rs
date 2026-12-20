@@ -65,6 +65,8 @@ pub fn run_with_db(
     library_prefs_snapshot: Option<&Map<String, Value>>,
     library_db: Option<&Path>,
 ) -> io::Result<MigrationOutcome> {
+    let _settings_lock = config::preferences::file_lock(&config_dir.join(config::SETTINGS_FILE_NAME))?;
+    let _library_lock = config::preferences::file_lock(&config_dir.join(LIBRARY_PREFS_FILE))?;
     if let Some(marker) = read_marker(config_dir)? {
         if marker
             .get("version")

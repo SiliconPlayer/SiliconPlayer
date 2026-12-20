@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import java.io.File
@@ -10,7 +10,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun AppNavigationPlaybackEffects(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     respondHeadphoneMediaButtons: Boolean,
     pauseOnHeadphoneDisconnect: Boolean,
     audioBackendPreference: AudioBackendPreference,

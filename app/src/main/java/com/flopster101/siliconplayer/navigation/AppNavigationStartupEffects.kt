@@ -1,6 +1,6 @@
 package com.flopster101.siliconplayer
 
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import com.flopster101.siliconplayer.audio.applyEffectChainToNative
@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun AppNavigationStartupEffects(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     defaultScopeTextSizeSp: Int,
     recentFoldersLimit: Int,
     recentFilesLimit: Int,

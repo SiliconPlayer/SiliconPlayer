@@ -1,14 +1,14 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal class AppNavigationPlaybackStateDelegates(
     private val context: Context,
-    private val prefs: SharedPreferences,
+    private val prefs: CorePreferences,
     private val selectedFileProvider: () -> File?,
     private val onSelectedFileChanged: (File?) -> Unit,
     private val currentPlaybackSourceIdProvider: () -> String?,

@@ -260,7 +260,7 @@ class PlaylistStoreTest {
 
     @Test
     fun `writePlaylistLibraryState and readPlaylistLibraryState preserves empty playlists`() {
-        val prefs = FakeSharedPreferences()
+        val prefs = FakePreferences()
         val originalState = PlaylistLibraryState(
             favorites = emptyList(),
             playlists = listOf(
@@ -288,7 +288,7 @@ class PlaylistStoreTest {
 
     @Test
     fun `writePlaylistLibraryState and readPlaylistLibraryState round-trips favorites and playlists with tracks`() {
-        val prefs = FakeSharedPreferences()
+        val prefs = FakePreferences()
         val originalState = PlaylistLibraryState(
             favorites = listOf(
                 PlaylistTrackEntry(
@@ -767,7 +767,7 @@ class PlaylistStoreTest {
             ),
             playlists = emptyList()
         )
-        val prefs = FakeSharedPreferences()
+        val prefs = FakePreferences()
         writePlaylistLibraryState(prefs, original)
 
         val restored = readPlaylistLibraryState(prefs)
@@ -875,7 +875,7 @@ class PlaylistStoreTest {
 
     @Test
     fun `writePlaylistLibraryState and readPlaylistLibraryState preserves folders and playlist folderId`() {
-        val prefs = FakeSharedPreferences()
+        val prefs = FakePreferences()
         val original = PlaylistLibraryState(
             folders = listOf(
                 PlaylistFolder(id = "f1", title = "VGM", parentFolderId = null, isPinned = true),
@@ -903,7 +903,7 @@ class PlaylistStoreTest {
 
     @Test
     fun `writePlaylistLibraryState and readPlaylistLibraryState preserves customArtworkUri and iconTintArgb`() {
-        val prefs = FakeSharedPreferences()
+        val prefs = FakePreferences()
         val original = PlaylistLibraryState(
             favorites = emptyList(),
             playlists = listOf(
@@ -1063,7 +1063,7 @@ class PlaylistStoreTest {
 
     @Test
     fun `playlist library state roundtrip preserves autoGenerateCover`() {
-        val prefs = FakeSharedPreferences()
+        val prefs = FakePreferences()
         val initial = PlaylistLibraryState(
             favorites = emptyList(),
             playlists = listOf(
@@ -1080,7 +1080,7 @@ class PlaylistStoreTest {
 
     @Test
     fun `playlist cover generation mode preference roundtrip and fallback`() {
-        val prefs = FakeSharedPreferences()
+        val prefs = FakePreferences()
         assertEquals(PlaylistCoverGenerationMode.AtLeastFour, readPlaylistCoverGenerationMode(prefs))
 
         savePlaylistCoverGenerationMode(prefs, PlaylistCoverGenerationMode.AtLeastOne)
@@ -1101,7 +1101,7 @@ class PlaylistStoreTest {
 
     @Test
     fun `playlist library state and duplication preserve effectChain`() {
-        val prefs = FakeSharedPreferences()
+        val prefs = FakePreferences()
         val chainJson = "{\"schemaVersion\":1,\"nodes\":[{\"id\":\"gain\",\"enabled\":true,\"params\":{\"gainDb\":-4.0}}]}"
         val initial = PlaylistLibraryState(
             favorites = emptyList(),
@@ -1126,35 +1126,35 @@ class PlaylistStoreTest {
         assertEquals(null, cleared.playlists.first { it.id == "p1" }.effectChain)
     }
 
-    private class FakeSharedPreferences : android.content.SharedPreferences {
+    private class FakePreferences : com.flopster101.siliconplayer.platform.CorePreferences {
         val map = mutableMapOf<String, Any?>()
 
-        override fun getAll(): MutableMap<String, *> = map.toMutableMap()
-        override fun getString(key: String?, defValue: String?): String? = map[key] as? String ?: defValue
+        override fun allKeys(): Set<String> = map.keys.toSet()
+        override fun getString(key: String, defValue: String?): String? = map[key] as? String ?: defValue
         @Suppress("UNCHECKED_CAST")
-        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = map[key] as? MutableSet<String> ?: defValues
-        override fun getInt(key: String?, defValue: Int): Int = map[key] as? Int ?: defValue
-        override fun getLong(key: String?, defValue: Long): Long = map[key] as? Long ?: defValue
-        override fun getFloat(key: String?, defValue: Float): Float = map[key] as? Float ?: defValue
-        override fun getBoolean(key: String?, defValue: Boolean): Boolean = map[key] as? Boolean ?: defValue
-        override fun contains(key: String?): Boolean = map.containsKey(key)
-        override fun edit(): android.content.SharedPreferences.Editor = FakeEditor(this)
-        override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
-        override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? = map[key] as? Set<String> ?: defValues
+        override fun getInt(key: String, defValue: Int): Int = map[key] as? Int ?: defValue
+        override fun getLong(key: String, defValue: Long): Long = map[key] as? Long ?: defValue
+        override fun getFloat(key: String, defValue: Float): Float = map[key] as? Float ?: defValue
+        override fun getBoolean(key: String, defValue: Boolean): Boolean = map[key] as? Boolean ?: defValue
+        override fun contains(key: String): Boolean = map.containsKey(key)
+        override fun edit(): com.flopster101.siliconplayer.platform.AppPreferences.Editor = FakeEditor(this)
+        override fun addListener(listener: com.flopster101.siliconplayer.platform.AppPreferences.OnChangeListener) {}
+        override fun removeListener(listener: com.flopster101.siliconplayer.platform.AppPreferences.OnChangeListener) {}
 
-        class FakeEditor(private val prefs: FakeSharedPreferences) : android.content.SharedPreferences.Editor {
+        class FakeEditor(private val prefs: FakePreferences) : com.flopster101.siliconplayer.platform.AppPreferences.Editor {
             private val temp = mutableMapOf<String, Any?>()
             private val removed = mutableSetOf<String>()
             private var clear = false
 
-            override fun putString(key: String?, value: String?): android.content.SharedPreferences.Editor = apply { key?.let { temp[it] = value } }
-            override fun putStringSet(key: String?, values: MutableSet<String>?): android.content.SharedPreferences.Editor = apply { key?.let { temp[it] = values } }
-            override fun putInt(key: String?, value: Int): android.content.SharedPreferences.Editor = apply { key?.let { temp[it] = value } }
-            override fun putLong(key: String?, value: Long): android.content.SharedPreferences.Editor = apply { key?.let { temp[it] = value } }
-            override fun putFloat(key: String?, value: Float): android.content.SharedPreferences.Editor = apply { key?.let { temp[it] = value } }
-            override fun putBoolean(key: String?, value: Boolean): android.content.SharedPreferences.Editor = apply { key?.let { temp[it] = value } }
-            override fun remove(key: String?): android.content.SharedPreferences.Editor = apply { key?.let { removed.add(it) } }
-            override fun clear(): android.content.SharedPreferences.Editor = apply { clear = true }
+            override fun putString(key: String, value: String?): com.flopster101.siliconplayer.platform.AppPreferences.Editor = apply { temp[key] = value }
+            override fun putStringSet(key: String, values: Set<String>?): com.flopster101.siliconplayer.platform.AppPreferences.Editor = apply { temp[key] = values }
+            override fun putInt(key: String, value: Int): com.flopster101.siliconplayer.platform.AppPreferences.Editor = apply { temp[key] = value }
+            override fun putLong(key: String, value: Long): com.flopster101.siliconplayer.platform.AppPreferences.Editor = apply { temp[key] = value }
+            override fun putFloat(key: String, value: Float): com.flopster101.siliconplayer.platform.AppPreferences.Editor = apply { temp[key] = value }
+            override fun putBoolean(key: String, value: Boolean): com.flopster101.siliconplayer.platform.AppPreferences.Editor = apply { temp[key] = value }
+            override fun remove(key: String): com.flopster101.siliconplayer.platform.AppPreferences.Editor = apply { removed.add(key) }
+            override fun clear(): com.flopster101.siliconplayer.platform.AppPreferences.Editor = apply { clear = true }
             override fun commit(): Boolean {
                 if (clear) prefs.map.clear()
                 removed.forEach { prefs.map.remove(it) }

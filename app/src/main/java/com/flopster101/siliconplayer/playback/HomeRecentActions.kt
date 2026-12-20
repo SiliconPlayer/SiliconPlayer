@@ -124,7 +124,7 @@ private fun resolveRecentPlaybackInput(
 
 internal fun applyRecentFolderAction(
     context: Context,
-    prefs: android.content.SharedPreferences,
+    prefs: com.flopster101.siliconplayer.platform.CorePreferences,
     entry: RecentPathEntry,
     action: FolderEntryAction,
     recentFolders: List<RecentPathEntry>,
@@ -170,7 +170,7 @@ internal fun applyRecentFolderAction(
 
 internal fun applyRecentSourceAction(
     context: Context,
-    prefs: android.content.SharedPreferences,
+    prefs: com.flopster101.siliconplayer.platform.CorePreferences,
     entry: RecentPathEntry,
     action: SourceEntryAction,
     recentPlayedFiles: List<RecentPathEntry>,

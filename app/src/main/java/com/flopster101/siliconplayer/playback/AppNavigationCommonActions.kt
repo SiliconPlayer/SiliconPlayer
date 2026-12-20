@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import com.flopster101.siliconplayer.playback.cycleRepeatModeWithCapabilities
 import com.flopster101.siliconplayer.playback.resolveAndMaybeApplyRepeatMode
 import com.flopster101.siliconplayer.playback.resolveSubtuneUiState
@@ -80,7 +80,7 @@ internal fun addRecentFolderAction(
     title: String?,
     limit: Int,
     onRecentFoldersChanged: (List<RecentPathEntry>) -> Unit,
-    prefs: SharedPreferences
+    prefs: CorePreferences
 ) {
     addRecentFolderEntry(
         current = current,
@@ -113,7 +113,7 @@ internal fun addRecentPlayedTrackAction(
     perSubtuneRows: Boolean = false,
     limitProvider: () -> Int,
     onRecentPlayedChanged: (List<RecentPathEntry>) -> Unit,
-    prefs: SharedPreferences
+    prefs: CorePreferences
 ) {
     val current = currentProvider()
     val limit = limitProvider()
@@ -174,7 +174,7 @@ internal fun scheduleRecentPlayedMetadataBackfillAction(
     recentPlayedProvider: () -> List<RecentPathEntry>,
     recentFilesLimitProvider: () -> Int,
     onRecentPlayedChanged: (List<RecentPathEntry>) -> Unit,
-    prefs: SharedPreferences
+    prefs: CorePreferences
 ) {
     scheduleRecentPlayedMetadataBackfillInSession(
         scope = appScope,

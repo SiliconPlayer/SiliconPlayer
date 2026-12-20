@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun AppNavigationTrackPreferenceEffects(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     selectedFile: File?,
     currentPlaybackSourceId: String?,
     currentPlaybackRequestUrl: String?,

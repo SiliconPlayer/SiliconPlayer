@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
@@ -37,82 +36,11 @@ import com.flopster101.siliconplayer.isRoundScreenCompat
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets
 import java.io.IOException
 
-class AndroidAppPreferences(val sharedPreferences: SharedPreferences) : AppPreferences {
-    private val listenerMap = mutableMapOf<AppPreferences.OnChangeListener, SharedPreferences.OnSharedPreferenceChangeListener>()
-
-    override fun getString(key: String, defValue: String?): String? = sharedPreferences.getString(key, defValue)
-    override fun getInt(key: String, defValue: Int): Int = sharedPreferences.getInt(key, defValue)
-    override fun getBoolean(key: String, defValue: Boolean): Boolean = sharedPreferences.getBoolean(key, defValue)
-    override fun getFloat(key: String, defValue: Float): Float = sharedPreferences.getFloat(key, defValue)
-    override fun getLong(key: String, defValue: Long): Long = sharedPreferences.getLong(key, defValue)
-    override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? = sharedPreferences.getStringSet(key, defValues)
-    override fun contains(key: String): Boolean = sharedPreferences.contains(key)
-    override fun allKeys(): Set<String> = sharedPreferences.all.keys
-
-    override fun edit(): AppPreferences.Editor = Editor(sharedPreferences.edit())
-
-    override fun addListener(listener: AppPreferences.OnChangeListener) {
-        synchronized(listenerMap) {
-            val spListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key != null) listener.onPreferenceChanged(this, key)
-            }
-            listenerMap[listener] = spListener
-            sharedPreferences.registerOnSharedPreferenceChangeListener(spListener)
-        }
-    }
-
-    override fun removeListener(listener: AppPreferences.OnChangeListener) {
-        synchronized(listenerMap) {
-            val spListener = listenerMap.remove(listener)
-            if (spListener != null) {
-                sharedPreferences.unregisterOnSharedPreferenceChangeListener(spListener)
-            }
-        }
-    }
-
-    private class Editor(private val editor: SharedPreferences.Editor) : AppPreferences.Editor {
-        override fun putString(key: String, value: String?): AppPreferences.Editor {
-            editor.putString(key, value)
-            return this
-        }
-        override fun putInt(key: String, value: Int): AppPreferences.Editor {
-            editor.putInt(key, value)
-            return this
-        }
-        override fun putBoolean(key: String, value: Boolean): AppPreferences.Editor {
-            editor.putBoolean(key, value)
-            return this
-        }
-        override fun putFloat(key: String, value: Float): AppPreferences.Editor {
-            editor.putFloat(key, value)
-            return this
-        }
-        override fun putLong(key: String, value: Long): AppPreferences.Editor {
-            editor.putLong(key, value)
-            return this
-        }
-        override fun putStringSet(key: String, values: Set<String>?): AppPreferences.Editor {
-            editor.putStringSet(key, values)
-            return this
-        }
-        override fun remove(key: String): AppPreferences.Editor {
-            editor.remove(key)
-            return this
-        }
-        override fun clear(): AppPreferences.Editor {
-            editor.clear()
-            return this
-        }
-        override fun apply() {
-            editor.apply()
-        }
-        override fun commit(): Boolean = editor.commit()
-    }
-}
+class AndroidAppPreferences(val corePreferences: CorePreferences) : AppPreferences by corePreferences
 
 class AndroidPreferencesProvider(private val context: Context) : PreferencesProvider {
     override fun getPreferences(name: String): AppPreferences {
-        return AndroidAppPreferences(context.getSharedPreferences(name, Context.MODE_PRIVATE))
+        return AndroidAppPreferences(context.corePreferences(name, Context.MODE_PRIVATE))
     }
 }
 
@@ -358,7 +286,7 @@ fun ProvideAndroidPlatformAdapters(
     content: @Composable () -> Unit
 ) {
     val prefs = remember(context) {
-        AndroidAppPreferences(context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE))
+        AndroidAppPreferences(context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE))
     }
     val prefsProvider = remember(context) { AndroidPreferencesProvider(context) }
     val isWatch = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH) }
@@ -383,7 +311,7 @@ fun ProvideAndroidPlatformAdapters(
     val projectMOptionsProvider = remember(context, prefs) {
         object : ProjectMOptionsProvider {
             override fun getEnabledPresetLabels(): Map<String, String> {
-                return ProjectMPresetSets.enabledSets(context, prefs.sharedPreferences)
+                return ProjectMPresetSets.enabledSets(context, prefs.corePreferences)
                     .associate { it.id to it.label }
             }
         }

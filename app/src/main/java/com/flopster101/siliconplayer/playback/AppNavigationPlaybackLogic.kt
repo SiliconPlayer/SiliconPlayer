@@ -1,7 +1,9 @@
 package com.flopster101.siliconplayer
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import java.io.File
 
 internal sealed class ResumeTarget {
@@ -264,7 +266,7 @@ internal fun resolveResumeTarget(
 
 internal fun buildSnapshotApplicationResult(
     snapshot: NativeTrackSnapshot,
-    prefs: SharedPreferences
+    prefs: CorePreferences
 ): SnapshotApplicationResult {
     val decoderName = snapshot.decoderName
     val pluginVolumeDb = decoderName?.let { readPluginVolumeForDecoder(prefs, it) }
@@ -300,7 +302,7 @@ internal fun loadTrackSnapshotForSelection(
     val decoderName = snapshot.decoderName?.trim()?.takeIf { it.isNotEmpty() } ?: readCurrentDecoderName()
     if (decoderName != null) {
         val context = NativeBridge.requireAppContext()
-        val prefs = context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         applyEffectiveDspSettingsForCoreAction(
             prefs = prefs,
             coreName = decoderName,
@@ -328,7 +330,7 @@ internal fun selectSubtuneAndReadState(
     val decoderName = snapshot.decoderName?.trim()?.takeIf { it.isNotEmpty() } ?: readCurrentDecoderName()
     if (decoderName != null) {
         val context = NativeBridge.requireAppContext()
-        val prefs = context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         applyEffectiveDspSettingsForCoreAction(
             prefs = prefs,
             coreName = decoderName,

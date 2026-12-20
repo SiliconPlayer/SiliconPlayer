@@ -61,6 +61,12 @@ object SiliconCoreBridge {
     external fun healthCheck(): String
 
     @JvmStatic
+    external fun preferencesOpen(path: String, legacy: String?): String?
+
+    @JvmStatic
+    external fun preferencesEdit(path: String, clear: Boolean, changes: String): String?
+
+    @JvmStatic
     external fun settingsLoad(configDir: String): String
 
     @JvmStatic

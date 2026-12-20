@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
@@ -47,7 +47,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun AppNavigationPlaybackDialogsSection(
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     volumeDatabase: VolumeDatabase,
     selectedFile: File?,
     lastUsedCoreName: String?,

@@ -223,7 +223,7 @@ private fun resolveRecentSmbHostDisplayLabel(
 }
 
 internal fun readRecentEntries(
-    prefs: android.content.SharedPreferences,
+    prefs: com.flopster101.siliconplayer.platform.CorePreferences,
     key: String,
     maxItems: Int,
     perSubtuneRows: Boolean = false
@@ -237,7 +237,7 @@ internal fun readRecentEntries(
 }
 
 internal fun readPinnedHomeEntries(
-    prefs: android.content.SharedPreferences,
+    prefs: com.flopster101.siliconplayer.platform.CorePreferences,
     key: String = AppPreferenceKeys.PINNED_HOME_ENTRIES,
     maxItems: Int = PINNED_HOME_ENTRIES_LIMIT
 ): List<HomePinnedEntry> {
@@ -250,7 +250,7 @@ internal fun readPinnedHomeEntries(
 }
 
 internal fun writePinnedHomeEntries(
-    prefs: android.content.SharedPreferences,
+    prefs: com.flopster101.siliconplayer.platform.CorePreferences,
     entries: List<HomePinnedEntry>,
     key: String = AppPreferenceKeys.PINNED_HOME_ENTRIES,
     maxItems: Int = PINNED_HOME_ENTRIES_LIMIT
@@ -265,7 +265,7 @@ internal fun writePinnedHomeEntries(
 
 
 internal fun writeRecentEntries(
-    prefs: android.content.SharedPreferences,
+    prefs: com.flopster101.siliconplayer.platform.CorePreferences,
     key: String,
     entries: List<RecentPathEntry>,
     maxItems: Int,

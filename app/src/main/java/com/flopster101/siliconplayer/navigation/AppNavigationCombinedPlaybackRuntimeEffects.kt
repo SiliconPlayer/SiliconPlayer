@@ -1,7 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun AppNavigationCombinedPlaybackRuntimeEffects(
     context: Context,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     appScope: CoroutineScope,
     settingsStates: AppNavigationSettingsStates,
     runtimeDelegates: AppNavigationRuntimeDelegates,

@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.usb
 
+import com.flopster101.siliconplayer.platform.corePreferences
+
 import android.app.PendingIntent
 import com.flopster101.siliconplayer.SpLog
 import android.content.BroadcastReceiver
@@ -253,7 +255,7 @@ object UacDriverCoordinator {
         }
 
     private suspend fun ensureUacReadyForPlaybackLocked(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val bitPerfectEnabled = prefs.getBoolean(AppPreferenceKeys.BIT_PERFECT_USB_AUDIO, false)
         val driverMethod = BitPerfectDriverMethod.fromStorage(prefs.getString(AppPreferenceKeys.BIT_PERFECT_DRIVER_METHOD, null))
         if (!bitPerfectEnabled || driverMethod != BitPerfectDriverMethod.DirectUac) {
@@ -330,7 +332,7 @@ object UacDriverCoordinator {
 
     fun setVolumeMode(context: Context, mode: DirectUacVolumeMode) {
         _volumeMode.value = mode
-        val prefs = context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(AppPreferenceKeys.DIRECT_UAC_VOLUME_MODE, mode.storageValue).apply()
         syncVolume(context)
     }
@@ -338,13 +340,13 @@ object UacDriverCoordinator {
     fun setManualVolume(context: Context, volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
         _manualVolume.value = clamped
-        val prefs = context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putFloat(AppPreferenceKeys.DIRECT_UAC_MANUAL_VOLUME, clamped).apply()
         syncVolume(context)
     }
 
     fun syncVolume(context: Context) {
-        val prefs = context.getSharedPreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val mode = DirectUacVolumeMode.fromStorage(prefs.getString(AppPreferenceKeys.DIRECT_UAC_VOLUME_MODE, DirectUacVolumeMode.System.storageValue))
         _volumeMode.value = mode
         val manualVol = prefs.getFloat(

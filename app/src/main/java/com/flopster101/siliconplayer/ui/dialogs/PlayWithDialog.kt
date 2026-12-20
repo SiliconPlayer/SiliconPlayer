@@ -1,7 +1,7 @@
 @file:JvmName("AndroidPlayWithDialog")
 package com.flopster101.siliconplayer.ui.dialogs
 
-import android.content.SharedPreferences
+import com.flopster101.siliconplayer.platform.CorePreferences
 import androidx.compose.runtime.Composable
 import com.flopster101.siliconplayer.platform.AndroidAppPreferences
 import java.io.File
@@ -9,7 +9,7 @@ import java.io.File
 @Composable
 internal fun PlayWithDialog(
     file: File,
-    prefs: SharedPreferences,
+    prefs: CorePreferences,
     showDontAskAgain: Boolean = false,
     onPlay: () -> Unit,
     onDismiss: () -> Unit
