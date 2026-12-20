@@ -687,6 +687,169 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_play
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackObserveAndroidEnd(
+    _env: JNIEnv,
+    _class: JClass,
+    natural: jboolean,
+    playing: jboolean,
+    suppressed: jboolean,
+    source_present: jboolean,
+    override_consumed: jboolean,
+    position: jdouble,
+    duration: jdouble,
+) -> jint {
+    silicon_core::playback::state::observe_android_end(
+        natural != 0,
+        playing != 0,
+        suppressed != 0,
+        source_present != 0,
+        override_consumed != 0,
+        position,
+        duration,
+    ) as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRearmDurationOverride(
+    _env: JNIEnv,
+    _class: JClass,
+    position: jdouble,
+    duration: jdouble,
+) -> jboolean {
+    silicon_core::playback::state::rearm_duration_override(position, duration) as jboolean
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackObserveDesktopEnd(
+    _env: JNIEnv,
+    _class: JClass,
+    natural: jboolean,
+    playing: jboolean,
+    previous_position: jdouble,
+    position: jdouble,
+    duration: jdouble,
+) -> jint {
+    silicon_core::playback::state::observe_desktop_end(
+        natural != 0,
+        playing != 0,
+        previous_position,
+        position,
+        duration,
+    ) as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackResumePosition(
+    _env: JNIEnv,
+    _class: JClass,
+    position: jdouble,
+    duration: jdouble,
+) -> jdouble {
+    silicon_core::playback::state::resume_position(position, duration).unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRestoredPlaylistMatches(
+    mut env: JNIEnv,
+    _class: JClass,
+    stored: JString,
+    entry: JString,
+    source: JString,
+) -> jboolean {
+    let stored = jstring_arg(&mut env, &stored);
+    let entry = jstring_arg(&mut env, &entry).unwrap_or_default();
+    let source = jstring_arg(&mut env, &source).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| {
+        silicon_core::playback::state::restored_playlist_matches(stored.as_deref(), &entry, &source)
+    }))
+    .unwrap_or(false) as jboolean
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSnapshotPosition(
+    _env: JNIEnv,
+    _class: JClass,
+    deferred: jdouble,
+    duration: jdouble,
+) -> jdouble {
+    silicon_core::playback::state::snapshot_position(deferred, duration)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackShuffleIndices(
+    mut env: JNIEnv,
+    _class: JClass,
+    size: jint,
+) -> jni::sys::jintArray {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let indices = silicon_core::playback::queue::shuffled_indices(size).ok()?;
+        let array = env.new_int_array(indices.len() as jint).ok()?;
+        env.set_int_array_region(&array, 0, &indices).ok()?;
+        Some(array.into_raw())
+    }))
+    .ok()
+    .flatten();
+    result.unwrap_or_else(|| {
+        let _ = env.throw_new(
+            "java/lang/IllegalStateException",
+            "Unable to shuffle playback queue",
+        );
+        std::ptr::null_mut()
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackPreviousAction(
+    _env: JNIEnv,
+    _class: JClass,
+    restart: jboolean,
+    loaded: jboolean,
+    position: jdouble,
+    previous: jboolean,
+) -> jint {
+    silicon_core::playback::state::previous_action(
+        restart != 0,
+        loaded != 0,
+        position,
+        previous != 0,
+    ) as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackEndAction(
+    mut env: JNIEnv,
+    _class: JClass,
+    mode: JString,
+) -> jint {
+    let mode = jstring_arg(&mut env, &mode);
+    silicon_core::playback::state::end_action(silicon_core::playback::from_storage(mode.as_deref()))
+        as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSubtuneTransportFlags(
+    _env: JNIEnv,
+    _class: JClass,
+    loaded: jboolean,
+    index: jint,
+    count: jint,
+    previous_subtune: jboolean,
+    next_subtune: jboolean,
+    previous_track: jboolean,
+    next_track: jboolean,
+) -> jint {
+    silicon_core::playback::state::subtune_transport_flags(
+        loaded != 0,
+        index,
+        count,
+        previous_subtune != 0,
+        next_subtune != 0,
+        previous_track != 0,
+        next_track != 0,
+    )
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playlistParseLibraryStateJson<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,

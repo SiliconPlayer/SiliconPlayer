@@ -13,7 +13,7 @@ pub fn resolve_adjacent_index(
     }
     let raw_target_index = current_index.checked_add(offset)?;
     if wrap {
-        return Some(((raw_target_index % size) + size) % size);
+        return Some(raw_target_index.rem_euclid(size));
     }
     if raw_target_index >= 0 && raw_target_index < size {
         Some(raw_target_index)
@@ -22,9 +22,32 @@ pub fn resolve_adjacent_index(
     }
 }
 
+pub fn shuffled_indices(size: i32) -> Result<Vec<i32>, getrandom::Error> {
+    let mut indices: Vec<i32> = (0..size).collect();
+    for index in (1..indices.len()).rev() {
+        let bound = index as u32 + 1;
+        let threshold = bound.wrapping_neg() % bound;
+        let mut random = getrandom::u32()?;
+        while random < threshold {
+            random = getrandom::u32()?;
+        }
+        indices.swap(index, (random % bound) as usize);
+    }
+    Ok(indices)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shuffle_keeps_every_queue_entry_once() {
+        let mut indices = shuffled_indices(100).unwrap();
+        indices.sort_unstable();
+        assert_eq!(indices, (0..100).collect::<Vec<_>>());
+        assert!(shuffled_indices(0).unwrap().is_empty());
+        assert_eq!(shuffled_indices(1).unwrap(), vec![0]);
+    }
 
     #[test]
     fn adjacent_index_matches_android_advance_math() {

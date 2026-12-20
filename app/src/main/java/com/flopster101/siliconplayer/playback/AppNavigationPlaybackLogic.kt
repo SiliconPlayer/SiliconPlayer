@@ -4,12 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.io.File
 
-internal enum class PreviousTrackAction {
-    RestartCurrent,
-    PlayPreviousTrack,
-    NoAction
-}
-
 internal sealed class ResumeTarget {
     data class LocalFile(val file: File) : ResumeTarget()
     data class SourceId(val sourceId: String) : ResumeTarget()
@@ -256,23 +250,6 @@ internal fun tryPlayAdjacentTrack(
     ) ?: return false
     onPlay(target)
     return true
-}
-
-internal fun resolvePreviousTrackAction(
-    previousRestartsAfterThreshold: Boolean,
-    hasTrackLoaded: Boolean,
-    positionSeconds: Double,
-    hasPreviousTrack: Boolean
-): PreviousTrackAction {
-    val shouldRestartCurrent = shouldRestartCurrentTrackOnPrevious(
-        previousRestartsAfterThreshold = previousRestartsAfterThreshold,
-        hasTrackLoaded = hasTrackLoaded,
-        positionSeconds = positionSeconds
-    )
-    if (shouldRestartCurrent) return PreviousTrackAction.RestartCurrent
-    if (hasPreviousTrack) return PreviousTrackAction.PlayPreviousTrack
-    if (hasTrackLoaded) return PreviousTrackAction.RestartCurrent
-    return PreviousTrackAction.NoAction
 }
 
 internal fun resolveResumeTarget(

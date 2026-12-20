@@ -56,12 +56,7 @@ private suspend fun readPlaybackPollSnapshot(
         activeSourceId != null &&
         deferredPlaybackSeek.sourceId == activeSourceId
     ) {
-        val maxDuration = nextDuration.coerceAtLeast(0.0)
-        if (maxDuration > 0.0) {
-            deferredPlaybackSeek.positionSeconds.coerceIn(0.0, maxDuration)
-        } else {
-            deferredPlaybackSeek.positionSeconds.coerceAtLeast(0.0)
-        }
+        SiliconCoreBridge.playbackSnapshotPosition(deferredPlaybackSeek.positionSeconds, nextDuration)
     } else {
         NativeBridge.getPosition()
     }
@@ -255,16 +250,11 @@ internal fun AppNavigationPlaybackPollEffects(
                     continue
                 }
                 val suppressTrackEndEvents = nowMs < suppressTrackEndEventsUntilMs
-                val durationOverrideThreshold = latestDurationOverrideSeconds.value
-                    ?.takeIf { it.isFinite() && it > 0.0 }
-                val syntheticEndPositionResetThreshold = durationOverrideThreshold
-                    ?.let { (it - 0.25).coerceAtLeast(0.0) }
-
+                val durationOverride = latestDurationOverrideSeconds.value ?: Double.NaN
                 if (
-                    durationOverrideThreshold != null &&
                     suppressedSyntheticEndSourceId != null &&
                     activeSourceId == suppressedSyntheticEndSourceId &&
-                    nextPosition <= (syntheticEndPositionResetThreshold ?: 0.0)
+                    SiliconCoreBridge.playbackRearmDurationOverride(nextPosition, durationOverride)
                 ) {
                     suppressedSyntheticEndSourceId = null
                 }
@@ -304,42 +294,28 @@ internal fun AppNavigationPlaybackPollEffects(
                     localPlaybackWatchPath = currentPath
                     onPlaybackWatchPathChanged(currentPath)
                 } else {
-                    val endedAtPlaylistDuration = durationOverrideThreshold != null &&
-                        currentPath != null &&
-                        nextIsPlaying &&
-                        !suppressTrackEndEvents &&
-                        suppressedSyntheticEndSourceId == null &&
-                        nextPosition + 0.02 >= durationOverrideThreshold
-                    if (endedAtPlaylistDuration) {
+                    val endEvent = PlaybackEndEvent.entries[
+                        SiliconCoreBridge.playbackObserveAndroidEnd(
+                            snapshot.naturalEnd, nextIsPlaying, suppressTrackEndEvents,
+                            currentPath != null, suppressedSyntheticEndSourceId != null,
+                            nextPosition, durationOverride
+                        )
+                    ]
+                    if (endEvent == PlaybackEndEvent.PlaylistDuration) {
                         suppressedSyntheticEndSourceId = currentPath
-                        val repeatMode = latestActiveRepeatModeProvider.value()
-                        when (repeatMode) {
-                            RepeatMode.None -> {
-                                val moved = onPlayAdjacentTrack(1, false, false)
-                                if (!moved) {
-                                    onStopPlaybackAndUnload()
-                                }
+                        val endAction = latestActiveRepeatModeProvider.value().endAction()
+                        when (endAction) {
+                            PlaybackEndAction.Advance, PlaybackEndAction.AdvanceWrap -> {
+                                val moved = onPlayAdjacentTrack(1, endAction == PlaybackEndAction.AdvanceWrap, false)
+                                if (!moved) onStopPlaybackAndUnload()
                             }
-                            RepeatMode.Playlist -> {
-                                val moved = onPlayAdjacentTrack(1, true, false)
-                                if (!moved) {
-                                    onStopPlaybackAndUnload()
-                                }
-                            }
-                            RepeatMode.LoopPoint -> {
-                                // For playlist-backed tracks with a duration override, LoopPoint
-                                // should still behave like the direct-file path: let the native
-                                // loop-point repeat continue instead of downgrading to a full
-                                // high-level restart at the override boundary.
-                            }
-                            else -> {
-                                onRestartCurrentTrack()
-                            }
+                            PlaybackEndAction.EngineLoop -> Unit
+                            PlaybackEndAction.Restart -> onRestartCurrentTrack()
                         }
                         continue
                     }
-                    val endedNaturally = snapshot.naturalEnd
-                    if (endedNaturally && suppressTrackEndEvents) {
+                    val endedNaturally = endEvent == PlaybackEndEvent.Natural
+                    if (endEvent == PlaybackEndEvent.Suppressed) {
                         continue
                     }
                     // Platform Dolby core: prime a gapless framework handoff
@@ -356,21 +332,19 @@ internal fun AppNavigationPlaybackPollEffects(
                         }
                     }
                     if (endedNaturally) {
-                        val repeatMode = latestActiveRepeatModeProvider.value()
-                        val moved = when (repeatMode) {
-                            RepeatMode.None -> onPlayAdjacentTrack(1, false, false)
-                            RepeatMode.Playlist -> onPlayAdjacentTrack(1, true, false)
-                            else -> false
-                        }
-                        if (moved) {
-                            continue
-                        }
-                        if (repeatMode == RepeatMode.Track || repeatMode == RepeatMode.Subtune) {
-                            onRestartCurrentTrack()
-                            continue
-                        }
-                        if (repeatMode == RepeatMode.None) {
-                            onStopPlaybackAndUnload()
+                        when (latestActiveRepeatModeProvider.value().endAction()) {
+                            PlaybackEndAction.Advance -> {
+                                if (onPlayAdjacentTrack(1, false, false)) continue
+                                onStopPlaybackAndUnload()
+                            }
+                            PlaybackEndAction.AdvanceWrap -> {
+                                if (onPlayAdjacentTrack(1, true, false)) continue
+                            }
+                            PlaybackEndAction.Restart -> {
+                                onRestartCurrentTrack()
+                                continue
+                            }
+                            PlaybackEndAction.EngineLoop -> Unit
                         }
                     }
                 }

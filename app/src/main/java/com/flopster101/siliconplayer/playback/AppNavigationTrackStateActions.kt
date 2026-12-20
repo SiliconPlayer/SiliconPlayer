@@ -440,13 +440,12 @@ private fun readSessionResumeCheckpointForSource(
         AppPreferenceKeys.SESSION_RESUME_DURATION_SECONDS,
         0f
     ).toDouble()
-    if (durationSeconds <= 0.0) return null
     val rawPositionSeconds = prefs.getFloat(
         AppPreferenceKeys.SESSION_RESUME_POSITION_SECONDS,
         0f
     ).toDouble()
-    if (rawPositionSeconds > durationSeconds + RESUME_POSITION_DURATION_EPSILON_SECONDS) return null
-    val positionSeconds = rawPositionSeconds.coerceIn(0.0, durationSeconds)
+    val positionSeconds = SiliconCoreBridge.playbackResumePosition(rawPositionSeconds, durationSeconds)
+    if (positionSeconds.isNaN()) return null
     val repeatCapabilitiesFlags = prefs.getInt(
         AppPreferenceKeys.SESSION_RESUME_REPEAT_CAPABILITIES,
         REPEAT_CAP_ALL
@@ -480,9 +479,7 @@ private fun readSessionResumePlaylistContextForSource(
         ?: return null
     val entry = playlist.entries.firstOrNull { it.id == entryId } ?: return null
     val storedSourceId = prefs.getString(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_SOURCE_ID, null)
-    val matchesRestoreTarget =
-        samePath(storedSourceId, sourceId) ||
-            samePath(entry.source, sourceId)
+    val matchesRestoreTarget = SiliconCoreBridge.playbackRestoredPlaylistMatches(storedSourceId, entry.source, sourceId)
     if (!matchesRestoreTarget) return null
     return SessionResumePlaylistContext(
         playlist = playlist,
@@ -493,5 +490,3 @@ private fun readSessionResumePlaylistContextForSource(
         )
     )
 }
-
-private const val RESUME_POSITION_DURATION_EPSILON_SECONDS = 0.05

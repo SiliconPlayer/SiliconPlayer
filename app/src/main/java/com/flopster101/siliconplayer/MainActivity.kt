@@ -766,23 +766,12 @@ internal fun playAdjacentBrowserFileFromAnchor(
         samePath(file.absolutePath, normalizedAnchorPath)
     }
     if (currentIndex !in browserContinuationFiles.indices) return false
-    val rawTargetIndex = currentIndex + offset
     val shouldWrap = wrapOverride ?: playlistWrapNavigation
-    val targetIndex = if (shouldWrap) {
-        val wrappedIndex =
-            ((rawTargetIndex % browserContinuationFiles.size) + browserContinuationFiles.size) % browserContinuationFiles.size
-        if (wrappedIndex != rawTargetIndex && notifyWrap) {
-            val message = if (offset < 0) {
-                "Wrapped to last track"
-            } else {
-                "Wrapped to first track"
-            }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        }
-        wrappedIndex
-    } else {
-        if (rawTargetIndex !in browserContinuationFiles.indices) return false
-        rawTargetIndex
+    val targetIndex = resolveAdjacentIndex(currentIndex, offset, browserContinuationFiles.size, shouldWrap)
+        ?: return false
+    if (shouldWrap && targetIndex != currentIndex + offset && notifyWrap) {
+        val message = if (offset < 0) "Wrapped to last track" else "Wrapped to first track"
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
     val targetFile = browserContinuationFiles.getOrNull(targetIndex) ?: return false
     if (isSupportedPlaylistFile(targetFile)) {
@@ -1165,7 +1154,7 @@ private fun createLibraryActionHandlers(
             }
         },
         onShuffle = { tracks, title ->
-            val entries = tracks.map { it.toPlaylistTrackEntry() }.shuffled()
+            val entries = tracks.map { it.toPlaylistTrackEntry() }.shuffledPlaybackQueue()
             entries.firstOrNull()?.let { firstEntry ->
                 openQueue(
                     firstEntry,
@@ -4053,7 +4042,7 @@ private fun AppNavigation(
                     }
                 },
                 onShuffleStoredPlaylist = { playlist ->
-                    val shuffledEntries = playlist.entries.shuffled()
+                    val shuffledEntries = playlist.entries.shuffledPlaybackQueue()
                     val shuffledPlaylist = playlist.copy(entries = shuffledEntries)
                     activePlaylist = shuffledPlaylist
                     activePlaylistEntryId = shuffledPlaylist.entries.firstOrNull()?.id
@@ -4091,7 +4080,7 @@ private fun AppNavigation(
                     }
                 },
                 onShuffleFavoritePlaylist = {
-                    val shuffledEntries = sortedFavoriteEntries.shuffled()
+                    val shuffledEntries = sortedFavoriteEntries.shuffledPlaybackQueue()
                     val shuffledPlaylist = buildFavoritesPlaybackPlaylist(shuffledEntries)
                     activePlaylist = shuffledPlaylist
                     activePlaylistEntryId = shuffledPlaylist.entries.firstOrNull()?.id

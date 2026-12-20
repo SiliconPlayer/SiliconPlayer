@@ -150,6 +150,36 @@ object SiliconCoreBridge {
     external fun playbackNowPlayingText(title: String, album: String, count: Int, subtune: String): String
 
     @JvmStatic
+    external fun playbackObserveAndroidEnd(natural: Boolean, playing: Boolean, suppressed: Boolean, sourcePresent: Boolean, overrideConsumed: Boolean, position: Double, duration: Double): Int
+
+    @JvmStatic
+    external fun playbackRearmDurationOverride(position: Double, duration: Double): Boolean
+
+    @JvmStatic
+    external fun playbackObserveDesktopEnd(natural: Boolean, playing: Boolean, previousPosition: Double, position: Double, duration: Double): Int
+
+    @JvmStatic
+    external fun playbackResumePosition(position: Double, duration: Double): Double
+
+    @JvmStatic
+    external fun playbackRestoredPlaylistMatches(stored: String?, entry: String, source: String): Boolean
+
+    @JvmStatic
+    external fun playbackSnapshotPosition(deferred: Double, duration: Double): Double
+
+    @JvmStatic
+    external fun playbackShuffleIndices(size: Int): IntArray
+
+    @JvmStatic
+    external fun playbackPreviousAction(restart: Boolean, loaded: Boolean, position: Double, previous: Boolean): Int
+
+    @JvmStatic
+    external fun playbackEndAction(mode: String): Int
+
+    @JvmStatic
+    external fun playbackSubtuneTransportFlags(loaded: Boolean, index: Int, count: Int, previousSubtune: Boolean, nextSubtune: Boolean, previousTrack: Boolean, nextTrack: Boolean): Int
+
+    @JvmStatic
     external fun playlistParseLibraryStateJson(raw: String?): String
 
     @JvmStatic

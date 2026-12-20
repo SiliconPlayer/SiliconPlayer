@@ -44,6 +44,23 @@ class RepeatModeParityTest {
     }
 
     @Test
+    fun playbackQueueAndEndEventsUseRustDecisions() {
+        val queue = (0 until 50).toList()
+        assertEquals(queue, queue.shuffledPlaybackQueue().sorted())
+        assertEquals(PreviousTrackAction.RestartCurrent, resolvePreviousTrackAction(true, true, 3.1, true))
+        assertEquals(PreviousTrackAction.PlayPreviousTrack, resolvePreviousTrackAction(true, true, 3.0, true))
+        assertEquals(PlaybackEndAction.AdvanceWrap, RepeatMode.Playlist.endAction())
+        assertEquals(
+            PlaybackEndEvent.Suppressed,
+            PlaybackEndEvent.entries[SiliconCoreBridge.playbackObserveAndroidEnd(true, true, true, true, false, 10.0, 10.0)]
+        )
+        assertEquals(
+            PlaybackEndEvent.PlaylistDuration,
+            PlaybackEndEvent.entries[SiliconCoreBridge.playbackObserveDesktopEnd(false, true, 9.9, 10.0, 10.0)]
+        )
+    }
+
+    @Test
     fun cycleOrderMatchesAndroid() {
         assertEquals(
             RepeatMode.Track,

@@ -275,18 +275,12 @@ internal fun buildAppNavigationPlaybackNavigationActions(
         val selectedFile = selectedFileProvider()
         if (usesSelfContainedPlaylistQueue && !entries.isNullOrEmpty() && !entryId.isNullOrBlank()) {
             val index = entries.indexOfFirst { it.id == entryId }
-            val size = entries.size
-            val next = if (index >= 0) {
-                if (wrap) entries[(index + 1) % size] else entries.getOrNull(index + 1)
-            } else null
+            val next = resolveAdjacentIndex(index, 1, entries.size, wrap)?.let(entries::get)
             next?.source?.let { src -> File(src).takeIf { it.isFile }?.absolutePath }
         } else {
             val index = currentTrackIndexForList(selectedFile, visiblePlayableFiles)
-            val size = visiblePlayableFiles.size
-            if (index >= 0 && size > 0) {
-                val target = if (wrap) visiblePlayableFiles[(index + 1) % size] else visiblePlayableFiles.getOrNull(index + 1)
-                target?.absolutePath
-            } else null
+            resolveAdjacentIndex(index, 1, visiblePlayableFiles.size, wrap)
+                ?.let { visiblePlayableFiles[it].absolutePath }
         }
     }
 

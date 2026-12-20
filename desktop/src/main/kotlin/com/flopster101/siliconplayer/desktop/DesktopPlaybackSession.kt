@@ -15,6 +15,10 @@ import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.GmeOptionKeys
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.RepeatMode
+import com.flopster101.siliconplayer.PlaybackEndAction
+import com.flopster101.siliconplayer.PlaybackEndEvent
+import com.flopster101.siliconplayer.SiliconCoreBridge
+import com.flopster101.siliconplayer.endAction
 import com.flopster101.siliconplayer.readNativeTrackSnapshot
 import com.flopster101.siliconplayer.SidPlayFpOptionKeys
 import com.flopster101.siliconplayer.SubtuneEntry
@@ -624,24 +628,23 @@ class DesktopPlaybackSession(
                     NativeBridge.consumeDecoderFallbackEvent()?.let { (unavailable, fallback) ->
                         onDecoderFallback?.invoke(unavailable, fallback)
                     }
-                    // Crossing the entry length counts as a natural end. Edge-triggered
-                    // on the previous tick so a stale read after the end handling
-                    // (seek back, advance, stop) can never refire it.
-                    val overrideEnd = playlistDurationOverrideSeconds
-                        ?.takeIf { it.isFinite() && it > 0.0 }
-                    val overrideEndReached = overrideEnd != null && playing &&
-                        lastTickPositionSeconds < overrideEnd && pos >= overrideEnd
+                    val endEvent = PlaybackEndEvent.entries[
+                        SiliconCoreBridge.playbackObserveDesktopEnd(
+                            NativeBridge.consumeNaturalEndEvent(), playing,
+                            lastTickPositionSeconds, pos, playlistDurationOverrideSeconds ?: Double.NaN
+                        )
+                    ]
                     lastTickPositionSeconds = pos
-                    if (NativeBridge.consumeNaturalEndEvent() || overrideEndReached) {
-                        when (repeatMode) {
-                            RepeatMode.Track, RepeatMode.Subtune -> {
+                    if (endEvent != PlaybackEndEvent.None) {
+                        val endAction = repeatMode.endAction()
+                        when (endAction) {
+                            PlaybackEndAction.Restart -> {
                                 seekTo(0.0)
                                 play()
                             }
-                            // LoopPoint is engine-handled; Playlist/None advance the queue.
-                            RepeatMode.LoopPoint -> Unit
-                            else -> {
-                                val advanced = onAdvanceQueue?.invoke(repeatMode == RepeatMode.Playlist) ?: false
+                            PlaybackEndAction.EngineLoop -> Unit
+                            PlaybackEndAction.Advance, PlaybackEndAction.AdvanceWrap -> {
+                                val advanced = onAdvanceQueue?.invoke(endAction == PlaybackEndAction.AdvanceWrap) ?: false
                                 if (!advanced) {
                                     stop()
                                 }

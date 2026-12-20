@@ -168,14 +168,14 @@ internal fun MiniPlayerBar(
     val artworkCornerRatio = artworkCornerRadiusDp.coerceIn(0, 48) / 48f
     val miniArtworkSize = 46.dp
     val artworkCornerRadius = miniArtworkSize * (0.5f * artworkCornerRatio)
-    val useSubtuneTransport = subtuneCount > 1
-    val hasSubtuneBefore = useSubtuneTransport && currentSubtuneIndex > 0 && canPreviousSubtune
-    val hasSubtuneAfter = useSubtuneTransport && currentSubtuneIndex < (subtuneCount - 1) && canNextSubtune
-    val restartCurrentBeforePrevious = useSubtuneTransport && shouldRestartCurrentTrackOnPrevious(
-        previousRestartsAfterThreshold = previousRestartsAfterThreshold,
-        hasTrackLoaded = hasTrack,
-        positionSeconds = positionSeconds
+    val subtuneTransport = SubtuneTransportState(
+        hasTrack, currentSubtuneIndex, subtuneCount, canPreviousSubtune, canNextSubtune,
+        canPreviousTrack, canNextTrack, previousRestartsAfterThreshold
     )
+    val useSubtuneTransport = subtuneTransport.useSubtuneTransport
+    val hasSubtuneBefore = subtuneTransport.hasSubtuneBefore
+    val hasSubtuneAfter = subtuneTransport.hasSubtuneAfter
+    val restartCurrentBeforePrevious = subtuneTransport.previousWantsRestart(positionSeconds)
     val previousTransportTapAction: () -> Unit = when {
         restartCurrentBeforePrevious -> onPreviousTrack
         hasSubtuneBefore -> onPreviousSubtune

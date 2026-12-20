@@ -17,14 +17,8 @@ internal fun resolveNextRemoteSourceIdForPreload(
         samePath(sourceId, activeSourceId)
     }
     if (currentIndex < 0) return null
-    val rawTargetIndex = currentIndex + 1
-    val targetIndex = if (playlistWrapNavigation) {
-        ((rawTargetIndex % visiblePlayableSourceIds.size) + visiblePlayableSourceIds.size) %
-            visiblePlayableSourceIds.size
-    } else {
-        if (rawTargetIndex !in visiblePlayableSourceIds.indices) return null
-        rawTargetIndex
-    }
+    val targetIndex = resolveAdjacentIndex(currentIndex, 1, visiblePlayableSourceIds.size, playlistWrapNavigation)
+        ?: return null
     if (targetIndex == currentIndex) return null
     return visiblePlayableSourceIds.getOrNull(targetIndex)
 }

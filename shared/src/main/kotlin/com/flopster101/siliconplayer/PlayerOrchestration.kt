@@ -74,9 +74,7 @@ internal fun adjacentTrackForOffset(
     offset: Int
 ): File? {
     val index = currentTrackIndexForList(selectedFile, visiblePlayableFiles)
-    if (index < 0) return null
-    val targetIndex = index + offset
-    if (targetIndex !in visiblePlayableFiles.indices) return null
+    val targetIndex = resolveAdjacentIndex(index, offset, visiblePlayableFiles.size, false) ?: return null
     return visiblePlayableFiles[targetIndex]
 }
 
@@ -85,10 +83,47 @@ internal fun shouldRestartCurrentTrackOnPrevious(
     hasTrackLoaded: Boolean,
     positionSeconds: Double
 ): Boolean {
-    return previousRestartsAfterThreshold &&
-        hasTrackLoaded &&
-        positionSeconds > PREVIOUS_RESTART_THRESHOLD_SECONDS
+    return SiliconCoreBridge.playbackPreviousAction(
+        previousRestartsAfterThreshold, hasTrackLoaded, positionSeconds, true
+    ) == PreviousTrackAction.RestartCurrent.ordinal
 }
+
+internal fun <T> List<T>.shuffledPlaybackQueue(): List<T> =
+    SiliconCoreBridge.playbackShuffleIndices(size).map { this[it] }
+
+internal enum class PreviousTrackAction {
+    RestartCurrent,
+    PlayPreviousTrack,
+    NoAction
+}
+
+internal fun resolvePreviousTrackAction(
+    previousRestartsAfterThreshold: Boolean,
+    hasTrackLoaded: Boolean,
+    positionSeconds: Double,
+    hasPreviousTrack: Boolean
+): PreviousTrackAction = PreviousTrackAction.entries[
+    SiliconCoreBridge.playbackPreviousAction(
+        previousRestartsAfterThreshold, hasTrackLoaded, positionSeconds, hasPreviousTrack
+    )
+]
+
+internal enum class PlaybackEndEvent {
+    None,
+    Natural,
+    PlaylistDuration,
+    Suppressed
+}
+
+internal enum class PlaybackEndAction {
+    Advance,
+    AdvanceWrap,
+    Restart,
+    EngineLoop
+}
+
+internal fun RepeatMode.endAction(): PlaybackEndAction =
+    PlaybackEndAction.entries[SiliconCoreBridge.playbackEndAction(storageValue)]
 
 // Single definition of the prev/next transport decision: multi-subtune
 // selections step through subtunes, plain tracks step through the queue.
@@ -102,15 +137,15 @@ internal data class SubtuneTransportState(
     val canNextTrack: Boolean = false,
     val previousRestartsAfterThreshold: Boolean = true
 ) {
-    val useSubtuneTransport: Boolean get() = subtuneCount > 1
-    val hasSubtuneBefore: Boolean
-        get() = useSubtuneTransport && currentSubtuneIndex > 0 && canPreviousSubtune
-    val hasSubtuneAfter: Boolean
-        get() = useSubtuneTransport && currentSubtuneIndex < subtuneCount - 1 && canNextSubtune
-    val previousEnabled: Boolean
-        get() = if (useSubtuneTransport) hasTrack else hasTrack && canPreviousTrack
-    val nextEnabled: Boolean
-        get() = if (useSubtuneTransport) hasTrack else hasTrack && canNextTrack
+    private val transportFlags = SiliconCoreBridge.playbackSubtuneTransportFlags(
+        hasTrack, currentSubtuneIndex, subtuneCount, canPreviousSubtune, canNextSubtune,
+        canPreviousTrack, canNextTrack
+    )
+    val useSubtuneTransport: Boolean get() = transportFlags and 1 != 0
+    val hasSubtuneBefore: Boolean get() = transportFlags and 2 != 0
+    val hasSubtuneAfter: Boolean get() = transportFlags and 4 != 0
+    val previousEnabled: Boolean get() = transportFlags and 8 != 0
+    val nextEnabled: Boolean get() = transportFlags and 16 != 0
     fun previousWantsRestart(positionSeconds: Double): Boolean {
         return useSubtuneTransport && shouldRestartCurrentTrackOnPrevious(
             previousRestartsAfterThreshold = previousRestartsAfterThreshold,

@@ -190,6 +190,7 @@ import com.flopster101.siliconplayer.playlistContainsTrack
 import com.flopster101.siliconplayer.samePath
 import com.flopster101.siliconplayer.sameRecentTrack
 import com.flopster101.siliconplayer.shouldRestartCurrentTrackOnPrevious
+import com.flopster101.siliconplayer.shuffledPlaybackQueue
 import com.flopster101.siliconplayer.toPlaylistTrackEntry
 import com.flopster101.siliconplayer.readPinnedHomeEntries
 import com.flopster101.siliconplayer.readPluginVolumeForDecoder
@@ -1458,11 +1459,8 @@ fun main(args: Array<String>) = application {
                 // Skip entries with no local file, continuing in the same direction.
                 val step = if (offset < 0) -1 else 1
                 for (probe in 0 until entries.size) {
-                    val targetIndex = if (shouldWrap) {
-                        (((firstTarget + probe * step) % entries.size) + entries.size) % entries.size
-                    } else {
-                        firstTarget + probe * step
-                    }
+                    val targetIndex = resolveAdjacentIndex(firstTarget, probe * step, entries.size, shouldWrap)
+                        ?: continue
                     val target = entries.getOrNull(targetIndex) ?: continue
                     val queue = activePlaylist ?: playlist
                     if (openQueueEntry(queue, target, activePlaylistShuffleActive)) return true
@@ -1981,7 +1979,7 @@ fun main(args: Array<String>) = application {
                                 activePlaylistShuffleActive = true
                                 activePlaylist = playlist.copy(
                                     entries = listOf(entry) +
-                                        playlist.entries.filter { it.id != entry.id }.shuffled()
+                                        playlist.entries.filter { it.id != entry.id }.shuffledPlaybackQueue()
                                 )
                             }
                         }
@@ -2013,7 +2011,7 @@ fun main(args: Array<String>) = application {
                                 activePlaylistShuffleActive = true
                                 activePlaylist = restored.first.copy(
                                     entries = listOf(restored.second) +
-                                        restored.first.entries.filter { it.id != restored.second.id }.shuffled()
+                                        restored.first.entries.filter { it.id != restored.second.id }.shuffledPlaybackQueue()
                                 )
                             }
                         }
@@ -2914,7 +2912,7 @@ fun main(args: Array<String>) = application {
                                             onShuffleLibraryTracks = { tracks, title ->
                                                 val queue = StoredPlaylist(
                                                     title = title.ifBlank { "Library" },
-                                                    entries = tracks.map { it.toPlaylistTrackEntry() }.shuffled()
+                                                    entries = tracks.map { it.toPlaylistTrackEntry() }.shuffledPlaybackQueue()
                                                 )
                                                 queue.entries.firstOrNull()?.let { entry ->
                                                     openQueueEntry(queue, entry, true)
@@ -2960,7 +2958,7 @@ fun main(args: Array<String>) = application {
                                                 }
                                             },
                                             onShuffleStoredPlaylist = { playlist ->
-                                                val shuffledPlaylist = playlist.copy(entries = playlist.entries.shuffled())
+                                                val shuffledPlaylist = playlist.copy(entries = playlist.entries.shuffledPlaybackQueue())
                                                 shuffledPlaylist.entries.firstOrNull()?.let { entry ->
                                                     openQueueEntry(shuffledPlaylist, entry, true)
                                                 }
@@ -2976,7 +2974,7 @@ fun main(args: Array<String>) = application {
                                             },
                                             onShuffleFavoritePlaylist = {
                                                 val queue = favoritesAsStoredPlaylist(
-                                                    playlistLibraryState.favorites.shuffled()
+                                                    playlistLibraryState.favorites.shuffledPlaybackQueue()
                                                 )
                                                 queue.entries.firstOrNull()?.let { entry ->
                                                     openQueueEntry(queue, entry, true)

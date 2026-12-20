@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 base64 = "0.22"
+getrandom = "0.4"
 libc = "0.2"
 libloading = "0.8"
 quick-xml = "0.37"
