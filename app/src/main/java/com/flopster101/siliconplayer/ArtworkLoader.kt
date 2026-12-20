@@ -10,8 +10,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 
 private const val ARTWORK_MEMORY_CACHE_MAX_KB = 24 * 1024
@@ -276,7 +274,7 @@ private fun loadFolderArtworkFromSmb(
 private fun loadBitmapFromHttpUrl(url: String): Bitmap? {
     val requestSpec = resolveCredentialedHttpSpec(url) ?: return null
     val requestUrl = buildHttpRequestUri(requestSpec)
-    val connection = (URL(requestUrl).openConnection() as? HttpURLConnection) ?: return null
+    val connection = NativeHttpConnection(requestUrl)
     return try {
         connection.connectTimeout = 8_000
         connection.readTimeout = 10_000

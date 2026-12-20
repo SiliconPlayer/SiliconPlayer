@@ -6,15 +6,12 @@ import com.flopster101.siliconplayer.data.sha1Hex
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
 // Same cap as an archive entry, so one bad URL cannot fill storage.
 private const val MAX_REMOTE_SOURCE_BYTES = 256_000_000L
@@ -38,14 +35,7 @@ internal suspend fun downloadRemoteUrlToCache(
         ?: requestUrl
     val cacheRoot = File(context.cacheDir, REMOTE_SOURCE_CACHE_DIR)
     var target = remoteCacheFileForSource(cacheRoot, url)
-    var activeConnection: HttpURLConnection? = null
-    var activeInput: BufferedInputStream? = null
-    var activeOutput: FileOutputStream? = null
-    val cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
-        runCatching { activeInput?.close() }
-        runCatching { activeOutput?.close() }
-        runCatching { activeConnection?.disconnect() }
-    }
+    var cancellationHandle: kotlinx.coroutines.DisposableHandle? = null
 
     suspend fun emitStatus(state: RemoteLoadUiState) {
         withContext(Dispatchers.Main.immediate) {
@@ -72,69 +62,31 @@ internal suspend fun downloadRemoteUrlToCache(
         )
     )
 
-    suspend fun openWithRedirects(initialUrl: String, maxRedirects: Int = 6): Pair<HttpURLConnection?, String?> {
-        var currentUrl = initialUrl
-        repeat(maxRedirects + 1) { hop ->
-            kotlin.coroutines.coroutineContext.ensureActive()
-            val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                instanceFollowRedirects = false
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "SiliconPlayer/1.0 (Android)")
-                setRequestProperty("Accept", "*/*")
-                setRequestProperty("Connection", "close")
-                setRequestProperty("Icy-MetaData", "1")
-                resolveCredentialedHttpSpec(currentUrl, initialUrl)?.let { spec ->
-                    httpBasicAuthorizationHeader(
-                        username = spec.username,
-                        password = spec.password
-                    )?.let { header ->
-                        setRequestProperty("Authorization", header)
-                    }
-                }
-            }
-            activeConnection = connection
-            val responseCode = connection.responseCode
-            if (responseCode in 300..399) {
-                val location = connection.getHeaderField("Location")
-                SpLog.d("UrlSource",
-                    "Redirect hop=$hop code=$responseCode from=${sanitizeHttpUrlForLog(currentUrl)} to=${location ?: "<missing>"}"
-                )
-                connection.disconnect()
-                if (activeConnection === connection) {
-                    activeConnection = null
-                }
-                if (location.isNullOrBlank()) {
-                    return Pair(null, "Redirect missing Location header (HTTP $responseCode)")
-                }
-                val nextUrl = URL(URL(currentUrl), location)
-                // A file: or jar: hop would read a local file into the cache.
-                if (nextUrl.protocol !in HTTP_REDIRECT_PROTOCOLS) {
-                    return Pair(null, "Refused redirect to ${nextUrl.protocol}")
-                }
-                currentUrl = nextUrl.toString()
-                return@repeat
-            }
-            SpLog.d("UrlSource",
-                "HTTP response code=$responseCode finalUrl=${sanitizeHttpUrlForLog(currentUrl)}"
-            )
-            if (responseCode !in 200..299) {
-                connection.disconnect()
-                if (activeConnection === connection) {
-                    activeConnection = null
-                }
-                return Pair(null, "HTTP $responseCode")
-            }
-            return Pair(connection, null)
+    suspend fun openConnection(): Pair<NativeHttpConnection?, String?> {
+        val connection = NativeHttpConnection(effectiveRequestUrl).apply {
+            useStoredCredentials = true
+            setRequestProperty("User-Agent", "SiliconPlayer/1.0 (Android)")
+            setRequestProperty("Accept", "*/*")
+            setRequestProperty("Connection", "close")
+            setRequestProperty("Icy-MetaData", "1")
         }
-        SpLog.e("UrlSource", "Too many redirects for URL: ${sanitizeHttpUrlForLog(initialUrl)}")
-        return Pair(null, "Too many redirects")
+        cancellationHandle = connection.cancelOnCancellation()
+        return try {
+            val status = connection.responseCode
+            if (status in 200..299) Pair(connection, null)
+            else {
+                connection.disconnect()
+                Pair(null, "HTTP $status")
+            }
+        } catch (error: Throwable) {
+            connection.disconnect()
+            throw error
+        }
     }
 
-    var connection: HttpURLConnection? = null
+    var connection: NativeHttpConnection? = null
     return@withContext try {
-        val (openedConnection, openError) = openWithRedirects(effectiveRequestUrl)
+        val (openedConnection, openError) = openConnection()
         connection = openedConnection
         if (connection == null) {
             SpLog.e("UrlSource",
@@ -195,9 +147,7 @@ internal suspend fun downloadRemoteUrlToCache(
 
             publishDownloadStatus(force = true)
             BufferedInputStream(connection.inputStream).use { input ->
-                activeInput = input
                 FileOutputStream(temp).use { output ->
-                    activeOutput = output
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
                         kotlin.coroutines.coroutineContext.ensureActive()
@@ -220,9 +170,7 @@ internal suspend fun downloadRemoteUrlToCache(
                     }
                     output.flush()
                 }
-                activeOutput = null
             }
-            activeInput = null
             publishDownloadStatus(force = true)
             SpLog.d("UrlSource",
                 "Download complete bytes=$totalBytes expected=$expectedBytes temp=${temp.absolutePath}"
@@ -267,10 +215,7 @@ internal suspend fun downloadRemoteUrlToCache(
         )
     } finally {
         cancellationHandle?.dispose()
-        activeInput = null
-        activeOutput = null
         connection?.disconnect()
-        activeConnection = null
         if (temp.exists() && (target.length() <= 0L)) {
             temp.delete()
         }

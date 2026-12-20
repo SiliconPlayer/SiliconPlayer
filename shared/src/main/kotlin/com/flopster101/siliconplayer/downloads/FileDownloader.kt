@@ -1,10 +1,10 @@
 package com.flopster101.siliconplayer.downloads
 
+import com.flopster101.siliconplayer.NativeHttpConnection
+
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,18 +25,20 @@ suspend fun downloadFileTo(
     destFile: File,
     onProgress: (DownloadProgress) -> Unit = {}
 ): Result<File> = withContext(Dispatchers.IO) {
-    var connection: HttpURLConnection? = null
+    var connection: NativeHttpConnection? = null
+    var cancellation: kotlinx.coroutines.DisposableHandle? = null
     val tempFile = File(destFile.parentFile, "${destFile.name}.part")
     try {
         destFile.parentFile?.mkdirs()
         if (tempFile.exists()) tempFile.delete()
 
-        connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        connection = NativeHttpConnection(url).apply {
             connectTimeout = 15_000
             readTimeout = 60_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "SiliconPlayer")
         }
+        cancellation = connection.cancelOnCancellation()
         connection.connect()
         if (connection.responseCode !in 200..299) {
             return@withContext Result.failure(RuntimeException("HTTP ${connection.responseCode}"))
@@ -71,5 +73,8 @@ suspend fun downloadFileTo(
         runCatching { connection?.disconnect() }
         runCatching { tempFile.delete() }
         Result.failure(error)
+    } finally {
+        cancellation?.dispose()
+        connection?.disconnect()
     }
 }

@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.desktop
 
+import com.flopster101.siliconplayer.NativeHttpConnection
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.flopster101.siliconplayer.CacheExportResult
@@ -18,12 +20,10 @@ import com.flopster101.siliconplayer.SmbRemoteExportRequest
 import com.flopster101.siliconplayer.SmbProgressiveRandomAccessTransport
 import com.flopster101.siliconplayer.inputStream
 import com.flopster101.siliconplayer.SmbSourceSpec
-import com.flopster101.siliconplayer.HTTP_REDIRECT_PROTOCOLS
 import com.flopster101.siliconplayer.buildHttpRequestUri
 import com.flopster101.siliconplayer.data.findExistingCachedFileForSource
 import com.flopster101.siliconplayer.data.sha1Hex
 import com.flopster101.siliconplayer.filenameFromContentDisposition
-import com.flopster101.siliconplayer.httpBasicAuthorizationHeader
 import com.flopster101.siliconplayer.platform.RemoteSourceExportSupport
 import com.flopster101.siliconplayer.remoteFilenameHintForUrl
 import com.flopster101.siliconplayer.resolveCredentialedHttpSpec
@@ -34,8 +34,6 @@ import com.flopster101.siliconplayer.stripUrlFragment
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -225,7 +223,8 @@ private class DesktopRemoteSourceExportSupport(
         val safeLeaf = remoteFilenameHintForUrl(sourceId) ?: "remote"
         var target = File(cacheRoot, "${sha1Hex(sourceId)}_$safeLeaf")
         var temp = File(target.absolutePath + ".part")
-        var connection: HttpURLConnection? = null
+        var connection: NativeHttpConnection? = null
+        var cancellation: kotlinx.coroutines.DisposableHandle? = null
 
         emitRemoteStatus(
             onStatus = onStatus,
@@ -237,13 +236,17 @@ private class DesktopRemoteSourceExportSupport(
         )
 
         try {
-            val opened = openHttpConnectionWithRedirects(effectiveRequestUrl, sourceId, requestUrl)
-            connection = opened.first
-            if (connection == null) {
-                return RemoteDownloadResult(
-                    file = null,
-                    errorMessage = opened.second ?: "Connection failed"
-                )
+            connection = NativeHttpConnection(effectiveRequestUrl).apply {
+                useStoredCredentials = true
+                setRequestProperty("User-Agent", "SiliconPlayer/1.0 (Desktop)")
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Connection", "close")
+                setRequestProperty("Icy-MetaData", "1")
+            }
+            cancellation = connection.cancelOnCancellation()
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                return RemoteDownloadResult(file = null, errorMessage = "HTTP $status")
             }
             val contentDispositionName = filenameFromContentDisposition(
                 connection.getHeaderField("Content-Disposition")
@@ -345,61 +348,12 @@ private class DesktopRemoteSourceExportSupport(
                 errorMessage = "${t::class.java.simpleName}: ${t.message ?: "unknown error"}"
             )
         } finally {
+            cancellation?.dispose()
             connection?.disconnect()
             if (temp.exists() && target.length() <= 0L) {
                 temp.delete()
             }
         }
-    }
-
-    private suspend fun openHttpConnectionWithRedirects(
-        initialUrl: String,
-        sourceId: String,
-        credentialHint: String,
-        maxRedirects: Int = 6
-    ): Pair<HttpURLConnection?, String?> {
-        var currentUrl = initialUrl
-        repeat(maxRedirects + 1) {
-            currentCoroutineContext().ensureActive()
-            val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                instanceFollowRedirects = false
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "SiliconPlayer/1.0 (Desktop)")
-                setRequestProperty("Accept", "*/*")
-                setRequestProperty("Connection", "close")
-                setRequestProperty("Icy-MetaData", "1")
-                resolveCredentialedHttpSpec(currentUrl, credentialHint)?.let { spec ->
-                    httpBasicAuthorizationHeader(
-                        username = spec.username,
-                        password = spec.password
-                    )?.let { header ->
-                        setRequestProperty("Authorization", header)
-                    }
-                }
-            }
-            val responseCode = connection.responseCode
-            if (responseCode in 300..399) {
-                val location = connection.getHeaderField("Location")
-                connection.disconnect()
-                if (location.isNullOrBlank()) {
-                    return Pair(null, "Redirect missing Location header (HTTP $responseCode)")
-                }
-                val nextUrl = URL(URL(currentUrl), location)
-                // A file: or jar: hop would read a local file into the cache.
-                if (nextUrl.protocol !in HTTP_REDIRECT_PROTOCOLS) {
-                    return Pair(null, "Refused redirect to ${nextUrl.protocol}")
-                }
-                currentUrl = nextUrl.toString()
-            } else if (responseCode !in 200..299) {
-                connection.disconnect()
-                return Pair(null, "HTTP $responseCode")
-            } else {
-                return Pair(connection, null)
-            }
-        }
-        return Pair(null, "Too many redirects for $sourceId")
     }
 
     private suspend fun downloadSmbToCache(

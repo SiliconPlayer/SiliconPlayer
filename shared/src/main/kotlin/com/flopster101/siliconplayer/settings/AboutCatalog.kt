@@ -451,6 +451,17 @@ internal object AboutCatalog {
             )
         ),
         AboutEntity(
+            id = "lib.ureq",
+            kind = AboutEntityKind.Library,
+            name = "ureq",
+            description = "HTTP client for network browsing and downloads.",
+            author = "ureq contributors",
+            license = "MIT OR Apache-2.0",
+            links = listOf(
+                AboutEntityLink("Source", "https://github.com/algesten/ureq")
+            )
+        ),
+        AboutEntity(
             id = "lib.json",
             kind = AboutEntityKind.Library,
             name = "JSON-Java",

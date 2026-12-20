@@ -3,8 +3,6 @@ package com.flopster101.siliconplayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import org.json.JSONObject
 import com.flopster101.siliconplayer.SiliconCoreBridge
@@ -37,25 +35,29 @@ internal suspend fun listHttpDirectoryEntries(
         val resolvedDirectorySpec = listing.resolvedSpec.copy(
             path = normalizeHttpDirectoryPath(listing.resolvedSpec.path)
         )
-        listing.connection.useConnection { connection ->
-            val entriesByKey = LinkedHashMap<String, HttpBrowserEntry>()
-            connection.inputStream.bufferedReader().use { reader ->
-                readHttpDirectoryListingIncremental(
-                    reader = reader,
-                    baseRequestSpec = resolvedDirectorySpec,
-                    entriesByKey = entriesByKey,
-                    onProgress = onProgress
+        try {
+            listing.connection.useConnection { connection ->
+                val entriesByKey = LinkedHashMap<String, HttpBrowserEntry>()
+                connection.inputStream.bufferedReader().use { reader ->
+                    readHttpDirectoryListingIncremental(
+                        reader = reader,
+                        baseRequestSpec = resolvedDirectorySpec,
+                        entriesByKey = entriesByKey,
+                        onProgress = onProgress
+                    )
+                }
+                val entries = entriesByKey.values
+                    .sortedWith(
+                        compareBy<HttpBrowserEntry> { !it.isDirectory }
+                            .thenBy { it.name.lowercase(Locale.ROOT) }
+                    )
+                HttpDirectoryListingResult(
+                    resolvedDirectorySpec = resolvedDirectorySpec,
+                    entries = entries
                 )
             }
-            val entries = entriesByKey.values
-                .sortedWith(
-                    compareBy<HttpBrowserEntry> { !it.isDirectory }
-                        .thenBy { it.name.lowercase(Locale.ROOT) }
-                )
-            HttpDirectoryListingResult(
-                resolvedDirectorySpec = resolvedDirectorySpec,
-                entries = entries
-            )
+        } finally {
+            listing.cancellation?.dispose()
         }
     }
 }
@@ -65,8 +67,8 @@ internal fun resolveHttpAuthenticationFailureReason(
 ): HttpAuthenticationFailureReason? {
     val auth = throwable as? HttpAuthenticationException ?: return null
     return when (auth.statusCode) {
-        HttpURLConnection.HTTP_UNAUTHORIZED -> HttpAuthenticationFailureReason.AuthenticationRequired
-        HttpURLConnection.HTTP_FORBIDDEN -> HttpAuthenticationFailureReason.AccessDenied
+        401 -> HttpAuthenticationFailureReason.AuthenticationRequired
+        403 -> HttpAuthenticationFailureReason.AccessDenied
         else -> HttpAuthenticationFailureReason.Unknown
     }
 }
@@ -84,7 +86,8 @@ internal fun httpAuthenticationFailureMessage(reason: HttpAuthenticationFailureR
 
 private data class HttpDirectoryConnection(
     val resolvedSpec: HttpSourceSpec,
-    val connection: HttpURLConnection
+    val connection: NativeHttpConnection,
+    val cancellation: kotlinx.coroutines.DisposableHandle?
 )
 
 private class HttpAuthenticationException(
@@ -98,63 +101,31 @@ private class HttpAuthenticationException(
     }
 )
 
-private fun openHttpDirectoryListingConnection(
-    initialSpec: HttpSourceSpec,
-    maxRedirects: Int = 6
-): HttpDirectoryConnection {
-    var currentSpec = initialSpec
-    repeat(maxRedirects + 1) {
-        val requestUrl = buildHttpRequestUri(currentSpec)
-        val connection = (URL(requestUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = false
-            requestMethod = "GET"
-            setRequestProperty("User-Agent", "SiliconPlayer/1.0 (Android)")
-            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            setRequestProperty("Connection", "close")
-            httpBasicAuthorizationHeader(
-                username = currentSpec.username,
-                password = currentSpec.password
-            )?.let { header ->
-                setRequestProperty("Authorization", header)
-            }
+private suspend fun openHttpDirectoryListingConnection(initialSpec: HttpSourceSpec): HttpDirectoryConnection {
+    val connection = NativeHttpConnection(buildHttpRequestUri(initialSpec)).apply {
+        setRequestProperty("User-Agent", "SiliconPlayer/1.0 (Android)")
+        setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        setRequestProperty("Connection", "close")
+        useStoredCredentials = true
+        httpBasicAuthorizationHeader(initialSpec.username, initialSpec.password)?.let {
+            setRequestProperty("Authorization", it)
         }
-        val responseCode = connection.responseCode
-        if (responseCode in 300..399) {
-            val location = connection.getHeaderField("Location")
-            connection.disconnect()
-            if (location.isNullOrBlank()) {
-                throw IllegalStateException("Redirect missing Location header (HTTP $responseCode)")
-            }
-            val resolved = resolveHttpListingRedirect(currentSpec, location)
-                ?: throw IllegalStateException("Invalid redirect URL: $location")
-            currentSpec = resolved.first
-            return@repeat
-        }
-        if (
-            responseCode == HttpURLConnection.HTTP_UNAUTHORIZED ||
-            responseCode == HttpURLConnection.HTTP_FORBIDDEN
-        ) {
-            connection.disconnect()
-            throw HttpAuthenticationException(responseCode, connection.responseMessage)
-        }
-        if (responseCode !in 200..299) {
-            connection.disconnect()
-            throw IllegalStateException(
-                if (connection.responseMessage.isNullOrBlank()) {
-                    "HTTP $responseCode"
-                } else {
-                    "HTTP $responseCode: ${connection.responseMessage}"
-                }
-            )
-        }
-        return HttpDirectoryConnection(
-            resolvedSpec = currentSpec,
-            connection = connection
-        )
     }
-    throw IllegalStateException("Too many redirects")
+    val cancellation = connection.cancelOnCancellation()
+    try {
+        val status = connection.responseCode
+        if (status == 401 || status == 403) {
+            throw HttpAuthenticationException(status, connection.responseMessage)
+        }
+        if (status !in 200..299) throw IllegalStateException("HTTP $status: ${connection.responseMessage}")
+        val resolved = resolveHttpListingRedirect(initialSpec, connection.finalUrl)?.first
+            ?: throw IllegalStateException("Invalid directory URL")
+        return HttpDirectoryConnection(NetworkCredentialStore.applyTo(resolved), connection, cancellation)
+    } catch (error: Throwable) {
+        connection.disconnect()
+        cancellation?.dispose()
+        throw error
+    }
 }
 
 private suspend fun readHttpDirectoryListingIncremental(
@@ -226,7 +197,7 @@ private fun findLastCompleteAnchorEndIndex(buffer: StringBuilder): Int {
     return raw.trim().toIntOrNull() ?: -1
 }
 
-private inline fun <T> HttpURLConnection.useConnection(block: (HttpURLConnection) -> T): T {
+private inline fun <T> NativeHttpConnection.useConnection(block: (NativeHttpConnection) -> T): T {
     return try {
         block(this)
     } finally {

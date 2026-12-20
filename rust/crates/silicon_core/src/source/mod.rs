@@ -1,4 +1,5 @@
 pub mod http;
+pub mod http_transport;
 pub mod smb;
 
 pub use http::{

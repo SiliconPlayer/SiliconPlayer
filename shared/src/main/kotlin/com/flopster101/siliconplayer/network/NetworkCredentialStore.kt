@@ -24,6 +24,11 @@ internal object NetworkCredentialStore {
     private var loaded = false
     private var modelJson: String = """{"version":1,"smb":[],"http":[]}"""
 
+    fun transportCredentials(): String = synchronized(lock) {
+        ensureLoadedLocked()
+        modelJson
+    }
+
     fun remember(spec: SmbSourceSpec, username: String? = spec.username, password: String? = spec.password) {
         synchronized(lock) {
             ensureLoadedLocked()

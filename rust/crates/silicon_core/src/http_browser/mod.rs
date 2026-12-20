@@ -132,7 +132,7 @@ pub fn resolve_redirect(
             .as_deref()
             .map(|v| !v.trim().is_empty())
             .unwrap_or(false);
-    if !has_credentials {
+    if !has_credentials && base.origin() == resolved.origin() {
         redirected.username = current_spec.username.clone();
         redirected.password = current_spec.password.clone();
     }

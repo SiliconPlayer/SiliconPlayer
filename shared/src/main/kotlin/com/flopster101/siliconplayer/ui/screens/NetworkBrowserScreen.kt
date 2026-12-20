@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.ui.screens
 
+import com.flopster101.siliconplayer.NativeHttpConnection
+
 import com.flopster101.siliconplayer.ui.theme.Radius
 import com.flopster101.siliconplayer.platform.PlatformBackHandler
 import com.flopster101.siliconplayer.platform.LocalToastHandler
@@ -167,8 +169,6 @@ import com.flopster101.siliconplayer.formatByteCount
 import com.flopster101.siliconplayer.sourceLeafNameForDisplay
 import java.io.File
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -3711,7 +3711,7 @@ private suspend fun resolveHttpSiteDisplayName(spec: HttpSourceSpec): Result<Str
 
 private fun resolveHttpSiteDisplayNameForSpec(spec: HttpSourceSpec): String? {
     val requestUrl = buildHttpRequestUri(spec)
-    val connection = (URL(requestUrl).openConnection() as HttpURLConnection).apply {
+    val connection = NativeHttpConnection(requestUrl).apply {
         connectTimeout = 15_000
         readTimeout = 20_000
         instanceFollowRedirects = true
@@ -3923,7 +3923,7 @@ private suspend fun fetchHttpRemoteInfoFields(spec: HttpSourceSpec): List<Networ
         val resolvedSiteName = resolveHttpSiteDisplayName(credentialedSpec).getOrNull()
             ?.trim()
             .takeUnless { it.isNullOrBlank() }
-        val connection = (URL(buildHttpRequestUri(credentialedSpec)).openConnection() as HttpURLConnection).apply {
+        val connection = NativeHttpConnection(buildHttpRequestUri(credentialedSpec)).apply {
             connectTimeout = 15_000
             readTimeout = 20_000
             instanceFollowRedirects = true

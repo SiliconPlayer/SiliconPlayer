@@ -163,6 +163,13 @@ override = "0.44.0"
 note = "Rust dependency; version pinned in rust/Cargo.lock."
 
 [[dep]]
+id = "lib.ureq"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/ureq"
+override = "2.12.1"
+note = "Rust dependency; version pinned in rust/Cargo.lock."
+
+[[dep]]
 id = "lib.json"
 spdx = "LicenseRef-JSON"
 override = "20240303"

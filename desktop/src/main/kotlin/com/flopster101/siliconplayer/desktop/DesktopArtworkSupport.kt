@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.desktop
 
+import com.flopster101.siliconplayer.NativeHttpConnection
+
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.flopster101.siliconplayer.REMOTE_SOURCE_CACHE_DIR
@@ -21,8 +23,6 @@ import java.io.EOFException
 import java.io.File
 import java.io.InputStream
 import java.io.RandomAccessFile
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import org.jetbrains.skia.Image
@@ -249,7 +249,7 @@ internal object DesktopArtworkSupport {
 
     private fun readHttpBytes(url: String, byteRangePrefix: Boolean): ByteArray? {
         val connection = runCatching {
-            (URL(url).openConnection() as HttpURLConnection).apply {
+            NativeHttpConnection(url).apply {
                 connectTimeout = 10_000
                 readTimeout = 20_000
                 requestMethod = "GET"

@@ -3190,3 +3190,70 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbC
 ) {
     silicon_core_smb_cancel(std::ptr::null_mut());
 }
+
+fn http_result<T>(env: &mut JNIEnv, result: std::thread::Result<Result<T, String>>) -> Option<T> {
+    match result {
+        Ok(Ok(value)) => Some(value),
+        Ok(Err(error)) => {
+            let _ = env.throw_new("java/io/IOException", error);
+            None
+        }
+        Err(_) => {
+            let _ = env.throw_new("java/io/IOException", "HTTP transport failed");
+            None
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_httpStart(
+    mut env: JNIEnv, _class: JClass, request: JString,
+) -> jlong {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let raw = jstring_arg(&mut env, &request).ok_or("Missing HTTP request")?;
+        let request = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+        silicon_core::source::http_transport::start(request)
+    }));
+    http_result(&mut env, result).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_httpResponse(
+    mut env: JNIEnv, _class: JClass, handle: jlong,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let response = silicon_core::source::http_transport::response(handle)?;
+        serde_json::to_string(&response).map_err(|error| error.to_string())
+    }));
+    match http_result(&mut env, result) {
+        Some(json) => new_jstring(&mut env, &json),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_httpRead(
+    mut env: JNIEnv, _class: JClass, handle: jlong,
+    buffer: jni::objects::JByteArray, offset: jint, length: jint,
+) -> jint {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let size = env.get_array_length(&buffer).map_err(|error| error.to_string())?;
+        if offset < 0 || length < 0 || offset > size || length > size - offset {
+            return Err("Invalid HTTP read buffer".into());
+        }
+        if length == 0 { return Ok(0); }
+        let mut bytes = vec![0; (length as usize).min(64 * 1024)];
+        let count = silicon_core::source::http_transport::read(handle, &mut bytes)?;
+        let signed: Vec<i8> = bytes[..count].iter().map(|byte| *byte as i8).collect();
+        env.set_byte_array_region(&buffer, offset, &signed).map_err(|error| error.to_string())?;
+        Ok(if count == 0 { -1 } else { count as jint })
+    }));
+    http_result(&mut env, result).unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_httpClose(
+    _env: JNIEnv, _class: JClass, handle: jlong,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| silicon_core::source::http_transport::close(handle)));
+}

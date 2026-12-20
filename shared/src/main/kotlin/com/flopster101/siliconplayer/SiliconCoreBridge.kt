@@ -25,6 +25,11 @@ object SiliconCoreBridge {
     external fun smbClose(handle: Long)
 
     @JvmStatic
+    external fun httpStart(request: String): Long
+    external fun httpResponse(handle: Long): String
+    external fun httpRead(handle: Long, buffer: ByteArray, offset: Int, length: Int): Int
+    external fun httpClose(handle: Long)
+
     external fun ioProviderAddresses(): LongArray
 
     @JvmStatic
