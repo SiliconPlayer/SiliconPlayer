@@ -766,6 +766,24 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_play
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackDecoderOrder(
+    mut env: JNIEnv,
+    _class: JClass,
+    decoders: JString,
+) -> jstring {
+    let raw = jstring_arg(&mut env, &decoders).unwrap_or_default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let decoders = serde_json::from_str::<Vec<(String, i32)>>(&raw).unwrap_or_default();
+        serde_json::to_string(&silicon_core::playback::state::normalized_decoder_order(
+            decoders,
+        ))
+        .unwrap_or_else(|_| "[]".to_string())
+    }))
+    .unwrap_or_else(|_| "[]".to_string());
+    new_jstring(&mut env, &result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSnapshotPosition(
     _env: JNIEnv,
     _class: JClass,
@@ -796,6 +814,21 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_play
         );
         std::ptr::null_mut()
     })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackDecoderFallbackMessage(
+    mut env: JNIEnv,
+    _class: JClass,
+    unavailable: JString,
+    fallback: JString,
+) -> jstring {
+    let unavailable = jstring_arg(&mut env, &unavailable).unwrap_or_default();
+    let fallback = jstring_arg(&mut env, &fallback).unwrap_or_default();
+    new_jstring(
+        &mut env,
+        &silicon_core::playback::state::decoder_fallback_message(&unavailable, &fallback),
+    )
 }
 
 #[no_mangle]
@@ -847,6 +880,25 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_play
         previous_track != 0,
         next_track != 0,
     )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSetNextDecoder(
+    mut env: JNIEnv,
+    _class: JClass,
+    decoder: JString,
+) {
+    silicon_core::playback::state::set_next_decoder(jstring_arg(&mut env, &decoder));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackTakeNextDecoder(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    silicon_core::playback::state::take_next_decoder()
+        .map(|decoder| new_jstring(&mut env, &decoder))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]

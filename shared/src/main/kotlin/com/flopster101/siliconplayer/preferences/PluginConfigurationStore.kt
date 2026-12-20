@@ -1,6 +1,7 @@
 package com.flopster101.siliconplayer
 
 import com.flopster101.siliconplayer.platform.AppPreferences
+import org.json.JSONArray
 
 internal fun applyStoredPluginConfigurationsToNative(prefs: AppPreferences) {
     val decoderNames = NativeBridge.getRegisteredDecoderNames()
@@ -56,10 +57,12 @@ internal fun savePluginConfiguration(prefs: AppPreferences, decoderName: String)
 
 internal fun normalizeDecoderPriorityValues() {
     val decoderNames = NativeBridge.getRegisteredDecoderNames().toList()
-    val sorted = decoderNames.sortedWith(
-        compareBy<String> { NativeBridge.getDecoderPriority(it) }
-            .thenBy { it }
-    )
+    val priorities = JSONArray()
+    decoderNames.forEach { name ->
+        priorities.put(JSONArray().put(name).put(NativeBridge.getDecoderPriority(name)))
+    }
+    val ordered = JSONArray(SiliconCoreBridge.playbackDecoderOrder(priorities.toString()))
+    val sorted = List(ordered.length()) { ordered.getString(it) }
     sorted.forEachIndexed { index, decoderName ->
         if (NativeBridge.getDecoderPriority(decoderName) != index) {
             NativeBridge.setDecoderPriority(decoderName, index)

@@ -165,10 +165,16 @@ object SiliconCoreBridge {
     external fun playbackRestoredPlaylistMatches(stored: String?, entry: String, source: String): Boolean
 
     @JvmStatic
+    external fun playbackDecoderOrder(decoders: String): String
+
+    @JvmStatic
     external fun playbackSnapshotPosition(deferred: Double, duration: Double): Double
 
     @JvmStatic
     external fun playbackShuffleIndices(size: Int): IntArray
+
+    @JvmStatic
+    external fun playbackDecoderFallbackMessage(unavailable: String, fallback: String): String
 
     @JvmStatic
     external fun playbackPreviousAction(restart: Boolean, loaded: Boolean, position: Double, previous: Boolean): Int
@@ -178,6 +184,12 @@ object SiliconCoreBridge {
 
     @JvmStatic
     external fun playbackSubtuneTransportFlags(loaded: Boolean, index: Int, count: Int, previousSubtune: Boolean, nextSubtune: Boolean, previousTrack: Boolean, nextTrack: Boolean): Int
+
+    @JvmStatic
+    external fun playbackSetNextDecoder(decoder: String?)
+
+    @JvmStatic
+    external fun playbackTakeNextDecoder(): String?
 
     @JvmStatic
     external fun playlistParseLibraryStateJson(raw: String?): String

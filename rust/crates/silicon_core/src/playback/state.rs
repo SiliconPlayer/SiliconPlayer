@@ -1,4 +1,5 @@
 use super::RepeatMode;
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
@@ -141,6 +142,11 @@ pub fn restored_playlist_matches(stored: Option<&str>, entry: &str, source: &str
     matches(stored) || matches(Some(entry))
 }
 
+pub fn normalized_decoder_order(mut decoders: Vec<(String, i32)>) -> Vec<String> {
+    decoders.sort_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.cmp(&right.0)));
+    decoders.into_iter().map(|(name, _)| name).collect()
+}
+
 pub fn snapshot_position(deferred_position: f64, duration: f64) -> f64 {
     if deferred_position.is_nan() {
         deferred_position
@@ -149,6 +155,25 @@ pub fn snapshot_position(deferred_position: f64, duration: f64) -> f64 {
     } else {
         deferred_position.max(0.0)
     }
+}
+
+pub fn decoder_fallback_message(unavailable: &str, fallback: &str) -> String {
+    format!("{unavailable} is unavailable, used {fallback} instead")
+}
+
+static NEXT_DECODER: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_next_decoder(decoder: Option<String>) {
+    *NEXT_DECODER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = decoder;
+}
+
+pub fn take_next_decoder() -> Option<String> {
+    NEXT_DECODER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take()
 }
 
 #[cfg(test)]
@@ -206,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn restore_checks() {
+    fn restore_and_decoder_order() {
         assert_eq!(resume_position(10.04, 10.0), Some(10.0));
         assert_eq!(resume_position(-1.0, 10.0), Some(0.0));
         assert_eq!(resume_position(10.06, 10.0), None);
@@ -220,5 +245,16 @@ mod tests {
             "/music/other.flac",
             "/music/track.flac"
         ));
+        assert_eq!(
+            normalized_decoder_order(vec![("Z".into(), 1), ("B".into(), 0), ("A".into(), 1)]),
+            vec!["B", "A", "Z"]
+        );
+    }
+
+    #[test]
+    fn decoder_override_is_consumed_once() {
+        set_next_decoder(Some("FFmpeg".into()));
+        assert_eq!(take_next_decoder().as_deref(), Some("FFmpeg"));
+        assert_eq!(take_next_decoder(), None);
     }
 }

@@ -79,17 +79,13 @@ object NativeBridge {
     // re-arm the platform core when transport starts without a fresh load.
     private var lastLoadedPath: String? = null
 
-    // One-shot core override, consumed by the next replaceCurrentAudio.
-    @Volatile
-    private var forcedDecoderOneShot: String? = null
-
     fun prioritizeNextOpenWith(decoderName: String) {
         if (decoderName == DecoderNames.PLATFORM_DOLBY) {
             PlatformDolbyPlayer.forceForNextOpen()
-            forcedDecoderOneShot = null
+            SiliconCoreBridge.playbackSetNextDecoder(null)
             return
         }
-        forcedDecoderOneShot = decoderName
+        SiliconCoreBridge.playbackSetNextDecoder(decoderName)
     }
 
     /** Keep the Android platform core off the next load; used by Play with... */
@@ -138,8 +134,7 @@ object NativeBridge {
         }
         armLoadCrashGuard(path)
         try {
-            val forcedDecoder = forcedDecoderOneShot
-            forcedDecoderOneShot = null
+            val forcedDecoder = SiliconCoreBridge.playbackTakeNextDecoder()
             cancelActiveSmbAvioHandles()
             lastLoadedPath = path
             if (forcedDecoder == null && PlatformDolbyPlayer.consumeHandoffIfMatches(path)) {

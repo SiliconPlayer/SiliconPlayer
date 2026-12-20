@@ -142,11 +142,8 @@ object NativeBridge {
         SmbAvioBridge.cancelAllHandles()
     }
 
-    @Volatile
-    private var forcedDecoderOneShot: String? = null
-
     fun prioritizeNextOpenWith(decoderName: String) {
-        forcedDecoderOneShot = decoderName
+        SiliconCoreBridge.playbackSetNextDecoder(decoderName)
     }
 
     fun platformDolbyClaims(path: String): Boolean = false
@@ -154,9 +151,7 @@ object NativeBridge {
     fun suppressPlatformCoreForNextOpen() {}
 
     fun consumeForcedDecoderOneShot(): String? {
-        val decoder = forcedDecoderOneShot
-        forcedDecoderOneShot = null
-        return decoder
+        return SiliconCoreBridge.playbackTakeNextDecoder()
     }
 
     external fun isAudioBackendSupported(backendId: Int): Boolean
