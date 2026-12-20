@@ -1,7 +1,6 @@
 package com.flopster101.siliconplayer.library
 
 import java.io.File
-import java.util.Locale
 
 data class LibraryScanRoot(
     val path: String,
@@ -50,31 +49,8 @@ internal fun interface LibraryLister {
 }
 
 /** Display-time identity folding `.`/`..`, storage aliases and case. */
-internal fun libraryDedupKeyForPath(path: String): String {
-    val absolute = path.startsWith("/")
-    val segments = ArrayDeque<String>()
-    path.split('/').forEach { segment ->
-        when {
-            segment.isEmpty() || segment == "." -> Unit
-            segment == ".." -> if (segments.isNotEmpty()) segments.removeLast()
-            else -> segments.addLast(segment)
-        }
-    }
-    var normalized = (if (absolute) "/" else "") + segments.joinToString("/")
-    for ((prefix, replacement) in DEDUP_PATH_ALIASES) {
-        if (normalized.startsWith(prefix)) {
-            normalized = replacement + normalized.removePrefix(prefix)
-            break
-        }
-    }
-    return normalized.lowercase(Locale.ROOT)
-}
-
-private val DEDUP_PATH_ALIASES = listOf(
-    "/sdcard/" to "/storage/emulated/0/",
-    "/mnt/sdcard/" to "/storage/emulated/0/",
-    "/storage/emulated/legacy/" to "/storage/emulated/0/"
-)
+internal fun libraryDedupKeyForPath(path: String): String =
+    com.flopster101.siliconplayer.SiliconCoreBridge.libraryDedupKey(path)
 
 internal object DirectPathLister : LibraryLister {
 

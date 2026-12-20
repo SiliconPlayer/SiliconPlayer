@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 
 private const val SYNC_STALENESS_MS = 15 * 60 * 1000L
 
-// Directory-scanner library persisted as JSON; probes run isolated.
+// Directory-scanner library; probes run isolated.
 class DesktopLibraryRepository(private val configDir: File) : LibraryRepositorySupport {
 
     override val isAvailable: Boolean = true
@@ -31,25 +31,37 @@ class DesktopLibraryRepository(private val configDir: File) : LibraryRepositoryS
     override val scanState: StateFlow<LibrarySyncState> = _scanState.asStateFlow()
 
     override suspend fun collections(): LibraryCollections = withContext(Dispatchers.IO) {
-        libraryCollections(readLibraryTracks(configDir))
+        val db = desktopLibraryDatabase(configDir)
+        val tracks = db.allTracks(false)
+        LibraryCollections(
+            albums = db.albumRows(false).map { it.toLibraryAlbum() }.sortedBy { it.name.lowercase() },
+            artists = db.artistRows(false).map { it.toLibraryArtist() },
+            trackCount = tracks.size,
+            tracks = tracks
+        )
     }
 
     override suspend fun search(rawQuery: String): LibrarySearchResults = withContext(Dispatchers.IO) {
-        librarySearch(readLibraryTracks(configDir), rawQuery)
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return@withContext LibrarySearchResults(query, emptyList(), emptyList(), emptyList())
+        val pattern = librarySearchPattern(query)
+        val db = desktopLibraryDatabase(configDir)
+        LibrarySearchResults(
+            query, db.searchAlbumRows(pattern, false).map { it.toLibraryAlbum() }.sortedBy { it.name.lowercase() },
+            db.searchArtistRows(pattern, false).map { it.toLibraryArtist() },
+            db.searchTracks(pattern, false)
+        )
     }
 
     override suspend fun albumTracks(albumName: String): List<LibraryTrackEntity> =
-        withContext(Dispatchers.IO) {
-            libraryAlbumTracks(readLibraryTracks(configDir), albumName)
-        }
+        withContext(Dispatchers.IO) { desktopLibraryDatabase(configDir).albumTracks(albumName, false) }
 
     override suspend fun artistTracks(artist: String): List<LibraryTrackEntity> =
-        withContext(Dispatchers.IO) {
-            libraryArtistTracks(readLibraryTracks(configDir), artist)
-        }
+        withContext(Dispatchers.IO) { desktopLibraryDatabase(configDir).artistTracks(artist, false) }
 
     override suspend fun artistAlbums(artist: String): List<LibraryAlbum> = withContext(Dispatchers.IO) {
-        libraryArtistAlbums(readLibraryTracks(configDir), artist)
+        desktopLibraryDatabase(configDir).artistAlbumRows(artist, false).map { it.toLibraryAlbum().copy(artist = artist) }
+            .sortedBy { it.name.lowercase() }
     }
 
     /**
@@ -97,7 +109,7 @@ class DesktopLibraryRepository(private val configDir: File) : LibraryRepositoryS
 
     suspend fun setScanRoots(roots: List<LibraryScanRoot>) = withContext(Dispatchers.IO) {
         val config = readLibraryScanConfig(configDir)
-        writeLibraryScanConfig(configDir, config.copy(roots = roots))
+        writeLibraryScanOptions(configDir, config.copy(roots = roots))
     }
 
     private suspend fun syncLocked(
@@ -111,7 +123,7 @@ class DesktopLibraryRepository(private val configDir: File) : LibraryRepositoryS
         scanRootsIntoStore(config.roots, extensions, onProgress)
         // The scan rewrote the track store (pruning vanished files); stamp
         // the sync time on the config row.
-        writeLibraryScanConfig(configDir, config.copy(lastSyncMs = syncedAtMs))
+        desktopLibraryDatabase(configDir).setSourceSynced(LibraryContract.SOURCE_SCANNER, syncedAtMs)
     }
 
     private data class ProbeCandidate(

@@ -1,10 +1,5 @@
 package com.flopster101.siliconplayer.library
 
-/**
- * Desktop counterparts of the indexed-library models. The desktop port has no
- * media-library database yet, so these only carry shape for the shared UI and
- * every collection is empty.
- */
 data class LibraryTrackEntity(
     val path: String,
     val sourceId: String,
@@ -21,6 +16,34 @@ data class LibraryTrackEntity(
     val sizeBytes: Long,
     val mtimeMs: Long,
     val addedAtMs: Long
+)
+
+data class LibrarySourceEntity(
+    val id: String,
+    val enabled: Boolean,
+    val lastSyncMs: Long = 0L
+)
+
+data class LibraryAlbumRow(
+    val name: String,
+    val artist: String,
+    val distinctArtists: Int,
+    val trackCount: Int,
+    val durationMs: Long,
+    val year: Int,
+    val artworkPath: String?
+)
+
+data class LibraryArtistRow(
+    val name: String,
+    val trackCount: Int,
+    val albumCount: Int,
+    val artworkPath: String?
+)
+
+data class LibraryTrackSourcePair(
+    val path: String,
+    val sourceId: String
 )
 
 data class LibraryAlbum(

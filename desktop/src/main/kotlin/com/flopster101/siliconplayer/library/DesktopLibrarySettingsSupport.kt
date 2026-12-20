@@ -16,7 +16,7 @@ internal class DesktopLibrarySettingsSupport(
 
     override suspend fun sourceStatuses(): List<LibrarySourceStatus> = withContext(Dispatchers.IO) {
         val config = readLibraryScanConfig(configDir)
-        val trackCount = if (config.scannerEnabled) readLibraryTracks(configDir).size.toLong() else 0L
+        val trackCount = if (config.scannerEnabled) desktopLibraryDatabase(configDir).trackCountForSource(LibraryContract.SOURCE_SCANNER) else 0L
         listOf(
             LibrarySourceStatus(
                 id = LibraryContract.SOURCE_SCANNER,
@@ -29,8 +29,7 @@ internal class DesktopLibrarySettingsSupport(
 
     override suspend fun setSourceEnabled(sourceId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         if (sourceId != LibraryContract.SOURCE_SCANNER) return@withContext
-        val config = readLibraryScanConfig(configDir)
-        writeLibraryScanConfig(configDir, config.copy(scannerEnabled = enabled))
+        desktopLibraryDatabase(configDir).setSourceEnabled(LibraryContract.SOURCE_SCANNER, enabled)
     }
 
     override fun sourceLabel(sourceId: String): String = "Storage scanner"
@@ -44,7 +43,7 @@ internal class DesktopLibrarySettingsSupport(
 
     override suspend fun setScanRoots(roots: List<LibraryScanRoot>) = withContext(Dispatchers.IO) {
         val config = readLibraryScanConfig(configDir)
-        writeLibraryScanConfig(configDir, config.copy(roots = roots))
+        writeLibraryScanOptions(configDir, config.copy(roots = roots))
     }
 
     override suspend fun scannerExtensions(): Set<String> = withContext(Dispatchers.IO) {
@@ -53,7 +52,7 @@ internal class DesktopLibrarySettingsSupport(
 
     override suspend fun setScannerExtensions(extensions: Set<String>) = withContext(Dispatchers.IO) {
         val config = readLibraryScanConfig(configDir)
-        writeLibraryScanConfig(configDir, config.copy(extensions = extensions))
+        writeLibraryScanOptions(configDir, config.copy(extensions = extensions))
     }
 
     override suspend fun autoScanEnabled(): Boolean = withContext(Dispatchers.IO) {
@@ -62,7 +61,7 @@ internal class DesktopLibrarySettingsSupport(
 
     override suspend fun setAutoScanEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
         val config = readLibraryScanConfig(configDir)
-        writeLibraryScanConfig(configDir, config.copy(autoScanEnabled = enabled))
+        writeLibraryScanOptions(configDir, config.copy(autoScanEnabled = enabled))
     }
 
     override suspend fun deduplicateSources(): Boolean = false

@@ -12,11 +12,6 @@ import com.flopster101.siliconplayer.library.LibraryTrackEntity
 import com.flopster101.siliconplayer.library.ProbeTransport
 import com.flopster101.siliconplayer.library.SCANNER_CONVENTIONAL_EXTENSIONS
 import com.flopster101.siliconplayer.library.defaultScanExtensions
-import com.flopster101.siliconplayer.library.libraryAlbumTracks
-import com.flopster101.siliconplayer.library.libraryArtistAlbums
-import com.flopster101.siliconplayer.library.libraryArtistTracks
-import com.flopster101.siliconplayer.library.libraryCollections
-import com.flopster101.siliconplayer.library.librarySearch
 import com.flopster101.siliconplayer.library.readLibraryScanConfig
 import com.flopster101.siliconplayer.library.readLibraryTracks
 import com.flopster101.siliconplayer.library.writeLibraryScanConfig
@@ -107,8 +102,14 @@ class DesktopLibraryTest {
         addedAtMs = 1L
     )
 
+    private fun repository(tracks: List<LibraryTrackEntity>): DesktopLibraryRepository {
+        val dir = tempDir()
+        writeLibraryTracks(dir, tracks)
+        return DesktopLibraryRepository(dir)
+    }
+
     @Test
-    fun collectionsGroupsAlbumsArtistsAndSorts() {
+    fun collectionsGroupsAlbumsArtistsAndSorts() = runBlocking {
         val tracks = listOf(
             track("/m/b.mp3", title = "beta", artist = "Zebra", album = "Zulu"),
             track("/m/a.mp3", title = "alpha", artist = "apple", album = "Zulu"),
@@ -116,7 +117,7 @@ class DesktopLibraryTest {
             track("/m/e.mp3", title = "mid", artist = "Second", album = "Mix"),
             track("/m/d.mp3", title = "nope")
         )
-        val collections = libraryCollections(tracks)
+        val collections = repository(tracks).collections()
         assertEquals(5, collections.trackCount)
         assertEquals(listOf("Mix", "Unknown album", "Zulu"), collections.albums.map { it.name })
         assertEquals(LibraryContract.VARIOUS_ARTISTS, collections.albums[0].artist)
@@ -130,19 +131,19 @@ class DesktopLibraryTest {
     }
 
     @Test
-    fun searchRespectsCapsAndBlankQuery() {
-        val blank = librarySearch(listOf(track("/m/a.mp3")), "   ")
+    fun searchRespectsCapsAndBlankQuery() = runBlocking {
+        val blank = repository(listOf(track("/m/a.mp3"))).search("   ")
         assertTrue(blank.isEmpty)
         val many = (0 until 30).map { track("/m/a$it.mp3", title = "hit $it", album = "Album $it") }
-        val results = librarySearch(many, "album")
+        val results = repository(many).search("album")
         assertEquals(24, results.albums.size)
         assertTrue(results.artists.isEmpty())
         val tracks = (0 until 120).map { track("/m/t$it.mp3", title = "track $it") }
-        assertEquals(100, librarySearch(tracks, "track").tracks.size)
+        assertEquals(100, repository(tracks).search("track").tracks.size)
     }
 
     @Test
-    fun albumAndArtistTrackOrdering() {
+    fun albumAndArtistTrackOrdering() = runBlocking {
         val tracks = listOf(
             track("/m/1.mp3", title = "b", album = "A", trackNo = 2),
             track("/m/2.mp3", title = "a", album = "A", trackNo = 1),
@@ -150,10 +151,10 @@ class DesktopLibraryTest {
             track("/m/4.mp3", title = "y", artist = "Jane", albumArtist = "Band", album = "First"),
             track("/m/5.mp3", title = "z", artist = "Band", albumArtist = "Band", album = "First")
         )
-        assertEquals(listOf("a", "b"), libraryAlbumTracks(tracks, "A").map { it.title })
-        assertEquals(listOf("y", "z"), libraryArtistTracks(tracks, "Band").map { it.title })
-        assertEquals(listOf("x"), libraryArtistTracks(tracks, "Jane").map { it.title })
-        val albums = libraryArtistAlbums(tracks, "Band")
+        assertEquals(listOf("a", "b"), repository(tracks).albumTracks("A").map { it.title })
+        assertEquals(listOf("y", "z"), repository(tracks).artistTracks("Band").map { it.title })
+        assertEquals(listOf("x"), repository(tracks).artistTracks("Jane").map { it.title })
+        val albums = repository(tracks).artistAlbums("Band")
         assertEquals(listOf("First"), albums.map { it.name })
         assertEquals("Band", albums[0].artist)
     }
@@ -178,14 +179,32 @@ class DesktopLibraryTest {
     }
 
     @Test
-    fun corruptStoreReadsAsEmpty() {
+    fun importsLegacyDesktopLibraryOnce() {
+        val dir = tempDir()
+        val legacy = File(dir, "library.json")
+        legacy.writeText("""[{"path":"/music/old.flac","title":"Old","artist":"Artist","album":"Album","addedAtMs":42}]""")
+        File(dir, "library_scan.json").writeText("""{"scannerEnabled":false,"lastSyncMs":123}""")
+        val original = readLibraryTracks(dir).single()
+        assertEquals("/music/old.flac", original.path)
+        assertEquals(42L, original.addedAtMs)
+        val config = readLibraryScanConfig(dir)
+        assertEquals(false, config.scannerEnabled)
+        assertEquals(123L, config.lastSyncMs)
+        assertTrue(File(dir, "library.db").isFile)
+        assertTrue(legacy.isFile)
+        writeLibraryTracks(dir, listOf(track("/music/new.flac")))
+        assertEquals(listOf("/music/new.flac"), readLibraryTracks(dir).map { it.path })
+    }
+
+    @Test
+    fun corruptLegacyStoreDoesNotReplaceLiveDatabase() {
         val dir = tempDir()
         File(dir, "library.json").writeText("{nope")
         assertTrue(readLibraryTracks(dir).isEmpty())
         writeLibraryTracks(dir, listOf(track("/m/a.mp3")))
         File(dir, "library.json").writeText("{nope")
         File(dir, "library.json.bak").writeText("[{bad]")
-        assertTrue(readLibraryTracks(dir).isEmpty())
+        assertEquals(listOf(track("/m/a.mp3")), readLibraryTracks(dir))
     }
 
     @Test

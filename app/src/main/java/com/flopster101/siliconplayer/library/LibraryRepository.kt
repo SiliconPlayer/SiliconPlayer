@@ -12,36 +12,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-data class LibrarySyncState(
-    val isScanning: Boolean = false,
-    val scannedFiles: Int = 0,
-    val indexedTracks: Int = 0,
-    val currentPath: String? = null,
-    val lastSyncedAtMs: Long = 0L
-)
-
-data class LibrarySourceStatus(
-    val id: String,
-    val enabled: Boolean,
-    val lastSyncMs: Long,
-    val trackCount: Long
-)
-
-data class LibraryAlbumDetail(
-    val album: LibraryAlbum,
-    val tracks: List<LibraryTrackEntity>
-)
-
-data class LibrarySearchResults(
-    val query: String,
-    val albums: List<LibraryAlbum>,
-    val artists: List<LibraryArtist>,
-    val tracks: List<LibraryTrackEntity>
-) { 
-    val isEmpty: Boolean
-        get() = albums.isEmpty() && artists.isEmpty() && tracks.isEmpty()
-}
-
 object LibraryRepository {
 
     private const val SYNC_STALENESS_MS = 15 * 60 * 1000L
@@ -80,11 +50,7 @@ object LibraryRepository {
             if (query.isEmpty()) {
                 return@withContext LibrarySearchResults(query, emptyList(), emptyList(), emptyList())
             }
-            val escaped = query
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_")
-            val pattern = "%$escaped%"
+            val pattern = librarySearchPattern(query)
             val db = LibraryDatabase.get(context)
             val dedupe = dedupeEnabled(context)
             LibrarySearchResults(
@@ -94,26 +60,6 @@ object LibraryRepository {
                 tracks = db.trackDao().searchTracks(pattern, dedupe)
             )
         }
-
-    private fun LibraryAlbumRow.toLibraryAlbum(): LibraryAlbum = LibraryAlbum(
-        name = name.ifBlank { LibraryContract.UNKNOWN_ALBUM },
-        artist = when {
-            distinctArtists > 1 -> LibraryContract.VARIOUS_ARTISTS
-            else -> artist.ifBlank { LibraryContract.UNKNOWN_ARTIST }
-        },
-        trackCount = trackCount,
-        durationMs = durationMs,
-        year = year,
-        artworkPath = artworkPath,
-        rawName = name
-    )
-
-    private fun LibraryArtistRow.toLibraryArtist(): LibraryArtist = LibraryArtist(
-        name = name,
-        trackCount = trackCount,
-        albumCount = albumCount,
-        artworkPath = artworkPath
-    )
 
     suspend fun albumDetail(
         context: Context,
@@ -213,9 +159,9 @@ object LibraryRepository {
         }
     }
 
-    suspend fun sourceEnabled(context: Context, sourceId: String): Boolean {
+    suspend fun sourceEnabled(context: Context, sourceId: String): Boolean = withContext(Dispatchers.IO) {
         val db = LibraryDatabase.get(context)
-        return db.sourceDao().source(sourceId)?.enabled ?: (sourceId == LibraryContract.SOURCE_MEDIASTORE)
+        db.sourceDao().source(sourceId)?.enabled ?: (sourceId == LibraryContract.SOURCE_MEDIASTORE)
     }
 
     suspend fun scanRoots(context: Context): List<LibraryScanRoot> = LibraryScanRootStore.loadRoots(context)
@@ -264,7 +210,7 @@ object LibraryRepository {
             }
         }
 
-    suspend fun setSourceEnabled(context: Context, sourceId: String, enabled: Boolean) {
+    suspend fun setSourceEnabled(context: Context, sourceId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         val db = LibraryDatabase.get(context)
         db.sourceDao().upsertSource(
             LibrarySourceEntity(id = sourceId, enabled = enabled, lastSyncMs = 0L)

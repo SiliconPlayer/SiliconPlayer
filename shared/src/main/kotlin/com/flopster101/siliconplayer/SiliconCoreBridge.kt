@@ -82,6 +82,12 @@ object SiliconCoreBridge {
     external fun domainDeleteFile(configDir: String, fileName: String): Boolean
 
     @JvmStatic
+    external fun libraryDedupKey(path: String): String
+
+    @JvmStatic
+    external fun libraryCall(dbPath: String, op: String, args: String): String
+
+    @JvmStatic
     external fun libraryOpen(dbPath: String): Boolean
 
     @JvmStatic

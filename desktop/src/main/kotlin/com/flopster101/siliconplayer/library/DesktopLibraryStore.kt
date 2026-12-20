@@ -2,7 +2,7 @@ package com.flopster101.siliconplayer.library
 
 import com.flopster101.siliconplayer.firstParsableJson
 import com.flopster101.siliconplayer.readCandidateTexts
-import com.flopster101.siliconplayer.writeTextAtomic
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,46 +21,31 @@ internal data class DesktopLibraryScanConfig(
 
 internal fun libraryTracksFile(configDir: File): File = File(configDir, LIBRARY_TRACKS_FILE_NAME)
 
-internal fun libraryScanFile(configDir: File): File = File(configDir, LIBRARY_SCAN_FILE_NAME)
-
-internal fun readLibraryTracks(configDir: File): List<LibraryTrackEntity> {
-    val raw = firstParsableJson(readCandidateTexts(libraryTracksFile(configDir)), isObject = false)
-        ?: return emptyList()
-    return runCatching {
-        val array = JSONArray(raw)
-        (0 until array.length()).mapNotNull { index ->
-            decodeLibraryTrack(array.optJSONObject(index))
+internal fun desktopLibraryDatabase(configDir: File): RustLibraryDatabase {
+    val db = RustLibraryDatabase(File(configDir, "library.db"))
+    if (!db.desktopImported()) {
+        val raw = firstParsableJson(readCandidateTexts(libraryTracksFile(configDir)), isObject = false)
+        val tracks = if (raw != null) {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { decodeLibraryTrack(array.optJSONObject(it)) }
+        } else {
+            emptyList()
         }
-    }.getOrElse { emptyList() }
+        val config = readLegacyLibraryScanConfig(configDir)
+        db.importDesktop(tracks, config.scannerEnabled, config.lastSyncMs)
+    }
+    return db
 }
+
+internal fun readLibraryTracks(configDir: File): List<LibraryTrackEntity> =
+    desktopLibraryDatabase(configDir).tracksForSource(LibraryContract.SOURCE_SCANNER)
 
 internal fun writeLibraryTracks(configDir: File, tracks: List<LibraryTrackEntity>) {
-    val array = JSONArray()
-    tracks.forEach { track ->
-        array.put(
-            JSONObject()
-                .put("path", track.path)
-                .put("sourceId", track.sourceId)
-                .put("dedupKey", track.dedupKey)
-                .put("title", track.title)
-                .put("artist", track.artist)
-                .put("albumArtist", track.albumArtist)
-                .put("album", track.album)
-                .put("trackNo", track.trackNo)
-                .put("discNo", track.discNo)
-                .put("durationMs", track.durationMs)
-                .put("year", track.year)
-                .put("format", track.format)
-                .put("sizeBytes", track.sizeBytes)
-                .put("mtimeMs", track.mtimeMs)
-                .put("addedAtMs", track.addedAtMs)
-        )
-    }
-    writeTextAtomic(libraryTracksFile(configDir), array.toString())
+    desktopLibraryDatabase(configDir).replaceSourceTracks(LibraryContract.SOURCE_SCANNER, tracks)
 }
 
-internal fun readLibraryScanConfig(configDir: File): DesktopLibraryScanConfig {
-    val raw = firstParsableJson(readCandidateTexts(libraryScanFile(configDir)), isObject = true)
+private fun readLegacyLibraryScanConfig(configDir: File): DesktopLibraryScanConfig {
+    val raw = SiliconCoreBridge.domainReadText(configDir.absolutePath, LIBRARY_SCAN_FILE_NAME)
     if (raw != null) {
         runCatching {
             val json = JSONObject(raw)
@@ -92,11 +77,24 @@ internal fun readLibraryScanConfig(configDir: File): DesktopLibraryScanConfig {
     return DesktopLibraryScanConfig(roots = musicRoot)
 }
 
+internal fun readLibraryScanConfig(configDir: File): DesktopLibraryScanConfig {
+    val config = readLegacyLibraryScanConfig(configDir)
+    val source = desktopLibraryDatabase(configDir).source(LibraryContract.SOURCE_SCANNER) ?: return config
+    return config.copy(scannerEnabled = source.enabled, lastSyncMs = source.lastSyncMs)
+}
+
 internal fun writeLibraryScanConfig(configDir: File, config: DesktopLibraryScanConfig) {
+    writeLibraryScanOptions(configDir, config)
+    desktopLibraryDatabase(configDir).upsertSource(
+        LibrarySourceEntity(LibraryContract.SOURCE_SCANNER, config.scannerEnabled, config.lastSyncMs)
+    )
+}
+
+internal fun writeLibraryScanOptions(configDir: File, config: DesktopLibraryScanConfig) {
+    desktopLibraryDatabase(configDir)
     val json = JSONObject()
         .put("autoScanEnabled", config.autoScanEnabled)
-        .put("scannerEnabled", config.scannerEnabled)
-        .put("lastSyncMs", config.lastSyncMs)
+
     val roots = JSONArray()
     config.roots.forEach { root ->
         roots.put(JSONObject().put("path", root.path).put("enabled", root.enabled))
@@ -107,7 +105,7 @@ internal fun writeLibraryScanConfig(configDir: File, config: DesktopLibraryScanC
         config.extensions.forEach { extensions.put(it) }
         json.put("extensions", extensions)
     }
-    writeTextAtomic(libraryScanFile(configDir), json.toString())
+    check(SiliconCoreBridge.domainWriteText(configDir.absolutePath, LIBRARY_SCAN_FILE_NAME, json.toString()))
 }
 
 // Null means the conventional sampled set; module formats stay in the

@@ -263,6 +263,39 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_doma
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryDedupKey(
+    mut env: JNIEnv, _class: JClass, path: JString,
+) -> jstring {
+    let path = jstring_arg(&mut env, &path).unwrap_or_default();
+    new_jstring(&mut env, &library::dedup_key_for_path(&path))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryCall(
+    mut env: JNIEnv, _class: JClass, path: JString, op: JString, args: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let path = jstring_arg(&mut env, &path).ok_or_else(|| std::io::Error::other("Missing database path"))?;
+        let op = jstring_arg(&mut env, &op).ok_or_else(|| std::io::Error::other("Missing operation"))?;
+        let args = jstring_arg(&mut env, &args).ok_or_else(|| std::io::Error::other("Missing arguments"))?;
+        let args = serde_json::from_str(&args).map_err(std::io::Error::other)?;
+        let mut db = LibraryDatabase::open(Path::new(&path))?;
+        library::call::call(&mut db, &op, args)
+    }));
+    match result {
+        Ok(Ok(value)) => new_jstring(&mut env, &value.to_string()),
+        Ok(Err(error)) => {
+            let _ = env.throw_new("java/io/IOException", error.to_string());
+            std::ptr::null_mut()
+        }
+        Err(_) => {
+            let _ = env.throw_new("java/io/IOException", "Library operation failed");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_libraryOpen<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
