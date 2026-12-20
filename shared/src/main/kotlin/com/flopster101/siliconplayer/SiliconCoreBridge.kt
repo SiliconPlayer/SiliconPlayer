@@ -25,7 +25,7 @@ object SiliconCoreBridge {
     external fun smbClose(handle: Long)
 
     @JvmStatic
-    external fun smbProviderAddresses(): LongArray
+    external fun ioProviderAddresses(): LongArray
 
     @JvmStatic
     external fun smbConfigure(cacheDir: String, configDir: String)

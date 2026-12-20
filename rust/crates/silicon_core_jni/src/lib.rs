@@ -2983,79 +2983,39 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbC
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn silicon_core_smb_open(
-    _user_data: *mut std::ffi::c_void,
-    request_uri: *const std::ffi::c_char,
-    out_handle: *mut i64,
-) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
-        if request_uri.is_null() || out_handle.is_null() {
-            return 0;
-        }
-        let Ok(uri) = unsafe { std::ffi::CStr::from_ptr(request_uri) }.to_str() else {
-            return 0;
-        };
-        match silicon_core::smb::avio::open(uri, None, None, true) {
-            Ok(handle) => {
-                unsafe { *out_handle = handle };
-                1
-            }
-            Err(_) => 0,
-        }
-    }))
-    .unwrap_or(0)
+pub unsafe extern "C" fn silicon_core_smb_open(user_data: *mut std::ffi::c_void, request_uri: *const std::ffi::c_char, out_handle: *mut i64) -> i32 {
+    unsafe { silicon_core::engine::io::smb_open(user_data, request_uri, out_handle) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn silicon_core_smb_read(
-    _user_data: *mut std::ffi::c_void,
-    handle: i64,
-    offset: i64,
-    buffer: *mut u8,
-    length: i32,
-) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
-        if buffer.is_null() || offset < 0 || length <= 0 {
-            return -1;
-        }
-        let buffer = unsafe { std::slice::from_raw_parts_mut(buffer, length as usize) };
-        match silicon_core::smb::avio::read(handle, offset as u64, buffer) {
-            Ok(count) => count as i32,
-            Err(_) => {
-                silicon_core::smb::avio::close(handle);
-                -1
-            }
-        }
-    }))
-    .unwrap_or(-1)
+pub unsafe extern "C" fn silicon_core_smb_read(user_data: *mut std::ffi::c_void, handle: i64, offset: i64, buffer: *mut u8, length: i32) -> i32 {
+    unsafe { silicon_core::engine::io::smb_read(user_data, handle, offset, buffer, length) }
 }
 
 #[no_mangle]
-pub extern "C" fn silicon_core_smb_size(_user_data: *mut std::ffi::c_void, handle: i64) -> i64 {
-    catch_unwind(AssertUnwindSafe(|| {
-        silicon_core::smb::avio::size(handle).unwrap_or(-1)
-    }))
-    .unwrap_or(-1)
+pub extern "C" fn silicon_core_smb_size(user_data: *mut std::ffi::c_void, handle: i64) -> i64 {
+    silicon_core::engine::io::smb_size(user_data, handle)
 }
 
 #[no_mangle]
-pub extern "C" fn silicon_core_smb_close(_user_data: *mut std::ffi::c_void, handle: i64) {
-    let _ = catch_unwind(AssertUnwindSafe(|| silicon_core::smb::avio::close(handle)));
+pub extern "C" fn silicon_core_smb_close(user_data: *mut std::ffi::c_void, handle: i64) {
+    silicon_core::engine::io::smb_close(user_data, handle);
 }
 
 #[no_mangle]
-pub extern "C" fn silicon_core_smb_cancel(_user_data: *mut std::ffi::c_void) {
-    let _ = catch_unwind(AssertUnwindSafe(silicon_core::smb::avio::cancel_all));
+pub extern "C" fn silicon_core_smb_cancel(user_data: *mut std::ffi::c_void) {
+    silicon_core::engine::io::smb_cancel(user_data);
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_smbProviderAddresses<
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_ioProviderAddresses<
     'local,
 >(
     env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> jni::sys::jlongArray {
     let addresses = [
+        silicon_core::engine::io::resolve_archive_companion as *const () as usize as i64,
         silicon_core_smb_open as *const () as usize as i64,
         silicon_core_smb_read as *const () as usize as i64,
         silicon_core_smb_size as *const () as usize as i64,

@@ -484,6 +484,59 @@ pub fn enforce_archive_mount_cache_limits(
     json!({"deletedMounts": deleted_mounts, "freedBytes": freed_bytes})
 }
 
+/// Resolves a companion inside a mounted archive, extracting its placeholder as needed.
+pub fn resolve_companion(base_path: &str, requested_path: &str, allow_local_fallback: bool) -> Option<PathBuf> {
+    let base_path = base_path.trim();
+    let requested_path = requested_path.trim().replace('\\', "/");
+    if base_path.is_empty() || requested_path.is_empty() {
+        return None;
+    }
+    let base = Path::new(base_path);
+    let canonical = base.canonicalize().ok();
+    let mount = canonical.as_ref().and_then(|path| {
+        path.ancestors().find(|ancestor| ancestor.join(ARCHIVE_READY_MARKER).is_file())
+    });
+    let Some(mount) = mount else {
+        if !allow_local_fallback {
+            return None;
+        }
+        let parent = base.parent()?;
+        let requested = Path::new(&requested_path);
+        let direct = parent.join(requested);
+        if direct.is_file() {
+            return direct.canonicalize().ok();
+        }
+        let by_name = parent.join(requested.file_name()?);
+        return if by_name.is_file() { by_name.canonicalize().ok() } else { None };
+    };
+    let parent = canonical.as_ref()?.parent().unwrap_or(mount);
+    let candidate = parent.join(&requested_path);
+    let output = candidate.canonicalize().ok().or_else(|| {
+        let parent = candidate.parent()?.canonicalize().ok()?;
+        Some(parent.join(candidate.file_name()?))
+    })?;
+    let relative = output.strip_prefix(mount).ok()?;
+    if relative.as_os_str().is_empty() || output.is_dir() {
+        return None;
+    }
+    let marker = mount.join(ARCHIVE_READY_MARKER);
+    let stamp = fs::read_to_string(&marker).ok()?;
+    let mut parts = stamp.trim().rsplitn(3, '|');
+    parts.next()?;
+    parts.next()?;
+    let archive = parts.next()?.trim();
+    if !is_supported_archive(archive) || !Path::new(archive).is_file() {
+        return None;
+    }
+    if output.metadata().map(|meta| meta.len()).unwrap_or(0) == 0 {
+        extract_archive_entry(
+            archive, mount.to_str()?, relative.to_str()?, output.to_str()?, 256_000_000,
+        ).ok()?;
+    }
+    let _ = touch_marker(&marker);
+    output.is_file().then_some(output)
+}
+
 /// Extracts one archive entry into `output_file` honouring the size caps.
 pub fn extract_archive_entry(
     archive_file: &str,
@@ -621,6 +674,23 @@ mod tests {
         );
         let cleared = clear_archive_mount_cache(dir.to_str().unwrap());
         assert_eq!(cleared["deletedMounts"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_mounted_companions_and_rejects_escape() {
+        let dir = temp_dir("companion");
+        let archive = dir.join("pack.zip");
+        write_zip(&archive, &[("tracks/a.mod", b"track"), ("samples/b.raw", b"sample")]);
+        let mount = ensure_archive_mounted(dir.to_str().unwrap(), archive.to_str().unwrap()).unwrap();
+        let base = Path::new(&mount).join("tracks/a.mod");
+        let companion = Path::new(&mount).join("samples/b.raw");
+        assert_eq!(fs::metadata(&companion).unwrap().len(), 0);
+        let resolved = resolve_companion(base.to_str().unwrap(), "../samples/b.raw", false).unwrap();
+        assert_eq!(resolved, companion.canonicalize().unwrap());
+        assert_eq!(fs::read(resolved).unwrap(), b"sample");
+        assert!(resolve_companion(base.to_str().unwrap(), archive.to_str().unwrap(), true).is_none());
+        assert!(resolve_companion(base.to_str().unwrap(), "../missing.raw", false).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

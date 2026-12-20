@@ -80,12 +80,6 @@ internal data class ResolvedArchiveDirectory(
 
 internal fun archiveMountRoot(cacheDir: File): File = File(cacheDir, ARCHIVE_MOUNT_ROOT_DIR)
 
-internal fun touchArchiveMountMarker(marker: File) {
-    val now = System.currentTimeMillis()
-    marker.setLastModified(now)
-    marker.parentFile?.setLastModified(now)
-}
-
 internal fun sha1Hex(value: String): String = SiliconCoreBridge.archiveSha1Hex(value)
 
 internal fun findExistingCachedFileForSource(cacheRoot: File, url: String): File? {

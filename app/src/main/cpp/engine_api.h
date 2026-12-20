@@ -3,6 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if defined(__GNUC__) || defined(__clang__)
+#define SP_ENGINE_API __attribute__((visibility("default")))
+#else
+#define SP_ENGINE_API
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -26,28 +32,433 @@ typedef struct SpIoProvider {
 } SpIoProvider;
 
 // NULL clears the provider installed by the host.
-__attribute__((visibility("default")))
-void siliconplayer_set_io_provider(const SpIoProvider* provider);
+SP_ENGINE_API void siliconplayer_set_io_provider(const SpIoProvider* provider);
 
-int siliconplayer_open_smb_avio_handle(const char* request_uri, int64_t* out_handle_id);
-int siliconplayer_read_smb_avio_handle(int64_t handle_id, int64_t offset, uint8_t* buffer, int length);
-int64_t siliconplayer_get_smb_avio_handle_size(int64_t handle_id);
-void siliconplayer_close_smb_avio_handle(int64_t handle_id);
-void siliconplayer_cancel_smb_avio_handles(void);
+SP_ENGINE_API int siliconplayer_open_smb_avio_handle(const char* request_uri, int64_t* out_handle_id);
+SP_ENGINE_API int siliconplayer_read_smb_avio_handle(int64_t handle_id, int64_t offset, uint8_t* buffer, int length);
+SP_ENGINE_API int64_t siliconplayer_get_smb_avio_handle_size(int64_t handle_id);
+SP_ENGINE_API void siliconplayer_close_smb_avio_handle(int64_t handle_id);
+SP_ENGINE_API void siliconplayer_cancel_smb_avio_handles(void);
 
-int siliconplayer_resolve_archive_companion_path(
+SP_ENGINE_API int siliconplayer_resolve_archive_companion_path(
         const char* base_path,
         const char* requested_path,
         char* output_path,
         size_t output_path_size
 );
 
-int siliconplayer_get_uade_runtime_paths(
+SP_ENGINE_API int siliconplayer_get_uade_runtime_paths(
         char* base_dir,
         size_t base_dir_size,
         char* uade_core_path,
         size_t uade_core_path_size
 );
+
+#define SP_ENGINE_ABI_VERSION 1u
+
+typedef struct SpString {
+    char* data;
+    size_t length;
+} SpString;
+
+typedef struct SpStringArray {
+    SpString* data;
+    size_t length;
+} SpStringArray;
+
+typedef struct SpFloatArray {
+    float* data;
+    size_t length;
+} SpFloatArray;
+
+typedef struct SpIntArray {
+    int32_t* data;
+    size_t length;
+} SpIntArray;
+
+typedef struct SpByteArray {
+    uint8_t* data;
+    size_t length;
+} SpByteArray;
+
+typedef struct SpTrackMetadata {
+    SpString title;
+    SpString artist;
+    SpString album;
+    double duration_seconds;
+    uint8_t valid;
+} SpTrackMetadata;
+
+// Returned buffers are independent copies. Free them through the originating engine.
+// Null data denotes an unavailable result; empty successful arrays have length zero.
+SP_ENGINE_API void siliconplayer_engine_free(void* data);
+SP_ENGINE_API void siliconplayer_engine_free_strings(SpStringArray strings);
+SP_ENGINE_API void siliconplayer_engine_free_track_metadata(SpTrackMetadata metadata);
+
+// UTF-8 inputs are borrowed for the duration of the call. Serialize transport commands.
+SP_ENGINE_API uint32_t siliconplayer_engine_abi_version(void);
+SP_ENGINE_API void siliconplayer_engine_initialize(void);
+
+SP_ENGINE_API uint8_t siliconplayer_engine_is_audio_backend_supported(int32_t backendId);
+SP_ENGINE_API void siliconplayer_engine_start(void);
+SP_ENGINE_API void siliconplayer_engine_stop_async(void);
+SP_ENGINE_API void siliconplayer_engine_stop(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_is_playing(void);
+SP_ENGINE_API void siliconplayer_engine_load_audio(const char* path);
+SP_ENGINE_API SpStringArray siliconplayer_engine_get_supported_extensions(void);
+SP_ENGINE_API double siliconplayer_engine_get_duration(void);
+SP_ENGINE_API double siliconplayer_engine_get_position(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_consume_natural_end_event(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_consume_transport_error_event(void);
+SP_ENGINE_API SpStringArray siliconplayer_engine_consume_decoder_fallback_event(void);
+SP_ENGINE_API SpStringArray siliconplayer_engine_consume_decoder_notice_event(void);
+SP_ENGINE_API void siliconplayer_engine_seek_to(double seconds);
+SP_ENGINE_API uint8_t siliconplayer_engine_is_seek_in_progress(void);
+SP_ENGINE_API void siliconplayer_engine_set_looping(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_repeat_mode(int32_t mode);
+SP_ENGINE_API void siliconplayer_engine_set_core_output_sample_rate(const char* coreName, int32_t sampleRateHz);
+SP_ENGINE_API void siliconplayer_engine_set_core_option(const char* coreName, const char* optionName, const char* optionValue);
+SP_ENGINE_API int32_t siliconplayer_engine_get_core_capabilities(const char* coreName);
+SP_ENGINE_API int32_t siliconplayer_engine_get_core_repeat_mode_capabilities(const char* coreName);
+SP_ENGINE_API int32_t siliconplayer_engine_get_core_timeline_mode(const char* coreName);
+SP_ENGINE_API int32_t siliconplayer_engine_get_core_option_apply_policy(const char* coreName, const char* optionName);
+SP_ENGINE_API int32_t siliconplayer_engine_get_core_fixed_sample_rate_hz(const char* coreName);
+SP_ENGINE_API void siliconplayer_engine_set_audio_pipeline_config(int32_t backendPreference, int32_t performanceMode, int32_t bufferPreset, int32_t resamplerPreference, uint8_t allowFallback);
+SP_ENGINE_API void siliconplayer_engine_set_end_fade_apply_to_all_tracks(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_end_fade_duration_ms(int32_t durationMs);
+SP_ENGINE_API void siliconplayer_engine_set_end_fade_curve(int32_t curve);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_title(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_artist(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_composer(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_genre(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_album(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_year(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_date(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_copyright(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_comment(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_track_sample_rate(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_has_native_sample_rate(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_track_channel_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_track_bit_depth(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_track_bit_depth_label(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_repeat_mode_capabilities(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_playback_capabilities(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_timeline_mode(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_current_decoder_name(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_decoder_render_sample_rate_hz(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_output_stream_sample_rate_hz(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_current_format_label(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_open_mpt_module_type_long(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_open_mpt_tracker(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_open_mpt_song_message(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_open_mpt_order_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_open_mpt_pattern_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_open_mpt_instrument_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_open_mpt_sample_count(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_open_mpt_instrument_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_open_mpt_sample_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_xmp_instrument_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_xmp_sample_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_xmp_format_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_xmp_song_message(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_xmp_module_md5(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_xmp_mixer_name(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_ufmod_info(const char* name);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_channel_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_order_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_pattern_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_track_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_instrument_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_sample_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_initial_speed(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_initial_bpm(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_restart_position(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_current_order(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_current_pattern(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_current_row(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_current_tick(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_current_speed(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_current_bpm(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_xmp_loop_count(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ayfly_format_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ayfly_chip_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ayfly_player_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ayfly_mixer_name(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_ayfly_channel_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_ayfly_loop_point_ms(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_ayfly_subsong_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_ayfly_current_subsong(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_ayfly_interrupt_hz(void);
+SP_ENGINE_API SpFloatArray siliconplayer_engine_get_open_mpt_channel_vu_levels(void);
+SP_ENGINE_API SpFloatArray siliconplayer_engine_get_channel_scope_samples(int32_t samplesPerChannel);
+SP_ENGINE_API SpIntArray siliconplayer_engine_get_channel_scope_cadence(void);
+SP_ENGINE_API void siliconplayer_engine_set_output_shadow_muted(uint8_t muted);
+SP_ENGINE_API void siliconplayer_engine_push_external_visualization_samples(const float* samples, size_t sampleCount, int32_t count, float vuLevel);
+SP_ENGINE_API SpIntArray siliconplayer_engine_get_channel_scope_text_state(int32_t maxChannels);
+SP_ENGINE_API int64_t siliconplayer_engine_get_channel_scope_data_serial(void);
+SP_ENGINE_API SpIntArray siliconplayer_engine_compute_channel_scope_triggers(const float* flatScopeData, size_t dataLen, int32_t samplesPerChannel, int32_t numChannels, int32_t triggerModeNative, int32_t algorithmMode, int32_t triggerWidthSamples, int32_t sampleRateHz);
+SP_ENGINE_API void siliconplayer_engine_reset_channel_scope_triggers(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vgm_game_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vgm_system_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vgm_release_date(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vgm_encoded_by(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vgm_notes(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vgm_file_version(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_vgm_device_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_audio_session_id(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vgm_used_chip_list(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_vgm_has_loop_point(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ffmpeg_codec_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ffmpeg_container_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ffmpeg_sample_format_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ffmpeg_channel_layout_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_ffmpeg_encoder_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_gme_system_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_gme_game_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_gme_copyright(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_gme_comment(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_gme_dumper(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_gme_track_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_gme_voice_count(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_gme_has_loop_point(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_gme_loop_start_ms(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_gme_loop_length_ms(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_lazy_usf2_game_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_lazy_usf2_copyright(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_lazy_usf2_year(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_lazy_usf2_usf_by(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_lazy_usf2_length_tag(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_lazy_usf2_fade_tag(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_lazy_usf2_enable_compare(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_lazy_usf2_enable_fifo_full(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vio2sf_game_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vio2sf_copyright(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vio2sf_year(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vio2sf_comment(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vio2sf_length_tag(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_vio2sf_fade_tag(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_libupse_game_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_libupse_copyright(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_libupse_year(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_libupse_comment(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_libupse_length_tag(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_libupse_fade_tag(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_viogsf_game_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_viogsf_copyright(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_viogsf_year(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_viogsf_comment(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_viogsf_length_tag(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_viogsf_fade_tag(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_nezplugpp_copyright(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_nezplugpp_detail(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_nezplugpp_format(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_nezplugpp_song_voices(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_nezplugpp_subtune_info(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_fluidsynth_format(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_fluidsynth_soundfont(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_fluidsynth_division(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_fluidsynth_channels_used(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_fluidsynth_loop_info(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_fluidsynth_tracks(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_format_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_clock_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_speed_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_compatibility_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_backend_name(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_sid_chip_count(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_model_summary(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_current_model_summary(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_base_address_summary(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sid_comment_summary(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_format_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_hardware_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_platform_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_replay_name(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_sc68_replay_rate_hz(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_sc68_track_count(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_album_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_year(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_ripper(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_converter(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_sc68_timer(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_sc68_can_asid(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_sc68_uses_ym(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_sc68_uses_ste(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_sc68_uses_amiga(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_adplug_description(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_adplug_pattern_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_adplug_current_pattern(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_adplug_order_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_adplug_current_order(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_adplug_current_row(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_adplug_current_speed(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_adplug_instrument_count(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_adplug_instrument_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_hively_format_name(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_format_version(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_position_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_restart_position(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_track_length_rows(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_track_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_instrument_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_speed_multiplier(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_current_position(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_current_row(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_current_tempo(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_hively_mix_gain_percent(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_hively_instrument_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_klystrack_format_name(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_klystrack_track_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_klystrack_instrument_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_klystrack_song_length_rows(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_klystrack_current_row(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_klystrack_instrument_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_dnfamitracker_instrument_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_dnfamitracker_sample_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_dnfamitracker_format_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_dnfamitracker_system_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_dnfamitracker_expansion_chips(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_dnfamitracker_current_song_title(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dnfamitracker_song_channel_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dnfamitracker_song_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dnfamitracker_frame_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dnfamitracker_rows_per_pattern(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dnfamitracker_song_speed(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dnfamitracker_song_tempo(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dnfamitracker_current_frame(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dnfamitracker_current_row(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_furnace_instrument_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_furnace_sample_names(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_furnace_format_name(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_song_version(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_furnace_system_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_furnace_system_names(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_system_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_song_channel_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_instrument_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_wavetable_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_sample_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_order_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_rows_per_pattern(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_current_order(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_current_row(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_current_tick(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_current_speed(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_furnace_groove_length(void);
+SP_ENGINE_API float siliconplayer_engine_get_furnace_current_hz(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_format_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_module_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_player_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_module_file_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_player_file_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_module_md5(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_detection_extension(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_detected_format_name(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_uade_detected_format_version(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_uade_detection_by_content(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_uade_detection_is_custom(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_uade_subsong_min(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_uade_subsong_max(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_uade_subsong_default(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_uade_current_subsong(void);
+SP_ENGINE_API int64_t siliconplayer_engine_get_uade_module_bytes(void);
+SP_ENGINE_API int64_t siliconplayer_engine_get_uade_song_bytes(void);
+SP_ENGINE_API int64_t siliconplayer_engine_get_uade_subsong_bytes(void);
+SP_ENGINE_API void siliconplayer_engine_teardown_output_stream(void);
+SP_ENGINE_API void siliconplayer_engine_start_with_pause_resume_fade(void);
+SP_ENGINE_API void siliconplayer_engine_stop_with_pause_resume_fade(void);
+SP_ENGINE_API void siliconplayer_engine_reconfigure_stream(uint8_t resumePlayback);
+SP_ENGINE_API void siliconplayer_engine_release_current_decoder(void);
+SP_ENGINE_API void siliconplayer_engine_load_audio_with_decoder(const char* path, const char* decoderName);
+SP_ENGINE_API SpStringArray siliconplayer_engine_get_decoder_claimants_for_file(const char* pathStr);
+SP_ENGINE_API SpStringArray siliconplayer_engine_get_decoder_extension_supporters_for_file(const char* pathStr);
+SP_ENGINE_API void siliconplayer_engine_set_fast_track_switch_startup_hint(uint8_t enabled);
+SP_ENGINE_API int32_t siliconplayer_engine_get_subtune_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_current_subtune_index(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_select_subtune(int32_t index);
+SP_ENGINE_API SpString siliconplayer_engine_get_subtune_title(int32_t index);
+SP_ENGINE_API SpString siliconplayer_engine_get_subtune_artist(int32_t index);
+SP_ENGINE_API double siliconplayer_engine_get_subtune_duration_seconds(int32_t index);
+SP_ENGINE_API int64_t siliconplayer_engine_get_track_bitrate(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_is_track_vbr(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_audio_backend_label(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_stream_burst_frames(void);
+SP_ENGINE_API void siliconplayer_engine_set_bit_perfect_mode(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_uac_settle_pilot_tone(uint8_t enabled);
+SP_ENGINE_API uint8_t siliconplayer_engine_is_bit_perfect_active(void);
+SP_ENGINE_API SpFloatArray siliconplayer_engine_get_visualization_waveform_scope(int32_t channelIndex, int32_t windowMs, int32_t triggerMode);
+SP_ENGINE_API SpFloatArray siliconplayer_engine_get_visualization_bars(void);
+SP_ENGINE_API SpFloatArray siliconplayer_engine_get_visualization_vu_levels(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_visualization_channel_count(void);
+SP_ENGINE_API int32_t siliconplayer_engine_render_offline_audio_frames(float* output, size_t outputSamples, int32_t numFrames, int32_t sampleRateHz);
+SP_ENGINE_API void siliconplayer_engine_set_offline_loop_point_repeat_passes(int32_t passes);
+SP_ENGINE_API int32_t siliconplayer_engine_get_offline_loop_point_wrap_count(void);
+SP_ENGINE_API void siliconplayer_engine_set_offline_render_mode(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_attach_audio_engine_to_visualizer(void* visHandle);
+SP_ENGINE_API void siliconplayer_engine_set_channel_scope_visualizer_active(uint8_t active);
+SP_ENGINE_API void siliconplayer_engine_set_background_playback_mode(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_master_gain(float gainDb);
+SP_ENGINE_API void siliconplayer_engine_set_plugin_gain(float gainDb);
+SP_ENGINE_API void siliconplayer_engine_set_song_gain(float gainDb);
+SP_ENGINE_API void siliconplayer_engine_set_effect_chain(const char* chainJson);
+SP_ENGINE_API SpString siliconplayer_engine_get_effect_chain(void);
+SP_ENGINE_API void siliconplayer_engine_set_spatializer_config(const char* configJson);
+SP_ENGINE_API SpString siliconplayer_engine_get_spatializer_config(void);
+SP_ENGINE_API SpString siliconplayer_engine_get_effect_descriptors_json(void);
+SP_ENGINE_API void siliconplayer_engine_set_force_mono(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_output_limiter_enabled(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_lookahead_clipper_mode(int32_t mode);
+SP_ENGINE_API void siliconplayer_engine_set_multi_channel_output_mode(int32_t mode);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_bass_enabled(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_bass_depth(int32_t depth);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_bass_range(int32_t range);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_surround_enabled(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_surround_depth(int32_t depth);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_surround_delay_ms(int32_t delayMs);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_reverb_enabled(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_reverb_depth(int32_t depth);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_reverb_preset(int32_t preset);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_bit_crush_enabled(uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_dsp_bit_crush_bits(int32_t bits);
+SP_ENGINE_API float siliconplayer_engine_get_master_gain(void);
+SP_ENGINE_API float siliconplayer_engine_get_plugin_gain(void);
+SP_ENGINE_API float siliconplayer_engine_get_song_gain(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_force_mono(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_dsp_bass_enabled(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dsp_bass_depth(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dsp_bass_range(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_dsp_surround_enabled(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dsp_surround_depth(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dsp_surround_delay_ms(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_dsp_reverb_enabled(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dsp_reverb_depth(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dsp_reverb_preset(void);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_dsp_bit_crush_enabled(void);
+SP_ENGINE_API int32_t siliconplayer_engine_get_dsp_bit_crush_bits(void);
+SP_ENGINE_API void siliconplayer_engine_set_master_channel_mute(int32_t channelIndex, uint8_t enabled);
+SP_ENGINE_API void siliconplayer_engine_set_master_channel_solo(int32_t channelIndex, uint8_t enabled);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_master_channel_mute(int32_t channelIndex);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_master_channel_solo(int32_t channelIndex);
+SP_ENGINE_API SpStringArray siliconplayer_engine_get_decoder_toggle_channel_names(void);
+SP_ENGINE_API SpByteArray siliconplayer_engine_get_decoder_toggle_channel_availability(void);
+SP_ENGINE_API void siliconplayer_engine_set_decoder_toggle_channel_muted(int32_t channelIndex, uint8_t enabled);
+SP_ENGINE_API uint8_t siliconplayer_engine_get_decoder_toggle_channel_muted(int32_t channelIndex);
+SP_ENGINE_API void siliconplayer_engine_clear_decoder_toggle_channel_mutes(void);
+SP_ENGINE_API SpStringArray siliconplayer_engine_get_registered_decoder_names(void);
+SP_ENGINE_API void siliconplayer_engine_set_decoder_enabled(const char* decoderName, uint8_t enabled);
+SP_ENGINE_API uint8_t siliconplayer_engine_is_decoder_enabled(const char* decoderName);
+SP_ENGINE_API void siliconplayer_engine_set_decoder_priority(const char* decoderName, int32_t priority);
+SP_ENGINE_API int32_t siliconplayer_engine_get_decoder_priority(const char* decoderName);
+SP_ENGINE_API int32_t siliconplayer_engine_get_decoder_default_priority(const char* decoderName);
+SP_ENGINE_API SpStringArray siliconplayer_engine_get_decoder_supported_extensions(const char* decoderName);
+SP_ENGINE_API SpStringArray siliconplayer_engine_get_decoder_enabled_extensions(const char* decoderName);
+SP_ENGINE_API void siliconplayer_engine_set_decoder_enabled_extensions(const char* decoderName, const char* const* extensions, size_t count);
+SP_ENGINE_API uint8_t siliconplayer_engine_decoder_supports_feature(const char* decoderName, const char* feature);
+SP_ENGINE_API int32_t siliconplayer_engine_get_channel_scope_text_capabilities(const char* decoderName);
+SP_ENGINE_API uint8_t siliconplayer_engine_has_decoder_extension_override(const char* decoderName);
+SP_ENGINE_API SpTrackMetadata siliconplayer_engine_probe_track_metadata(const char* pathStr, int32_t subtuneIndex);
+SP_ENGINE_API SpByteArray siliconplayer_engine_probe_track_artwork(const char* pathStr);
+SP_ENGINE_API void siliconplayer_engine_set_uade_runtime_paths(const char* baseDir, const char* uadeCorePath);
 
 #ifdef __cplusplus
 }

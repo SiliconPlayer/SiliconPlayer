@@ -60,69 +60,6 @@ internal fun resolveArchiveSourceToMountedFile(
     return targetFile
 }
 
-internal fun resolveArchiveMountedCompanionPath(
-    basePath: String?,
-    requestedPath: String?
-): String? {
-    val base = basePath?.trim().orEmpty().takeIf { it.isNotBlank() } ?: return null
-    val requestedRaw = requestedPath?.trim().orEmpty().takeIf { it.isNotBlank() } ?: return null
-    val baseFile = File(base)
-    val mountRoot = findArchiveMountRoot(baseFile) ?: return null
-    val mountCanonical = mountRoot.canonicalPath
-    val mountCanonicalPrefix = "$mountCanonical${File.separator}"
-
-    val resolvedRequested = runCatching {
-        val normalizedRequested = requestedRaw.replace('\\', '/')
-        val requestedAsFile = File(normalizedRequested)
-        val candidate = if (requestedAsFile.isAbsolute) {
-            requestedAsFile
-        } else {
-            File(baseFile.parentFile ?: mountRoot, normalizedRequested)
-        }
-        candidate.canonicalFile
-    }.getOrNull() ?: return null
-
-    val requestedCanonical = resolvedRequested.canonicalPath
-    if (requestedCanonical != mountCanonical && !requestedCanonical.startsWith(mountCanonicalPrefix)) {
-        return null
-    }
-    if (resolvedRequested.isDirectory) {
-        return null
-    }
-
-    val readyMarker = File(mountRoot, ARCHIVE_READY_MARKER)
-    if (!readyMarker.exists() || !readyMarker.isFile) {
-        return null
-    }
-    val archivePath = parseArchivePathFromReadyMarker(readyMarker) ?: return null
-    val archiveFile = File(archivePath)
-    if (!isSupportedArchive(archiveFile) || !archiveFile.exists() || !archiveFile.isFile) {
-        return null
-    }
-
-    val relativeEntryPath = requestedCanonical
-        .removePrefix(mountCanonical)
-        .trimStart(File.separatorChar)
-        .replace('\\', '/')
-        .trimStart('/')
-    if (relativeEntryPath.isBlank()) {
-        return null
-    }
-
-    ensureArchiveEntryExtracted(
-        archiveFile = archiveFile,
-        mountDir = mountRoot,
-        entryPath = relativeEntryPath,
-        outputFile = resolvedRequested
-    )
-    touchArchiveMountMarker(readyMarker)
-    return if (resolvedRequested.exists() && resolvedRequested.isFile) {
-        resolvedRequested.absolutePath
-    } else {
-        null
-    }
-}
-
 internal fun resolveArchiveMountedPathOrigin(path: File): ArchiveMountedPathOrigin? {
     val mountRoot = findArchiveMountRoot(path) ?: return null
     val readyMarker = File(mountRoot, ARCHIVE_READY_MARKER)

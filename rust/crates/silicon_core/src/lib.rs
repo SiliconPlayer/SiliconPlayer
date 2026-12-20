@@ -5,6 +5,7 @@ pub mod cache;
 pub mod config;
 pub mod core_prefs;
 pub mod effects;
+pub mod engine;
 pub mod export;
 pub mod library;
 pub mod http_browser;

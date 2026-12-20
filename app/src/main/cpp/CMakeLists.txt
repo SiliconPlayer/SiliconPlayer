@@ -19,6 +19,7 @@ add_library(
         siliconplayer
         SHARED
         SiliconPlayerNative.cpp
+        EngineApi.cpp
         EngineIoProvider.cpp
         EngineSession.cpp
         ChannelScopeSharedState.cpp

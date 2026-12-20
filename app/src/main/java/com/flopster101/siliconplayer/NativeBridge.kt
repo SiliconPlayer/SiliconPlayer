@@ -3,7 +3,6 @@ package com.flopster101.siliconplayer
 import com.flopster101.siliconplayer.platform.corePreferences
 
 import android.content.Context
-import com.flopster101.siliconplayer.data.resolveArchiveMountedCompanionPath
 import com.flopster101.siliconplayer.playback.PlatformDolbyPlayer
 
 object NativeBridge {
@@ -22,7 +21,7 @@ object NativeBridge {
     fun installContext(context: Context) {
         appContext = context.applicationContext
         SiliconCoreBridge.smbConfigure(context.cacheDir.absolutePath, context.filesDir.absolutePath)
-        installRustSmbProvider(SiliconCoreBridge.smbProviderAddresses())
+        installRustIoProvider(SiliconCoreBridge.ioProviderAddresses())
         val runtimeBaseDir = UadeRuntimeSupport.ensureInstalled(appContext!!)
         val runtimeCorePath = UadeRuntimeSupport.resolveUadeCoreExecutablePath(appContext!!)
         setUadeRuntimePaths(runtimeBaseDir ?: "", runtimeCorePath ?: "")
@@ -32,16 +31,7 @@ object NativeBridge {
         return checkNotNull(appContext) { "NativeBridge context is not installed" }
     }
 
-    private external fun installRustSmbProvider(addresses: LongArray)
-
-    @JvmStatic
-    fun resolveArchiveCompanionPathForNative(basePath: String?, requestedPath: String?): String? {
-        if (appContext == null) return null
-        return resolveArchiveMountedCompanionPath(
-            basePath = basePath,
-            requestedPath = requestedPath
-        )
-    }
+    private external fun installRustIoProvider(addresses: LongArray)
 
     @JvmStatic
     fun openSmbAvioHandle(requestUri: String): Long =

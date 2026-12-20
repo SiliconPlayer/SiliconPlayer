@@ -92,6 +92,7 @@ target_include_directories(chipgoodizer PUBLIC
 # -----------------------------------------------------------------------------
 set(MAIN_SOURCES
     "${APP_CPP_DIR}/SiliconPlayerNative.cpp"
+    "${APP_CPP_DIR}/EngineApi.cpp"
     "${APP_CPP_DIR}/EngineIoProvider.cpp"
     "${APP_CPP_DIR}/EngineSession.cpp"
     "${APP_CPP_DIR}/ChannelScopeSharedState.cpp"

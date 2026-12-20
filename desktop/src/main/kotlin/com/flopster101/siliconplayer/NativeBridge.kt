@@ -13,7 +13,7 @@ object NativeBridge {
     init {
         loadNativeLibraries()
         SiliconCoreBridge.smbConfigure(DesktopPaths.cacheDir().absolutePath, DesktopPaths.configDir().absolutePath)
-        installRustSmbProvider(SiliconCoreBridge.smbProviderAddresses())
+        installRustIoProvider(SiliconCoreBridge.ioProviderAddresses())
         initUadeRuntimePaths()
     }
 
@@ -101,19 +101,7 @@ object NativeBridge {
         }
     }
 
-    private external fun installRustSmbProvider(addresses: LongArray)
-
-    @JvmStatic
-    fun resolveArchiveCompanionPathForNative(basePath: String?, requestedPath: String?): String? {
-        if (basePath == null || requestedPath == null) return null
-        val baseFile = File(basePath)
-        val parent = baseFile.parentFile ?: return null
-        val direct = File(parent, requestedPath)
-        if (direct.exists() && direct.isFile) return direct.absolutePath
-        val byName = File(parent, File(requestedPath).name)
-        if (byName.exists() && byName.isFile) return byName.absolutePath
-        return null
-    }
+    private external fun installRustIoProvider(addresses: LongArray)
 
     @JvmStatic
     fun openSmbAvioHandle(requestUri: String): Long =
