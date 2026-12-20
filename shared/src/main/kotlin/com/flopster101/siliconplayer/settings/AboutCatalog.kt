@@ -1917,8 +1917,16 @@ internal object AboutCatalog {
     val cores: List<AboutEntity>
         get() = coreEntries
 
+    private val libraryGroups = libraryEntries.partition { entry ->
+        entry.id == "lib.smb2" || entry.id == "lib.ureq" ||
+            (entry.id.startsWith("lib.rust.") && entry.id != "lib.rust.sqlite")
+    }
+
     val libraries: List<AboutEntity>
-        get() = libraryEntries
+        get() = libraryGroups.second
+
+    val rustCrates: List<AboutEntity>
+        get() = libraryGroups.first
 
     private val generatedVersionResolver: (String) -> String? = { entityId ->
         try {
