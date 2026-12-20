@@ -156,20 +156,6 @@ source = "external/libxmp"
 license_dir = "external/libxmp/docs"
 
 [[dep]]
-id = "lib.smb2"
-spdx = "MIT OR Apache-2.0"
-license_dir = "tools/licenses/smb2"
-override = "0.44.0"
-note = "Rust dependency; version pinned in rust/Cargo.lock."
-
-[[dep]]
-id = "lib.ureq"
-spdx = "MIT OR Apache-2.0"
-license_dir = "tools/licenses/ureq"
-override = "2.12.1"
-note = "Rust dependency; version pinned in rust/Cargo.lock."
-
-[[dep]]
 id = "lib.json"
 spdx = "LicenseRef-JSON"
 override = "20240303"
@@ -343,3 +329,809 @@ note = "Silicon Player application license."
 id = "core.fluidsynth"
 spdx = "LGPL-2.1-or-later"
 source = "external/fluidsynth"
+
+[[dep]]
+id = "lib.rust.adler2"
+spdx = "0BSD OR MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/adler2"
+override = "2.0.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.aead"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/aead"
+override = "0.6.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.aes"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/aes"
+override = "0.9.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.aes-gcm"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/aes-gcm"
+override = "0.11.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.base64"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/base64"
+override = "0.22.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.bitflags"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/bitflags"
+override = "2.11.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.block-buffer"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/block-buffer"
+override = "0.12.3"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.bumpalo"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/bumpalo"
+override = "3.20.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.bytes"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/bytes"
+override = "1.12.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.ccm"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/ccm"
+override = "0.6.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.cesu8"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/cesu8"
+override = "1.1.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+license_files = ["tools/licenses/Apache-2.0.txt"]
+
+[[dep]]
+id = "lib.rust.cfg-if"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/cfg-if"
+override = "1.0.5"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.cipher"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/cipher"
+override = "0.5.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.cmac"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/cmac"
+override = "0.8.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.cmov"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/cmov"
+override = "0.5.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.combine"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/combine"
+override = "4.6.10"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.const-oid"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/const-oid"
+override = "0.10.3"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.cpubits"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/cpubits"
+override = "0.1.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.cpufeatures"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/cpufeatures"
+override = "0.3.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.crc32fast"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/crc32fast"
+override = "1.5.6"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.crypto-common"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/crypto-common"
+override = "0.2.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.ctr"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/ctr"
+override = "0.10.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.ctutils"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/ctutils"
+override = "0.4.9"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.dbl"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/dbl"
+override = "0.5.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.digest"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/digest"
+override = "0.11.3"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.equivalent"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/equivalent"
+override = "1.0.3"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.fallible-iterator"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/fallible-iterator"
+override = "0.3.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.fallible-streaming-iterator"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/fallible-streaming-iterator"
+override = "0.1.9"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.flate2"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/flate2"
+override = "1.1.11"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.foldhash"
+spdx = "Zlib"
+license_dir = "tools/licenses/rust/foldhash"
+override = "0.1.5"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.form_urlencoded"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/form_urlencoded"
+override = "1.2.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.futures-core"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/futures-core"
+override = "0.3.34"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.futures-task"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/futures-task"
+override = "0.3.34"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.futures-util"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/futures-util"
+override = "0.3.34"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.getrandom"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/getrandom"
+override = "0.2.17, 0.4.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.ghash"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/ghash"
+override = "0.6.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.hashbrown"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/hashbrown"
+override = "0.15.5, 0.17.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.hashlink"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/hashlink"
+override = "0.10.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.hmac"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/hmac"
+override = "0.13.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.hybrid-array"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/hybrid-array"
+override = "0.4.16"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.icu_collections"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/icu_collections"
+override = "2.1.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.icu_locale_core"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/icu_locale_core"
+override = "2.1.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.icu_normalizer"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/icu_normalizer"
+override = "2.1.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.icu_normalizer_data"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/icu_normalizer_data"
+override = "2.1.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.icu_properties"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/icu_properties"
+override = "2.1.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.icu_properties_data"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/icu_properties_data"
+override = "2.1.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.icu_provider"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/icu_provider"
+override = "2.1.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.idna"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/idna"
+override = "1.1.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.idna_adapter"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/idna_adapter"
+override = "1.2.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.indexmap"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/indexmap"
+override = "2.15.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.inout"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/inout"
+override = "0.2.6"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.itoa"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/itoa"
+override = "1.0.17"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.jni"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/jni"
+override = "0.21.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.jni-sys"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/jni-sys"
+override = "0.3.1, 0.4.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.libc"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/libc"
+override = "0.2.191"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.libloading"
+spdx = "ISC"
+license_dir = "tools/licenses/rust/libloading"
+override = "0.8.9"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.libsqlite3-sys"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/libsqlite3-sys"
+override = "0.32.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.litemap"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/litemap"
+override = "0.8.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.log"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/log"
+override = "0.4.35"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.lz4rip"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/lz4rip"
+override = "0.12.22"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.lz4rip-core"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/lz4rip-core"
+override = "0.7.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.lz4rip-decode"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/lz4rip-decode"
+override = "0.11.8"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.lz4rip-encode"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/lz4rip-encode"
+override = "0.10.27"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.md-5"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/md-5"
+override = "0.11.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.md4"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/md4"
+override = "0.11.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.memchr"
+spdx = "Unlicense OR MIT"
+license_dir = "tools/licenses/rust/memchr"
+override = "2.8.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.miniz_oxide"
+spdx = "MIT OR Zlib OR Apache-2.0"
+license_dir = "tools/licenses/rust/miniz_oxide"
+override = "0.9.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.mio"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/mio"
+override = "1.2.6"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.num_enum"
+spdx = "BSD-3-Clause OR MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/num_enum"
+override = "0.7.6"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.once_cell"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/once_cell"
+override = "1.21.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.pbkdf2"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/pbkdf2"
+override = "0.13.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.percent-encoding"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/percent-encoding"
+override = "2.3.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.pin-project-lite"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/pin-project-lite"
+override = "0.2.19"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.polyval"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/polyval"
+override = "0.7.3"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.potential_utf"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/potential_utf"
+override = "0.1.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.quick-xml"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/quick-xml"
+override = "0.37.5"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.rand_core"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/rand_core"
+override = "0.10.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.ring"
+spdx = "Apache-2.0 AND ISC"
+license_dir = "tools/licenses/rust/ring"
+override = "0.17.14"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.rusqlite"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/rusqlite"
+override = "0.34.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.rustls"
+spdx = "Apache-2.0 OR ISC OR MIT"
+license_dir = "tools/licenses/rust/rustls"
+override = "0.23.49"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.rustls-pki-types"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/rustls-pki-types"
+override = "1.16.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.rustls-webpki"
+spdx = "ISC"
+license_dir = "tools/licenses/rust/rustls-webpki"
+override = "0.103.17"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.serde"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/serde"
+override = "1.0.228"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.serde_core"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/serde_core"
+override = "1.0.228"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.serde_json"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/serde_json"
+override = "1.0.149"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.sha1"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/sha1"
+override = "0.11.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.sha2"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/sha2"
+override = "0.11.3"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.simd-adler32"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/simd-adler32"
+override = "0.3.10"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.slab"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/slab"
+override = "0.4.12"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.smallvec"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/smallvec"
+override = "1.15.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.smb2"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/smb2"
+override = "0.44.0"
+note = "Rust dependency; version pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.socket2"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/socket2"
+override = "0.6.7"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.stable_deref_trait"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/stable_deref_trait"
+override = "1.2.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.subtle"
+spdx = "BSD-3-Clause"
+license_dir = "tools/licenses/rust/subtle"
+override = "2.6.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.thiserror"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/thiserror"
+override = "1.0.69, 2.0.21"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.tinystr"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/tinystr"
+override = "0.8.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.tokio"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/tokio"
+override = "1.54.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.typenum"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/typenum"
+override = "1.20.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.universal-hash"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/universal-hash"
+override = "0.6.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.untrusted"
+spdx = "ISC"
+license_dir = "tools/licenses/rust/untrusted"
+override = "0.9.0"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.ureq"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/ureq"
+override = "2.12.1"
+note = "Rust dependency; version pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.url"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/url"
+override = "2.5.8"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.utf8_iter"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/utf8_iter"
+override = "1.0.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.webpki-roots"
+spdx = "CDLA-Permissive-2.0"
+license_dir = "tools/licenses/rust/webpki-roots"
+override = "0.26.11, 1.0.12"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.writeable"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/writeable"
+override = "0.6.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.yoke"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/yoke"
+override = "0.8.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.zerofrom"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/zerofrom"
+override = "0.1.6"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.zeroize"
+spdx = "Apache-2.0 OR MIT"
+license_dir = "tools/licenses/rust/zeroize"
+override = "1.9.2"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.zerotrie"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/zerotrie"
+override = "0.2.3"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.zerovec"
+spdx = "Unicode-3.0"
+license_dir = "tools/licenses/rust/zerovec"
+override = "0.11.5"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.zip"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/zip"
+override = "2.6.1"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.zmij"
+spdx = "MIT"
+license_dir = "tools/licenses/rust/zmij"
+override = "1.0.21"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.zopfli"
+spdx = "Apache-2.0"
+license_dir = "tools/licenses/rust/zopfli"
+override = "0.8.4"
+note = "Rust dependency; versions pinned in rust/Cargo.lock."
+
+[[dep]]
+id = "lib.rust.sqlite"
+spdx = "LicenseRef-Public-Domain"
+license_dir = "tools/licenses/rust/sqlite"
+override = "3.49.1"
+note = "SQLite amalgamation bundled by libsqlite3-sys."
+
+[[dep]]
+id = "lib.rust.std"
+spdx = "MIT OR Apache-2.0"
+license_dir = "tools/licenses/rust/standard-library"
+override = "1.100.1"
+note = "Rust standard library and upstream third-party copyright notices."
