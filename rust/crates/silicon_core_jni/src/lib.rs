@@ -3257,3 +3257,135 @@ pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_http
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| silicon_core::source::http_transport::close(handle)));
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionCreate(
+    _env: JNIEnv, _class: JClass,
+) -> jlong {
+    catch_unwind(silicon_core::playback::session::create).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionClose(
+    _env: JNIEnv, _class: JClass, handle: jlong,
+) {
+    let _ = catch_unwind(|| silicon_core::playback::session::close(handle));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionChange(
+    mut env: JNIEnv, _class: JClass, handle: jlong, change: JString,
+) -> jboolean {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let raw = jstring_arg(&mut env, &change)?;
+        let change = serde_json::from_str(&raw).ok()?;
+        silicon_core::playback::session::with_session(handle, |session| session.change(change))
+    })).ok().flatten();
+    if result.is_some() { JNI_TRUE } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionActivate(
+    mut env: JNIEnv, _class: JClass, handle: jlong, playlist: JString, entry: JString, shuffle: jboolean, reorder: jboolean,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let playlist = serde_json::from_str(&jstring_arg(&mut env, &playlist)?).ok()?;
+        let entry = if entry.is_null() { None } else { jstring_arg(&mut env, &entry) };
+        silicon_core::playback::session::with_session(handle, |session| {
+            session.activate(playlist, entry, shuffle != 0, reorder != 0).ok()
+        }).flatten()
+    })).ok().flatten();
+    match result {
+        Some(value) => new_jstring(&mut env, &value.to_string()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionAdjacent(
+    mut env: JNIEnv, _class: JClass, handle: jlong, entry: JString, offset: jint, wrap: jboolean,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let entry = if entry.is_null() { None } else { jstring_arg(&mut env, &entry) };
+        silicon_core::playback::session::with_session(handle, |session| {
+            session.adjacent(entry.as_deref(), offset, wrap != 0)
+        })
+    })).ok().flatten().unwrap_or(serde_json::Value::Null);
+    new_jstring(&mut env, &result.to_string())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionSnapshot(
+    mut env: JNIEnv, _class: JClass, handle: jlong,
+) -> jstring {
+    let result = catch_unwind(|| silicon_core::playback::session::with_session(handle, |session| {
+        serde_json::to_string(session).ok()
+    })).ok().flatten().flatten();
+    match result {
+        Some(value) => new_jstring(&mut env, &value),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRemoteQueueUpdate(
+    mut env: JNIEnv, _class: JClass, current: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let current = jstring_arg(&mut env, &current)?;
+        let current = serde_json::from_str(&current).ok()?;
+        Some(silicon_core::playback::session::remote_queue_update(current))
+    })).ok().flatten();
+    match result {
+        Some(value) => new_jstring(&mut env, &value.to_string()),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackRemoteQueueResolve(
+    mut env: JNIEnv, _class: JClass, source: JString,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let source = if source.is_null() { None } else { jstring_arg(&mut env, &source) };
+        silicon_core::playback::session::remote_queue_resolve(source.as_deref())
+    })).unwrap_or_else(|_| serde_json::json!([]));
+    new_jstring(&mut env, &result.to_string())
+}
+
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionNavigationEntry(
+    mut env: JNIEnv, _class: JClass, handle: jlong, source: JString, subtune: jint,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let source = if source.is_null() { None } else { jstring_arg(&mut env, &source) };
+        silicon_core::playback::session::with_session(handle, |session| session.navigation_entry(source.as_deref(), subtune)).flatten()
+    })).ok().flatten();
+    match result {
+        Some(value) => new_jstring(&mut env, &value),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionGeneration(
+    _env: JNIEnv, _class: JClass, handle: jlong, transport: jboolean, advance: jboolean,
+) -> jlong {
+    catch_unwind(|| silicon_core::playback::session::with_session(handle, |session| {
+        session.generation(transport != 0, advance != 0)
+    })).ok().flatten().unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_flopster101_siliconplayer_SiliconCoreBridge_playbackSessionRetainStopped(
+    mut env: JNIEnv, _class: JClass, handle: jlong, keep: jboolean, engine: jboolean,
+) -> jstring {
+    let result = catch_unwind(|| silicon_core::playback::session::with_session(handle, |session| {
+        session.retain_stopped_selection(keep != 0, engine != 0)
+    })).ok().flatten();
+    match result {
+        Some(value) => new_jstring(&mut env, &value.to_string()),
+        None => std::ptr::null_mut(),
+    }
+}

@@ -155,6 +155,18 @@ object SiliconCoreBridge {
     external fun playbackRepeatCycle(active: String?, flags: Int, includeSubtune: Boolean, includeTrack: Boolean): String?
 
     @JvmStatic
+    external fun playbackSessionCreate(): Long
+    external fun playbackSessionClose(handle: Long)
+    external fun playbackSessionChange(handle: Long, change: String): Boolean
+    external fun playbackSessionActivate(handle: Long, playlist: String, entry: String?, shuffle: Boolean, reorder: Boolean): String?
+    external fun playbackSessionAdjacent(handle: Long, entry: String?, offset: Int, wrap: Boolean): String
+    external fun playbackSessionSnapshot(handle: Long): String?
+    external fun playbackSessionRetainStopped(handle: Long, keep: Boolean, engine: Boolean): String?
+    external fun playbackSessionNavigationEntry(handle: Long, source: String?, subtune: Int): String?
+    external fun playbackSessionGeneration(handle: Long, transport: Boolean, advance: Boolean): Long
+    external fun playbackRemoteQueueUpdate(current: String): String
+    external fun playbackRemoteQueueResolve(source: String?): String
+
     external fun playbackResolveAdjacentIndex(currentIndex: Int, offset: Int, size: Int, wrap: Boolean): Int
 
     @JvmStatic

@@ -122,6 +122,7 @@ import com.flopster101.siliconplayer.library.LibraryAlbumDetail
 import com.flopster101.siliconplayer.library.LibraryRepository
 import com.flopster101.siliconplayer.library.LibraryTrackEntity
 import org.json.JSONArray
+import org.json.JSONObject
 import com.flopster101.siliconplayer.playback.applyTrackSelectionAction
 import com.flopster101.siliconplayer.session.exportCachedFilesToTree
 import com.flopster101.siliconplayer.platform.LocalAppPreferences
@@ -603,6 +604,7 @@ internal fun openPlaylistEntry(
 
 internal fun playAdjacentPlaylistEntry(
     context: Context,
+    corePlaybackSession: CorePlaybackSession,
     activePlaylist: StoredPlaylist?,
     currentEntryId: String?,
     offset: Int,
@@ -620,14 +622,11 @@ internal fun playAdjacentPlaylistEntry(
 ): Boolean {
     val playlist = activePlaylist ?: return false
     val entries = playlist.entries
-    if (entries.isEmpty()) return false
-    val currentIndex = currentEntryId
-        ?.let { entryId -> entries.indexOfFirst { it.id == entryId } }
-        ?: -1
-    if (currentIndex !in entries.indices) return false
+    if (entries.isEmpty() || currentEntryId.isNullOrBlank()) return false
     val shouldWrap = wrapOverride ?: playlistWrapNavigation
-    val targetIndex = resolveAdjacentIndex(currentIndex, offset, entries.size, shouldWrap) ?: return false
-    if (shouldWrap && targetIndex != currentIndex + offset && notifyWrap) {
+    val navigation = corePlaybackSession.adjacent(currentEntryId, offset, shouldWrap) ?: return false
+    val targetIndex = navigation.first
+    if (navigation.wrapped && notifyWrap) {
         val message = if (offset < 0) {
             "Wrapped to last track"
         } else {
@@ -1091,6 +1090,7 @@ private class LibraryActionHandlers(
 )
 
 private fun createLibraryActionHandlers(
+    corePlaybackSession: CorePlaybackSession,
     context: Context,
     appScope: CoroutineScope,
     trackLoadDelegates: AppNavigationTrackLoadDelegates,
@@ -1104,9 +1104,7 @@ private fun createLibraryActionHandlers(
     onPendingPlaylistSubtuneSelectionChanged: (PendingPlaylistSubtuneSelection?) -> Unit
 ): LibraryActionHandlers {
     fun openQueue(entry: PlaylistTrackEntry, queue: StoredPlaylist, shuffleActive: Boolean) {
-        activePlaylistState(queue)
-        activePlaylistEntryIdState(entry.id)
-        activePlaylistShuffleState(shuffleActive)
+        corePlaybackSession.activate(queue, shuffle = shuffleActive, entryId = entry.id, reorder = false)
         openPlaylistEntry(
             context = context,
             entry = entry,
@@ -1135,13 +1133,13 @@ private fun createLibraryActionHandlers(
             }
         },
         onShuffle = { tracks, title ->
-            val entries = tracks.map { it.toPlaylistTrackEntry() }.shuffledPlaybackQueue()
-            entries.firstOrNull()?.let { firstEntry ->
-                openQueue(
-                    firstEntry,
+            val entries = tracks.map { it.toPlaylistTrackEntry() }
+            if (entries.isNotEmpty()) {
+                val queue = corePlaybackSession.activate(
                     StoredPlaylist(title = title, format = PlaylistStoredFormat.Internal, entries = entries),
-                    true
+                    shuffle = true
                 )
+                queue.entries.firstOrNull()?.let { openQueue(it, queue, true) }
             }
         },
         onAddFavorites = { tracks ->
@@ -1419,19 +1417,20 @@ private fun AppNavigation(
     var settingsRouteHistory by remember { mutableStateOf<List<SettingsRoute>>(emptyList()) }
     var selectedPluginName by remember { mutableStateOf<String?>(null) }
     var settingsReturnView by remember { mutableStateOf(MainView.Home) }
-    var selectedFile by remember { mutableStateOf<File?>(null) }
-    var lastStoppedFile by remember { mutableStateOf<File?>(null) }
-    var lastStoppedSourceId by remember { mutableStateOf<String?>(null) }
+    val corePlaybackSession = rememberCorePlaybackSession()
+    var selectedFile by corePlaybackSession.localFile
+    var lastStoppedFile by corePlaybackSession.stoppedFile
+    var lastStoppedSourceId by corePlaybackSession.stoppedSourceId
     var duration by remember { mutableDoubleStateOf(0.0) }
     // Pass to overlays as a stable State reference so AppNavigation's body
     // does not subscribe to the playback poll.
     val positionState = remember { mutableDoubleStateOf(0.0) }
     var position by positionState
     var deferredPlaybackSeek by remember { mutableStateOf<DeferredPlaybackSeek?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
+    var isPlaying by corePlaybackSession.playing
     var seekInProgress by remember { mutableStateOf(false) }
     var seekUiBusy by remember { mutableStateOf(false) }
-    var playbackStartInProgress by remember { mutableStateOf(false) }
+    var playbackStartInProgress by corePlaybackSession.starting
     var seekStartedAtMs by remember { mutableLongStateOf(0L) }
     var seekRequestedAtMs by remember { mutableLongStateOf(0L) }
     var isPlayerExpanded by remember { mutableStateOf(false) }
@@ -1457,15 +1456,15 @@ private fun AppNavigation(
             prefs.getBoolean(AppPreferenceKeys.PERSIST_REPEAT_MODE, true)
         )
     }
-    var activeRepeatMode by remember { mutableStateOf(RepeatMode.None) }
+    var activeRepeatMode by corePlaybackSession.repeatMode
     var metadataTitle by remember { mutableStateOf("") }
     var metadataArtist by remember { mutableStateOf("") }
     var metadataAlbum by remember { mutableStateOf("") }
     var metadataSampleRate by remember { mutableIntStateOf(0) }
     var metadataChannelCount by remember { mutableIntStateOf(0) }
     var metadataBitDepthLabel by remember { mutableStateOf("Unknown") }
-    var subtuneCount by remember { mutableIntStateOf(0) }
-    var currentSubtuneIndex by remember { mutableIntStateOf(0) }
+    var subtuneCount by corePlaybackSession.subtuneCount
+    var currentSubtuneIndex by corePlaybackSession.subtuneIndex
     var lastUsedCoreName by remember { mutableStateOf<String?>(null) }
     var subtuneEntries by remember { mutableStateOf<List<SubtuneEntry>>(emptyList()) }
     var showSubtuneSelectorDialog by remember { mutableStateOf(false) }
@@ -1535,13 +1534,24 @@ private fun AppNavigation(
         )
     }
     var externalTrackInfoDialogRequestToken by remember { mutableIntStateOf(0) }
-    var activePlaylist by remember { mutableStateOf<StoredPlaylist?>(null) }
-    var activePlaylistEntryId by remember { mutableStateOf<String?>(null) }
+    var activePlaylist by corePlaybackSession.playlist
+    var activePlaylistEntryId by corePlaybackSession.entryId
     val libraryDetail = rememberLibraryDetailState(context)
     val librarySurfaceState = remember { LibrarySurfaceState() }
-    var activePlaylistShuffleActive by remember { mutableStateOf(false) }
-    var lastStoppedPlaylistResume by remember { mutableStateOf<LastStoppedPlaylistResume?>(null) }
-    var pendingPlaylistSubtuneSelection by remember { mutableStateOf<PendingPlaylistSubtuneSelection?>(null) }
+    var activePlaylistShuffleActive by corePlaybackSession.shuffle
+    var lastStoppedPlaylistResume by remember(corePlaybackSession) {
+        corePlaybackSession.stoppedPlaylist<LastStoppedPlaylistResume?>(null) { resume ->
+            resume?.let {
+                JSONObject().put("playlist", JSONObject(writeStoredPlaylistToJson(it.playlist)))
+                    .put("entryId", it.entryId)
+            }
+        }
+    }
+    var pendingPlaylistSubtuneSelection by remember(corePlaybackSession) {
+        corePlaybackSession.pendingSubtune<PendingPlaylistSubtuneSelection?>(null) { pending ->
+            pending?.let { JSONObject().put("sourceId", it.sourceId).put("subtuneIndex", it.subtuneIndex) }
+        }
+    }
     var networkNodes by remember {
         mutableStateOf(readNetworkNodes(prefs))
     }
@@ -1934,7 +1944,7 @@ private fun AppNavigation(
         )
     }
 
-    val settingsStates = rememberAppNavigationSettingsStates(prefs)
+    val settingsStates = rememberAppNavigationSettingsStates(prefs, corePlaybackSession)
     androidx.compose.runtime.DisposableEffect(prefs) {
         val listener = com.flopster101.siliconplayer.platform.AppPreferences.OnChangeListener { _, key ->
             if (key == AppPreferenceKeys.AUDIO_SPATIALIZER_CONFIG) {
@@ -1974,8 +1984,10 @@ private fun AppNavigation(
 
 
 
-    var currentPlaybackRequestUrl by remember {
-        mutableStateOf(prefs.getString(AppPreferenceKeys.SESSION_CURRENT_REQUEST_URL, null))
+    var currentPlaybackRequestUrl by remember(corePlaybackSession) {
+        corePlaybackSession.requestUrl.apply {
+            value = prefs.getString(AppPreferenceKeys.SESSION_CURRENT_REQUEST_URL, null)
+        }
     }
     fun persistSessionRemotePlayableSourceIds(sourceIds: List<String>) {
         val normalized = sourceIds
@@ -2038,19 +2050,11 @@ private fun AppNavigation(
         currentSubtuneIndex = currentSubtuneIndex
     )
     val isCurrentTrackFavorited = currentFavoriteEntry != null
-    val currentPlaylistNavigationEntryId = pendingPlaylistEntry
-        ?.id
-        ?: activePlaylist
-        ?.entries
-        ?.firstOrNull { entry ->
-            playlistEntryMatchesPlayback(
-                entry = entry,
-                activeSourceId = currentTrackPathOrUrl,
-                currentSubtuneIndex = currentSubtuneIndex
-            )
-        }
-        ?.id
-        ?: activePlaylistEntryId
+    val currentPlaylistNavigationEntryId = remember(
+        activePlaylist, activePlaylistEntryId, pendingPlaylistSubtuneSelection, currentTrackPathOrUrl, currentSubtuneIndex
+    ) {
+        corePlaybackSession.navigationEntry(currentTrackPathOrUrl, currentSubtuneIndex)
+    }
     LaunchedEffect(
         activePlaylist,
         currentPlaylistNavigationEntryId,
@@ -2509,7 +2513,6 @@ private fun AppNavigation(
         onSelectedFileChanged = { selectedFile = it },
         currentPlaybackSourceIdProvider = { settingsStates.currentPlaybackSourceId.value },
         onCurrentPlaybackSourceIdChanged = { updateCurrentPlaybackSource(it) },
-        currentPlaybackRequestUrlProvider = { currentPlaybackRequestUrl },
         onCurrentPlaybackRequestUrlChanged = { currentPlaybackRequestUrl = it },
         isPlayingProvider = { isPlaying },
         onIsPlayingChanged = { isPlaying = it },
@@ -2550,10 +2553,7 @@ private fun AppNavigation(
             artworkReloadToken += 1
         },
         onIgnoreCoreVolumeForSongChanged = { ignoreCoreVolumeForSong = it },
-        onLastStoppedChanged = { file, sourceId ->
-            lastStoppedFile = file
-            lastStoppedSourceId = sourceId
-        },
+        retainStoppedSelection = { keep -> corePlaybackSession.retainStoppedSelection(keep) },
         addRecentPlayedTrackFromPlaybackContext = { path, locationId, title, artist ->
             addRecentPlayedTrackFromPlaybackContext(path, locationId, title, artist)
         },
@@ -2594,6 +2594,7 @@ private fun AppNavigation(
     )
 
     val libraryActions = createLibraryActionHandlers(
+        corePlaybackSession = corePlaybackSession,
         context = context,
         appScope = appScope,
         trackLoadDelegates = trackLoadDelegates,
@@ -2713,6 +2714,7 @@ private fun AppNavigation(
         }
     )
     val playbackNavActions = buildAppNavigationPlaybackNavigationActions(
+        corePlaybackSession = corePlaybackSession,
         context = context,
         appScope = appScope,
         activeRepeatModeProvider = { activeRepeatMode },
@@ -4015,27 +4017,19 @@ private fun AppNavigation(
                             )
                         },
                 onPlayStoredPlaylist = { playlist ->
-                    activePlaylist = playlist
-                    activePlaylistEntryId = playlist.entries.firstOrNull()?.id
-                    activePlaylistShuffleActive = false
+                    corePlaybackSession.activate(playlist, shuffle = false)
                     playlist.entries.firstOrNull()?.let { entry ->
                         playPlaylistEntryAction(entry, playlist, null)
                     }
                 },
                 onShuffleStoredPlaylist = { playlist ->
-                    val shuffledEntries = playlist.entries.shuffledPlaybackQueue()
-                    val shuffledPlaylist = playlist.copy(entries = shuffledEntries)
-                    activePlaylist = shuffledPlaylist
-                    activePlaylistEntryId = shuffledPlaylist.entries.firstOrNull()?.id
-                    activePlaylistShuffleActive = true
+                    val shuffledPlaylist = corePlaybackSession.activate(playlist, shuffle = true)
                     shuffledPlaylist.entries.firstOrNull()?.let { entry ->
                         playPlaylistEntryAction(entry, shuffledPlaylist, null)
                     }
                 },
                 onOpenStoredPlaylistEntry = { entry, playlist ->
-                    activePlaylist = playlist
-                    activePlaylistEntryId = entry.id
-                    activePlaylistShuffleActive = false
+                    corePlaybackSession.activate(playlist, shuffle = false, entryId = entry.id)
                     playPlaylistEntryAction(entry, playlist, null)
                 },
                 onPlayFavoritePlaylist = {
@@ -4061,11 +4055,9 @@ private fun AppNavigation(
                     }
                 },
                 onShuffleFavoritePlaylist = {
-                    val shuffledEntries = sortedFavoriteEntries.shuffledPlaybackQueue()
-                    val shuffledPlaylist = buildFavoritesPlaybackPlaylist(shuffledEntries)
-                    activePlaylist = shuffledPlaylist
-                    activePlaylistEntryId = shuffledPlaylist.entries.firstOrNull()?.id
-                    activePlaylistShuffleActive = true
+                    val shuffledPlaylist = corePlaybackSession.activate(
+                        buildFavoritesPlaybackPlaylist(sortedFavoriteEntries), shuffle = true
+                    )
                     shuffledPlaylist.entries.firstOrNull()?.let { entry ->
                         openPlaylistEntry(
                             context = context,

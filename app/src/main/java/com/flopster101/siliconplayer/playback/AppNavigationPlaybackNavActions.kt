@@ -16,6 +16,7 @@ internal data class AppNavigationPlaybackNavigationActions(
 )
 
 internal fun buildAppNavigationPlaybackNavigationActions(
+    corePlaybackSession: CorePlaybackSession,
     context: Context,
     appScope: CoroutineScope,
     activeRepeatModeProvider: () -> RepeatMode,
@@ -57,6 +58,7 @@ internal fun buildAppNavigationPlaybackNavigationActions(
             ) {
                 if (usesSelfContainedPlaylistQueueProvider()) {
                     playAdjacentPlaylistEntry(
+                        corePlaybackSession = corePlaybackSession,
                         context = context,
                         activePlaylist = activePlaylist,
                         currentEntryId = currentPlaylistEntryId,
@@ -123,6 +125,7 @@ internal fun buildAppNavigationPlaybackNavigationActions(
                 !currentPlaylistEntryId.isNullOrBlank()
         ) {
             playAdjacentPlaylistEntry(
+                corePlaybackSession = corePlaybackSession,
                 context = context,
                 activePlaylist = activePlaylist,
                 currentEntryId = currentPlaylistEntryId,

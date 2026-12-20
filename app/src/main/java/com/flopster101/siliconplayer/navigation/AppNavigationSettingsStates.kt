@@ -148,7 +148,8 @@ internal data class AppNavigationSettingsStates(
 
 @Composable
 internal fun rememberAppNavigationSettingsStates(
-    prefs: CorePreferences
+    prefs: CorePreferences,
+    corePlaybackSession: CorePlaybackSession
 ): AppNavigationSettingsStates {
     val spatializerConfig = remember {
         mutableStateOf(
@@ -707,7 +708,7 @@ internal fun rememberAppNavigationSettingsStates(
         mutableStateOf(prefs.getBoolean(AppPreferenceKeys.OPEN_PLAYER_FROM_NOTIFICATION, true))
     }
     val playbackWatchPath = remember { mutableStateOf<String?>(null) }
-    val currentPlaybackSourceId = remember { mutableStateOf<String?>(null) }
+    val currentPlaybackSourceId = corePlaybackSession.sourceId
 
     return AppNavigationSettingsStates(
         spatializerConfig = spatializerConfig,

@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.CrsidOptionKeys
+import com.flopster101.siliconplayer.CorePlaybackSession
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.EndFadeCurve
 import com.flopster101.siliconplayer.GmeDefaults
@@ -39,7 +40,6 @@ import com.flopster101.siliconplayer.audio.resolveEffectiveEffectChainForPrefs
 import com.flopster101.siliconplayer.export.AudioExportRenderOptions
 import com.flopster101.siliconplayer.platform.AppPreferences
 import java.io.File
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,9 +50,7 @@ import kotlinx.coroutines.launch
 class DesktopPlaybackSession(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default)
 ) {
-    // Guards an async play against a stop/pause that lands first: only the
-    // latest request may start the engine.
-    private val playGeneration = AtomicLong(0L)
+    internal val coreState = CorePlaybackSession()
 
     var onDecoderFallback: ((String, String) -> Unit)? = null
 
@@ -63,10 +61,10 @@ class DesktopPlaybackSession(
     // AVRCP senders poll our state slowly; a stale PAUSE echo landing just
     // after our resume must not re-pause. UI and MPRIS pauses stay immediate.
     private var lastResumeRequestNs = 0L
-    var currentFile by mutableStateOf<File?>(null)
+    var currentFile by coreState.localFile
         private set
 
-    var isPlaying by mutableStateOf(false)
+    var isPlaying by coreState.playing
         private set
 
     var positionSeconds by mutableDoubleStateOf(0.0)
@@ -99,13 +97,13 @@ class DesktopPlaybackSession(
     var bitDepthLabel by mutableStateOf("")
         private set
 
-    var repeatMode by mutableStateOf(RepeatMode.None)
+    var repeatMode by coreState.repeatMode
         private set
 
-    var subtuneIndex by mutableIntStateOf(0)
+    var subtuneIndex by coreState.subtuneIndex
         private set
 
-    var subtuneCount by mutableIntStateOf(0)
+    var subtuneCount by coreState.subtuneCount
         private set
 
     var subtuneEntries by mutableStateOf<List<SubtuneEntry>>(emptyList())
@@ -115,9 +113,9 @@ class DesktopPlaybackSession(
         private set
 
     // Remote-aware playback identity, mirroring Android's currentPlaybackSourceId.
-    var currentSourceId by mutableStateOf<String?>(null)
+    var currentSourceId by coreState.sourceId
         private set
-    var currentRequestUrl by mutableStateOf<String?>(null)
+    var currentRequestUrl by coreState.requestUrl
         private set
 
     var playbackCapabilitiesFlags by mutableIntStateOf(0)
@@ -136,9 +134,9 @@ class DesktopPlaybackSession(
     private var isUserSeeking = false
     private var flacBitDepthProbePath: String? = null
     private var flacBitDepthProbeResult = "Unknown"
-    private var currentSource: String? = null
-    private var stoppedSource: String? = null
-    private var stoppedSubtuneIndex: Int? = null
+    private var currentSource by coreState.engineSource
+    private var stoppedSource by coreState.stoppedEngineSource
+    private var stoppedSubtuneIndex by coreState.stoppedSubtune
     // Live prefs source for track-open native pushes; attached once host prefs exist.
     var trackOptionsPrefs: AppPreferences? = null
     var audioExportOptions: AudioExportRenderOptions? = null
@@ -384,10 +382,10 @@ class DesktopPlaybackSession(
         if (currentFile == null) return
         // Engine start can rebuild the output device synchronously; never
         // block the caller (UI or MPRIS) on it.
-        val generation = playGeneration.incrementAndGet()
+        val generation = coreState.generation(transport = true, advance = true)
         val useFade = fadePauseResume && positionSeconds > 0.05
         scope.launch(Dispatchers.IO) {
-            if (generation != playGeneration.get()) return@launch
+            if (generation != coreState.generation(transport = true, advance = false)) return@launch
             if (useFade) {
                 NativeBridge.startEngineWithPauseResumeFadeNative()
             } else {
@@ -404,7 +402,7 @@ class DesktopPlaybackSession(
     }
 
     fun pause() {
-        playGeneration.incrementAndGet()
+        coreState.generation(transport = true, advance = true)
         // The paused track keeps its SMB handle: cancelling here replays on
         // resume as buffered audio plus a fake natural-end restart at 0.
         if (fadePauseResume && positionSeconds > 0.05) {
@@ -426,14 +424,11 @@ class DesktopPlaybackSession(
     fun canResume(): Boolean = currentFile != null || stoppedSource != null
 
     fun stop() {
-        playGeneration.incrementAndGet()
+        coreState.generation(transport = true, advance = true)
         NativeBridge.cancelActiveSmbAvioHandles()
         NativeBridge.stopEngineNative()
         NativeBridge.releaseCurrentDecoder()
-        if (currentSource != null) {
-            stoppedSource = currentSource
-            stoppedSubtuneIndex = subtuneIndex.takeIf { subtuneCount > 1 }
-        }
+        coreState.retainStoppedSelection(keep = true, engine = true)
         isPlaying = false
         clearTrackState()
     }
@@ -661,6 +656,7 @@ class DesktopPlaybackSession(
         tickerJob?.cancel()
         tickerJob = null
         stop()
+        coreState.close()
     }
 }
 

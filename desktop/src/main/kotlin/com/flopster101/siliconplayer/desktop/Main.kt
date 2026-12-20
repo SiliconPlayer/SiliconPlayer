@@ -174,7 +174,6 @@ import com.flopster101.siliconplayer.externalPlaylistRecentOverride
 import com.flopster101.siliconplayer.isSupportedPlaylistFile
 import com.flopster101.siliconplayer.parsePlaylistDocument
 import com.flopster101.siliconplayer.isPlaylistSubtunePinned
-import com.flopster101.siliconplayer.matchPlaylistEntryForPlayback
 import com.flopster101.siliconplayer.pinnedTransportSubtuneCount
 import com.flopster101.siliconplayer.playingPlaylistBrowserFile
 import com.flopster101.siliconplayer.pinnedTransportSubtuneIndex
@@ -281,7 +280,6 @@ import java.awt.KeyboardFocusManager
 import java.awt.event.KeyEvent as AwtKeyEvent
 import java.io.File
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 import javax.swing.SwingUtilities
 
 // Mini player docking: Android's MiniPlayerOverlayHost floats the bar 14.dp/6.dp inside the
@@ -403,11 +401,11 @@ fun main(args: Array<String>) = application {
     val session = remember { DesktopPlaybackSession() }
     // Active queue context; hoisted early so every player header below,
     // including the window title, can prefer entry over decoder metadata.
-    var activePlaylist by remember { mutableStateOf<StoredPlaylist?>(null) }
-    var activePlaylistEntryId by remember { mutableStateOf<String?>(null) }
+    var activePlaylist by session.coreState.playlist
+    var activePlaylistEntryId by session.coreState.entryId
     // Queue entry whose load is still in flight; while set, openQueueEntry owns
     // the entry id and the re-match effect below stays out of the way.
-    var pendingQueueEntryId by remember { mutableStateOf<String?>(null) }
+    var pendingQueueEntryId by session.coreState.pendingEntryId
     val textInputTracker = remember { com.flopster101.siliconplayer.TextInputTracker() }
     val restoredGeometry = remember { loadDesktopWindowGeometry(DesktopPaths.configDir()) }
     val startInFullscreen = remember(desktopPreferences) {
@@ -456,7 +454,6 @@ fun main(args: Array<String>) = application {
     val desktopSmbFolderScope = rememberCoroutineScope()
     val playLoadScope = rememberCoroutineScope()
     // Guards async track loads: a superseded load never applies its state.
-    val playRequestGeneration = remember { AtomicLong(0L) }
     var miniDismissWidthPx by remember { mutableFloatStateOf(0f) }
     var miniDismissSettling by remember { mutableStateOf(false) }
     val supportedExtensions = remember {
@@ -692,10 +689,10 @@ fun main(args: Array<String>) = application {
         pendingQueueEntryId = null
         activePlaylist = null
         activePlaylistEntryId = null
-        val generation = playRequestGeneration.incrementAndGet()
+        val generation = session.coreState.generation(transport = false, advance = true)
         playLoadScope.launch(Dispatchers.IO) {
             val loaded = session.loadFile(file, autoStart = autoPlayOnTrackSelect, initialSubtuneIndex = subtuneIndex)
-            if (loaded && generation == playRequestGeneration.get()) {
+            if (loaded && generation == session.coreState.generation(transport = false, advance = false)) {
                 registerLoadedFile(file)
                 if (openPlayerOnTrackSelect) isPlayerSurfaceVisible = true
             }
@@ -719,10 +716,10 @@ fun main(args: Array<String>) = application {
             playFile(file, subtuneIndex)
             return
         }
-        val generation = playRequestGeneration.incrementAndGet()
+        val generation = session.coreState.generation(transport = false, advance = true)
         playLoadScope.launch(Dispatchers.IO) {
             if (!session.loadSource(source, titleHint, artistHint, autoStart = autoPlayOnTrackSelect, initialSubtuneIndex = subtuneIndex)) return@launch
-            if (generation != playRequestGeneration.get()) return@launch
+            if (generation != session.coreState.generation(transport = false, advance = false)) return@launch
             if (openPlayerOnTrackSelect) isPlayerSurfaceVisible = true
             val queueOverride = externalPlaylistRecentOverride(activePlaylist, activePlaylistEntryId)
             if (queueOverride != null) {
@@ -1375,19 +1372,17 @@ fun main(args: Array<String>) = application {
                     libraryRepository.artistAlbums(artist)
                 }
             }
-            var activePlaylistShuffleActive by remember { mutableStateOf(false) }
+            var activePlaylistShuffleActive by session.coreState.shuffle
             // Queue entry open: playlist context + per-entry subtune, mirrors Android openPlaylistEntry.
             fun openQueueEntry(queue: StoredPlaylist, entry: PlaylistTrackEntry, shuffleActive: Boolean): Boolean {
                 val file = resolvePlaylistEntryLocalFile(entry.source) ?: return false
-                activePlaylist = queue
-                activePlaylistEntryId = entry.id
-                activePlaylistShuffleActive = shuffleActive
+                session.coreState.activate(queue, shuffle = shuffleActive, entryId = entry.id, reorder = false)
                 pendingQueueEntryId = entry.id
-                val generation = playRequestGeneration.incrementAndGet()
+                val generation = session.coreState.generation(transport = false, advance = true)
                 playLoadScope.launch(Dispatchers.IO) {
                     try {
                         if (!session.loadFile(file, autoStart = autoPlayOnTrackSelect)) return@launch
-                        if (generation != playRequestGeneration.get()) return@launch
+                        if (generation != session.coreState.generation(transport = false, advance = false)) return@launch
                         val subtune = entry.subtuneIndex
                         if (subtune != null && subtune in 0 until session.subtuneCount) {
                             session.selectSubtune(subtune)
@@ -1433,19 +1428,13 @@ fun main(args: Array<String>) = application {
                 val playlist = activePlaylist ?: return false
                 val entries = playlist.entries
                 if (entries.isEmpty()) return false
-                val currentIndex = entries.indexOfFirst { it.id == activePlaylistEntryId }
-                if (currentIndex !in entries.indices) return false
                 val shouldWrap = wrapOverride ?: playlistWrapNavigation
-                val firstTarget = resolveAdjacentIndex(currentIndex, offset, entries.size, shouldWrap)
+                val navigation = session.coreState.adjacent(activePlaylistEntryId, offset, shouldWrap)
                     ?: return false
-                if (shouldWrap && firstTarget != currentIndex + offset && notifyWrap) {
+                if (navigation.wrapped && notifyWrap) {
                     toastHandler.showToast(if (offset < 0) "Wrapped to last track" else "Wrapped to first track")
                 }
-                // Skip entries with no local file, continuing in the same direction.
-                val step = if (offset < 0) -1 else 1
-                for (probe in 0 until entries.size) {
-                    val targetIndex = resolveAdjacentIndex(firstTarget, probe * step, entries.size, shouldWrap)
-                        ?: continue
+                for (targetIndex in navigation.candidates) {
                     val target = entries.getOrNull(targetIndex) ?: continue
                     val queue = activePlaylist ?: playlist
                     if (openQueueEntry(queue, target, activePlaylistShuffleActive)) return true
@@ -1473,7 +1462,7 @@ fun main(args: Array<String>) = application {
                 }
                 val current = session.currentFile ?: return false
                 // Directory listing blocks; resolve the sibling off thread.
-                val generation = playRequestGeneration.incrementAndGet()
+                val generation = session.coreState.generation(transport = false, advance = true)
                 playLoadScope.launch(Dispatchers.IO) {
                     val siblings = listSiblingTracks(current)
                     if (siblings.isEmpty()) return@launch
@@ -1481,7 +1470,7 @@ fun main(args: Array<String>) = application {
                     if (index < 0) return@launch
                     val shouldWrap = wrapOverride ?: playlistWrapNavigation
                     val targetIndex = resolveAdjacentIndex(index, offset, siblings.size, shouldWrap) ?: return@launch
-                    if (generation != playRequestGeneration.get()) return@launch
+                    if (generation != session.coreState.generation(transport = false, advance = false)) return@launch
                     playFile(siblings[targetIndex])
                 }
                 return true
@@ -1535,13 +1524,12 @@ fun main(args: Array<String>) = application {
                 pendingQueueEntryId
             ) {
                 if (pendingQueueEntryId != null) return@LaunchedEffect
-                val matched = matchPlaylistEntryForPlayback(
-                    playlist = activePlaylist,
-                    activeSourceId = session.currentSourceId ?: session.currentFile?.absolutePath,
-                    currentSubtuneIndex = session.subtuneIndex
+                val matched = session.coreState.navigationEntry(
+                    session.currentSourceId ?: session.currentFile?.absolutePath,
+                    session.subtuneIndex
                 )
-                if (matched != null && matched.id != activePlaylistEntryId) {
-                    activePlaylistEntryId = matched.id
+                if (matched != null && matched != activePlaylistEntryId) {
+                    activePlaylistEntryId = matched
                 }
             }
             // Shared M3U tap flow; save reuses the playlist chooser below.
@@ -1957,16 +1945,9 @@ fun main(args: Array<String>) = application {
                         if (playlist != null && entry != null &&
                             samePath(entry.source, snapshot.sourceId)
                         ) {
-                            activePlaylist = playlist
-                            activePlaylistEntryId = entry.id
-                            if (snapshot.shuffleActive) {
-                                // Shuffled order isn't persisted; resume shuffled from here.
-                                activePlaylistShuffleActive = true
-                                activePlaylist = playlist.copy(
-                                    entries = listOf(entry) +
-                                        playlist.entries.filter { it.id != entry.id }.shuffledPlaybackQueue()
-                                )
-                            }
+                            session.coreState.activate(
+                                playlist, shuffle = snapshot.shuffleActive, entryId = entry.id
+                            )
                         }
                     }
                     if (activePlaylist == null && !snapshot.playlistSource.isNullOrBlank()) {
@@ -1990,15 +1971,9 @@ fun main(args: Array<String>) = application {
                             queue to queueEntry
                         }
                         if (restored != null) {
-                            activePlaylist = restored.first
-                            activePlaylistEntryId = restored.second.id
-                            if (snapshot.shuffleActive) {
-                                activePlaylistShuffleActive = true
-                                activePlaylist = restored.first.copy(
-                                    entries = listOf(restored.second) +
-                                        restored.first.entries.filter { it.id != restored.second.id }.shuffledPlaybackQueue()
-                                )
-                            }
+                            session.coreState.activate(
+                                restored.first, shuffle = snapshot.shuffleActive, entryId = restored.second.id
+                            )
                         }
                     }
                     session.preferredRepeatMode = preferredRepeatMode

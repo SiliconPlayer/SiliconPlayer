@@ -201,25 +201,6 @@ internal fun clearPlaybackMetadataStateAction(
     onIgnoreCoreVolumeForSongChanged(false)
 }
 
-internal fun resetAndOptionallyKeepLastTrackAction(
-    keepLastTrack: Boolean,
-    selectedFile: File?,
-    currentPlaybackSourceId: String?,
-    currentPlaybackRequestUrl: String?,
-    onLastStoppedChanged: (File?, String?) -> Unit,
-    onStopEngine: () -> Unit,
-    clearPlaybackMetadataState: () -> Unit
-) {
-    if (keepLastTrack && (selectedFile != null || currentPlaybackSourceId != null)) {
-        onLastStoppedChanged(
-            selectedFile,
-            currentPlaybackRequestUrl ?: currentPlaybackSourceId ?: selectedFile?.absolutePath
-        )
-    }
-    onStopEngine()
-    clearPlaybackMetadataState()
-}
-
 internal suspend fun restorePlayerStateFromSessionAndNativeAction(
     context: Context,
     openExpanded: Boolean,

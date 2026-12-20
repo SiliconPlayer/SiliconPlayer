@@ -12,7 +12,6 @@ internal class AppNavigationPlaybackStateDelegates(
     private val selectedFileProvider: () -> File?,
     private val onSelectedFileChanged: (File?) -> Unit,
     private val currentPlaybackSourceIdProvider: () -> String?,
-    private val currentPlaybackRequestUrlProvider: () -> String?,
     private val onCurrentPlaybackSourceIdChanged: (String?) -> Unit,
     private val isPlayingProvider: () -> Boolean,
     private val lastBrowserLocationIdProvider: () -> String?,
@@ -49,7 +48,7 @@ internal class AppNavigationPlaybackStateDelegates(
     private val onPlaybackCapabilitiesFlagsChanged: (Int) -> Unit,
     private val onArtworkBitmapCleared: () -> Unit,
     private val onIgnoreCoreVolumeForSongChanged: (Boolean) -> Unit,
-    private val onLastStoppedChanged: (File?, String?) -> Unit,
+    private val retainStoppedSelection: (Boolean) -> Unit,
     private val onStopEngine: () -> Unit,
     private val activePlaylistProvider: () -> StoredPlaylist? = { null },
     private val playlistLibraryStateProvider: () -> PlaylistLibraryState? = { null }
@@ -175,14 +174,8 @@ internal class AppNavigationPlaybackStateDelegates(
     }
 
     fun resetAndOptionallyKeepLastTrack(keepLastTrack: Boolean) {
-        resetAndOptionallyKeepLastTrackAction(
-            keepLastTrack = keepLastTrack,
-            selectedFile = selectedFileProvider(),
-            currentPlaybackSourceId = currentPlaybackSourceIdProvider(),
-            currentPlaybackRequestUrl = currentPlaybackRequestUrlProvider(),
-            onLastStoppedChanged = onLastStoppedChanged,
-            onStopEngine = onStopEngine,
-            clearPlaybackMetadataState = ::clearPlaybackMetadataState
-        )
+        retainStoppedSelection(keepLastTrack)
+        onStopEngine()
+        clearPlaybackMetadataState()
     }
 }

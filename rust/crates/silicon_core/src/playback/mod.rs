@@ -1,5 +1,6 @@
 pub mod snapshot;
 pub mod state;
+pub mod session;
 pub mod queue;
 pub mod repeat_mode;
 

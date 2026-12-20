@@ -1,37 +1,29 @@
 package com.flopster101.siliconplayer
 
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal object RemotePlayableSourceIdsHolder {
-    private val currentState = mutableStateOf<List<String>>(emptyList())
-    private val lastNonEmptyState = mutableStateOf<List<String>>(emptyList())
+    private val state = mutableStateOf(Pair(emptyList<String>(), emptyList<String>()))
 
-    var lastNonEmpty: List<String>
-        get() = lastNonEmptyState.value
-        private set(value) {
-            lastNonEmptyState.value = value
-        }
+    private fun JSONArray.strings(): List<String> = (0 until length()).map(::getString)
+
+    val lastNonEmpty: List<String>
+        get() = state.value.second
 
     var current: List<String>
-        get() = currentState.value
-        set(value) {
-            currentState.value = value
-            if (value.isNotEmpty()) {
-                lastNonEmpty = value
-            }
+        get() = state.value.first
+        set(value) = synchronized(state) {
+            if (state.value.first == value) return@synchronized
+            val snapshot = JSONObject(SiliconCoreBridge.playbackRemoteQueueUpdate(JSONArray(value).toString()))
+            state.value = snapshot.getJSONArray("current").strings() to
+                snapshot.getJSONArray("lastNonEmpty").strings()
         }
 
     fun resolvedCurrentOrLastForSource(activeSourceId: String?): List<String> {
-        val normalizedActiveSourceId = activeSourceId?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val currentIds = current
-        currentIds.takeIf { ids ->
-            ids.any { candidateSourceId -> samePath(candidateSourceId, normalizedActiveSourceId) }
-        }?.let { return it }
-        val fallbackIds = lastNonEmpty
-        return fallbackIds.takeIf { ids ->
-            ids.any { candidateSourceId -> samePath(candidateSourceId, normalizedActiveSourceId) }
-        }.orEmpty()
+        val (current, previous) = state.value
+        if (current.isEmpty() && previous.isEmpty()) return emptyList()
+        return JSONArray(SiliconCoreBridge.playbackRemoteQueueResolve(activeSourceId)).strings()
     }
 }
