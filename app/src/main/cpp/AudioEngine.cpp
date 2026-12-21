@@ -645,6 +645,24 @@ namespace {
             }, []() {
                 return DecoderPluginLoader::getInstance().createDecoder("libsiliconplayer_libdnfamitracker_decoder.so");
             }, 9, std::move(dnfamitrackerStaticInfo));
+
+            DecoderStaticInfo wwiseStaticInfo;
+            wwiseStaticInfo.hasPlaybackCapabilities = true;
+            wwiseStaticInfo.playbackCapabilities =
+                    AudioDecoder::PLAYBACK_CAP_SEEK |
+                    AudioDecoder::PLAYBACK_CAP_LIVE_REPEAT_MODE;
+            wwiseStaticInfo.hasRepeatModeCapabilities = true;
+            wwiseStaticInfo.repeatModeCapabilities = AudioDecoder::REPEAT_CAP_TRACK;
+            wwiseStaticInfo.hasTimelineMode = true;
+            wwiseStaticInfo.timelineMode = AudioDecoder::TimelineMode::ContinuousLinear;
+            wwiseStaticInfo.hasFixedSampleRateHz = true;
+            wwiseStaticInfo.fixedSampleRateHz = 0;
+            wwiseStaticInfo.optionApplyPolicy = [](const char*) {
+                return AudioDecoder::OPTION_APPLY_LIVE;
+            };
+            DecoderRegistry::getInstance().registerDecoder("Wwise", {"wem", "bnk", "pck"}, []() {
+                return DecoderPluginLoader::getInstance().createDecoder("libsiliconplayer_wwise_decoder.so");
+            }, 5, std::move(wwiseStaticInfo));
         }
     };
 
