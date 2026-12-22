@@ -358,6 +358,7 @@ private class DesktopAudioExportPlatformAdapter(
             }
             command += listOf("-cp", System.getProperty("java.class.path"), mainClass)
             command += arguments
+            check(com.flopster101.siliconplayer.platform.RustAppPreferences.flushPendingWrites()) { "Failed to save export preferences." }
             val process = ProcessBuilder(command).start()
             worker = process
             if (cancelRequested) process.destroyForcibly()

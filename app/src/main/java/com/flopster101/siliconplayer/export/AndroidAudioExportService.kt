@@ -525,6 +525,7 @@ class AndroidAudioExportService : Service() {
                 .setAction(ACTION_START)
                 .putExportRequest(request)
                 .putExtra(EXTRA_RESULT_RECEIVER, receiver)
+            check(com.flopster101.siliconplayer.platform.RustAppPreferences.flushPendingWrites()) { "Failed to save export preferences." }
             ContextCompat.startForegroundService(context, intent)
         }
 

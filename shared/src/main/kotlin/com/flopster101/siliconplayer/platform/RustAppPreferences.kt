@@ -3,16 +3,31 @@ package com.flopster101.siliconplayer.platform
 import com.flopster101.siliconplayer.SiliconCoreBridge
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
 class RustAppPreferences private constructor(private val path: String, initial: String) : AppPreferences {
     private val lock = Any()
+    private val ioLock = ReentrantLock()
     private var values = decode(initial)
+    private val pending = mutableListOf<Mutation>()
+    private var writing = false
     private val listeners = CopyOnWriteArrayList<AppPreferences.OnChangeListener>()
 
     companion object {
         private val stores = mutableMapOf<String, RustAppPreferences>()
+        private val writers = Executors.newCachedThreadPool { task ->
+            Thread(task, "silicon-preferences").apply { isDaemon = true }
+        }
+
+        fun flushPendingWrites(): Boolean {
+            val snapshot = synchronized(stores) { stores.values.toList() }
+            return snapshot.map { it.flush() }.all { it }
+        }
 
         fun open(configDir: File, name: String, legacy: () -> String): RustAppPreferences {
             require(name.isNotBlank() && name.all { it.isLetterOrDigit() || it == '_' || it == '-' })
@@ -44,15 +59,141 @@ class RustAppPreferences private constructor(private val path: String, initial: 
         }
     }
 
+    private class Mutation(
+        val clear: Boolean,
+        val changes: Map<String, Any?>,
+        synchronous: Boolean
+    ) {
+        val completion = if (synchronous) CountDownLatch(1) else null
+        var success = false
+
+        fun applyTo(target: MutableMap<String, Any>) {
+            if (clear) target.clear()
+            changes.forEach { (key, value) ->
+                if (value == null) target.remove(key) else target[key] = value
+            }
+        }
+    }
+
+    private fun updateValues(next: Map<String, Any>, keys: Set<String> = values.keys + next.keys): List<String> {
+        val changed = keys.filter { key ->
+            val before = values[key]
+            val after = next[key]
+            if (before == after) {
+                false
+            } else if (before is Number && after is Number) {
+                before.toString().toBigDecimal().compareTo(after.toString().toBigDecimal()) != 0
+            } else {
+                true
+            }
+        }
+        values = next
+        return changed
+    }
+
+    private fun notifyChanged(keys: List<String>) {
+        keys.forEach { key -> listeners.forEach { it.onPreferenceChanged(this, key) } }
+    }
+
     private fun refresh() {
-        val changed = synchronized(lock) {
+        if (!ioLock.tryLock()) return
+        val changed = try {
+            if (synchronized(lock) { pending.isNotEmpty() }) return
             val raw = SiliconCoreBridge.preferencesOpen(path, null) ?: return
-            val next = decode(raw)
-            val keys = (values.keys + next.keys).filter { values[it] != next[it] }
-            values = next
+            synchronized(lock) {
+                val next = decode(raw).toMutableMap()
+                pending.forEach { it.applyTo(next) }
+                updateValues(next)
+            }
+        } finally {
+            ioLock.unlock()
+        }
+        notifyChanged(changed)
+    }
+
+    private fun scheduleWrite() {
+        if (!writing && pending.isNotEmpty()) {
+            writing = true
+            writers.execute(::writePending)
+        }
+    }
+
+    private fun writePending() {
+        val changed = ioLock.withLock {
+            val batch = synchronized(lock) { pending.toList() }
+            val changes = linkedMapOf<String, Any?>()
+            var clear = false
+            batch.forEach { mutation ->
+                if (mutation.clear) {
+                    clear = true
+                    changes.clear()
+                }
+                changes.putAll(mutation.changes)
+            }
+            val persisted = try {
+                val json = JSONObject()
+                changes.forEach { (key, value) ->
+                    json.put(key, when (value) {
+                        is Set<*> -> JSONArray(value)
+                        null -> JSONObject.NULL
+                        else -> value
+                    })
+                }
+                SiliconCoreBridge.preferencesEdit(path, clear, json.toString())?.let(::decode)
+            } catch (error: Exception) {
+                System.err.println("Failed to save preferences: ${error.message}")
+                null
+            }
+            synchronized(lock) {
+                writing = false
+                if (persisted == null) {
+                    System.err.println("Failed to persist Rust preferences")
+                    pending.forEach { it.completion?.countDown() }
+                    return
+                }
+                pending.subList(0, batch.size).clear()
+                val next = persisted.toMutableMap()
+                pending.forEach { it.applyTo(next) }
+                val keys = updateValues(next)
+                batch.forEach {
+                    it.completion?.let { completion ->
+                        if (completion.count == 1L) {
+                            it.success = true
+                            completion.countDown()
+                        }
+                    }
+                }
+                scheduleWrite()
+                keys
+            }
+        }
+        notifyChanged(changed)
+    }
+
+    private fun flush(): Boolean {
+        val mutation = synchronized(lock) {
+            if (pending.isEmpty()) return true
+            Mutation(false, emptyMap(), synchronous = true).also {
+                pending.add(it)
+                scheduleWrite()
+            }
+        }
+        mutation.completion!!.await()
+        return mutation.success
+    }
+
+    private fun submit(mutation: Mutation): Boolean {
+        val changed = synchronized(lock) {
+            val next = values.toMutableMap()
+            mutation.applyTo(next)
+            val keys = updateValues(next, if (mutation.clear) values.keys + next.keys else mutation.changes.keys)
+            pending.add(mutation)
+            scheduleWrite()
             keys
         }
-        changed.forEach { key -> listeners.forEach { it.onPreferenceChanged(this, key) } }
+        mutation.completion?.await()
+        notifyChanged(changed)
+        return mutation.completion == null || mutation.success
     }
 
     private fun value(key: String): Any? = synchronized(lock) { values[key] }
@@ -80,30 +221,23 @@ class RustAppPreferences private constructor(private val path: String, initial: 
     override fun edit(): AppPreferences.Editor = Editor()
 
     private inner class Editor : AppPreferences.Editor {
-        private val changes = JSONObject()
+        private val changes = linkedMapOf<String, Any?>()
         private var clear = false
         private fun put(key: String, value: Any?): AppPreferences.Editor = apply {
-            changes.put(key, value ?: JSONObject.NULL)
+            changes[key] = value
         }
         override fun putString(key: String, value: String?) = put(key, value)
         override fun putInt(key: String, value: Int) = put(key, value)
         override fun putBoolean(key: String, value: Boolean) = put(key, value)
         override fun putFloat(key: String, value: Float) = put(key, if (value.isFinite()) value.toDouble() else value.toString())
         override fun putLong(key: String, value: Long) = put(key, value)
-        override fun putStringSet(key: String, values: Set<String>?) = put(key, values?.let { JSONArray(it) })
+        override fun putStringSet(key: String, values: Set<String>?) = put(key, values?.toSet())
         override fun remove(key: String) = put(key, null)
         override fun clear(): AppPreferences.Editor = apply { clear = true }
-        override fun apply() { commit() }
-        override fun commit(): Boolean {
-            val changedKeys = synchronized(lock) {
-                val raw = SiliconCoreBridge.preferencesEdit(path, clear, changes.toString()) ?: return false
-                val next = decode(raw)
-                val changed = (values.keys + next.keys).filter { values[it] != next[it] }
-                values = next
-                changed
-            }
-            changedKeys.forEach { key -> listeners.forEach { it.onPreferenceChanged(this@RustAppPreferences, key) } }
-            return true
+        override fun apply() {
+            submit(Mutation(clear, changes.toMap(), synchronous = false))
         }
+        override fun commit(): Boolean =
+            submit(Mutation(clear, changes.toMap(), synchronous = true))
     }
 }

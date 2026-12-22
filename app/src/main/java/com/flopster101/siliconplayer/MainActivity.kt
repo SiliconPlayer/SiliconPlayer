@@ -454,6 +454,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         NativeBridge.setBackgroundPlaybackMode(true)
+        com.flopster101.siliconplayer.platform.RustAppPreferences.flushPendingWrites()
         super.onStop()
     }
 

@@ -25,19 +25,31 @@ pub(crate) fn file_lock(path: &Path) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
-fn load(path: &Path) -> io::Result<Map<String, Value>> {
+fn load(path: &Path) -> io::Result<(Map<String, Value>, bool)> {
     let mut found = false;
-    for candidate in [path.to_path_buf(), atomic::backup_path(path)] {
+    let mut shadow = None;
+    for (candidate, primary) in [
+        (path.to_path_buf(), true),
+        (atomic::backup_path(path), false),
+    ] {
         match std::fs::read(candidate) {
             Ok(bytes) => {
                 found = true;
                 if let Ok(Value::Object(values)) = serde_json::from_slice(&bytes) {
-                    return Ok(values);
+                    if values.get(LIVE_KEY) == Some(&Value::Bool(true)) {
+                        return Ok((values, primary));
+                    }
+                    if shadow.is_none() {
+                        shadow = Some((values, primary));
+                    }
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err),
         }
+    }
+    if let Some(shadow) = shadow {
+        return Ok(shadow);
     }
     if found {
         Err(io::Error::new(
@@ -45,7 +57,7 @@ fn load(path: &Path) -> io::Result<Map<String, Value>> {
             "Invalid preferences file",
         ))
     } else {
-        Ok(Map::new())
+        Ok((Map::new(), false))
     }
 }
 
@@ -63,8 +75,12 @@ pub fn open(
 ) -> io::Result<Option<Map<String, Value>>> {
     let _guard = LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let _file_lock = file_lock(path)?;
-    let mut values = load(path)?;
+    let (mut values, primary) = load(path)?;
     if values.remove(LIVE_KEY) == Some(Value::Bool(true)) {
+        if !primary {
+            save(path, &values)?;
+            save(path, &values)?;
+        }
         return Ok(Some(values));
     }
     let Some(mut legacy) = legacy else {
@@ -89,13 +105,14 @@ pub fn edit(
 ) -> io::Result<Map<String, Value>> {
     let _guard = LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let _file_lock = file_lock(path)?;
-    let mut values = load(path)?;
+    let (mut values, primary) = load(path)?;
     if values.remove(LIVE_KEY) != Some(Value::Bool(true)) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Preferences not initialized",
         ));
     }
+    let original = values.clone();
     if clear {
         values.clear();
     }
@@ -109,7 +126,12 @@ pub fn edit(
             values.insert(key, value);
         }
     }
-    save(path, &values)?;
+    if !primary || values != original {
+        save(path, &values)?;
+        if !primary {
+            save(path, &values)?;
+        }
+    }
     Ok(values)
 }
 
@@ -117,6 +139,34 @@ pub fn edit(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unchanged_edits_preserve_backup_and_recover_live_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "silicon-preferences-noop-{}-{}",
+            std::process::id(),
+            getrandom::u64().unwrap()
+        ));
+        let path = dir.join("settings.json");
+        let legacy = json!({"volume":1});
+        let changes = json!({"volume":2}).as_object().unwrap().clone();
+        open(&path, legacy.as_object().cloned()).unwrap();
+        edit(&path, false, changes.clone()).unwrap();
+        let backup = atomic::backup_path(&path);
+        let previous = std::fs::read(&backup).unwrap();
+        edit(&path, false, changes).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), previous);
+        std::fs::write(&path, br#"{"volume":999}"#).unwrap();
+        assert_eq!(open(&path, None).unwrap().unwrap()["volume"], 1);
+        assert!(path.is_file());
+        assert_eq!(
+            open(&path, json!({"volume":999}).as_object().cloned())
+                .unwrap()
+                .unwrap()["volume"],
+            1
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn cutover_uses_latest_legacy_and_never_reimports() {

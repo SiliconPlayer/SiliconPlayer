@@ -893,6 +893,7 @@ fun main(args: Array<String>) = application {
             )
         )
         session.dispose()
+        com.flopster101.siliconplayer.platform.RustAppPreferences.flushPendingWrites()
         exitApplication()
     }
 
