@@ -1,11 +1,15 @@
 package com.flopster101.siliconplayer.ui.xml.library
 
+import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.toArgb
+import com.flopster101.siliconplayer.ui.theme.AccentHarmony
 import androidx.core.view.doOnLayout
 import com.flopster101.siliconplayer.loadLibraryThumbnail
 import com.flopster101.siliconplayer.peekLibraryThumbnail
@@ -43,6 +47,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.ItemLibraryAlbumCardBinding
 import com.flopster101.siliconplayer.databinding.ItemLibraryAlbumHeaderBinding
+import com.flopster101.siliconplayer.databinding.ItemLibraryArtistTabsBinding
+import com.flopster101.siliconplayer.databinding.ItemLibraryAlbumGroupHeaderBinding
 import com.flopster101.siliconplayer.databinding.ItemLibraryArtistCardBinding
 import com.flopster101.siliconplayer.databinding.ItemLibraryFolderBreadcrumbBinding
 import com.flopster101.siliconplayer.databinding.ItemLibraryPlaylistHeroBinding
@@ -90,13 +96,16 @@ internal data class LibraryEntryUiItem(
     val flat: Boolean = false,
     val cover: LibraryPlaylistCover? = null,
     val trackNumber: Int? = null,
-    val tintSecondaryContainer: Boolean = false
+    val tintSecondaryContainer: Boolean = false,
+    val showDragHandle: Boolean = false,
+    val isDragged: Boolean = false
 )
 
 internal data class LibraryPlaylistCover(
     val entries: List<PlaylistTrackEntry>,
     val generationMode: PlaylistCoverGenerationMode,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val tintArgb: Long? = null
 )
 
 data class BreadcrumbSegment(
@@ -131,13 +140,29 @@ internal sealed class LibraryListRow {
         override val rowId: String,
         val summaryText: String,
         val sortLabel: String = "Sort",
-        val showSort: Boolean = true
+        val showSort: Boolean = true,
+        val showReorder: Boolean = false,
+        val reorderLabel: String = "Reorder",
+        val reorderIsDone: Boolean = false
     ) : LibraryListRow()
 
     data class AlbumHeader(
         override val rowId: String,
         val summaryText: String,
-        val isGridMode: Boolean
+        val isGridMode: Boolean,
+        val isArtistAlbumToggle: Boolean = false
+    ) : LibraryListRow()
+
+    data class ArtistTabs(
+        override val rowId: String,
+        val selectedTab: Int
+    ) : LibraryListRow()
+
+    data class AlbumGroupHeader(
+        override val rowId: String,
+        val title: String,
+        val subtitle: String,
+        val albumRawName: String? = null
     ) : LibraryListRow()
 
     data class PlaylistHero(
@@ -181,7 +206,13 @@ internal class LibraryCollectionAdapter(
     private val onAlbumLayoutToggle: ((Boolean) -> Unit)? = null,
     private val onBreadcrumbClick: ((String?) -> Unit)? = null,
     private val heroCallbacks: PlaylistHeroCallbacks? = null,
-    private val onEmptyAction: (() -> Unit)? = null
+    private val onEmptyAction: (() -> Unit)? = null,
+    private val onArtistAlbumLayoutToggle: ((Boolean) -> Unit)? = null,
+    private val onArtistTabSelected: ((Int) -> Unit)? = null,
+    private val onAlbumGroupClick: ((String) -> Unit)? = null,
+    private val onPlaylistReorderClick: ((View) -> Unit)? = null,
+    private val onPlaylistDragStep: ((String, Int) -> Unit)? = null,
+    private val onPlaylistDragStateChange: ((String?) -> Unit)? = null
 ) : ListAdapter<LibraryListRow, RecyclerView.ViewHolder>(Diff) {
 
     var onStartDrag: ((RecyclerView.ViewHolder) -> Boolean)? = null
@@ -197,6 +228,8 @@ internal class LibraryCollectionAdapter(
         is LibraryListRow.FolderBreadcrumb -> VIEW_TYPE_FOLDER_BREADCRUMB
         is LibraryListRow.SectionBar -> VIEW_TYPE_SECTION_BAR
         is LibraryListRow.AlbumHeader -> VIEW_TYPE_ALBUM_HEADER
+        is LibraryListRow.ArtistTabs -> VIEW_TYPE_ARTIST_TABS
+        is LibraryListRow.AlbumGroupHeader -> VIEW_TYPE_ALBUM_GROUP_HEADER
         is LibraryListRow.PlaylistHero -> VIEW_TYPE_PLAYLIST_HERO
         is LibraryListRow.Entry -> when (row.item.presentation) {
             LibraryRowPresentation.AlbumGridCard -> VIEW_TYPE_ALBUM_GRID
@@ -223,6 +256,12 @@ internal class LibraryCollectionAdapter(
             )
             VIEW_TYPE_ALBUM_HEADER -> AlbumHeaderVH(
                 ItemLibraryAlbumHeaderBinding.inflate(inflater, parent, false)
+            )
+            VIEW_TYPE_ARTIST_TABS -> ArtistTabsVH(
+                ItemLibraryArtistTabsBinding.inflate(inflater, parent, false)
+            )
+            VIEW_TYPE_ALBUM_GROUP_HEADER -> AlbumGroupHeaderVH(
+                ItemLibraryAlbumGroupHeaderBinding.inflate(inflater, parent, false)
             )
             VIEW_TYPE_PLAYLIST_HERO -> PlaylistHeroVH(
                 ItemLibraryPlaylistHeroBinding.inflate(inflater, parent, false)
@@ -252,6 +291,8 @@ internal class LibraryCollectionAdapter(
             is LibraryListRow.FolderBreadcrumb -> (holder as FolderBreadcrumbVH).bind(row)
             is LibraryListRow.SectionBar -> (holder as SectionBarVH).bind(row)
             is LibraryListRow.AlbumHeader -> (holder as AlbumHeaderVH).bind(row)
+            is LibraryListRow.ArtistTabs -> (holder as ArtistTabsVH).bind(row)
+            is LibraryListRow.AlbumGroupHeader -> (holder as AlbumGroupHeaderVH).bind(row)
             is LibraryListRow.PlaylistHero -> (holder as PlaylistHeroVH).bind(row)
             is LibraryListRow.Entry -> when (holder) {
                 is AlbumGridVH -> holder.bind(row.item)
@@ -294,37 +335,22 @@ internal class LibraryCollectionAdapter(
         }
         val cached = peekLibraryThumbnail(path)?.asAndroidBitmap()
         show(cached)
-        if (cached != null || (path == null && cover == null)) return
+        if (cached != null) return
+        if (path == null && (cover == null || !cover.enabled ||
+                cover.generationMode == PlaylistCoverGenerationMode.Never)
+        ) return
         val context = artwork.context.applicationContext
         artwork.tag = artworkScope.launch {
             val bitmap = if (path != null) {
                 loadLibraryThumbnail(context, path)?.asAndroidBitmap()
-            } else if (cover != null && cover.enabled && cover.generationMode != PlaylistCoverGenerationMode.Never) {
-                withContext(Dispatchers.IO) {
-                    val images = resolvePlaylistCoverArtworks(
-                        androidArtworkCacheSupport(context), cover.entries
-                    ).map { it.asAndroidBitmap() }
-                    if (images.size >= 4) {
-                        val size = 360
-                        val tile = (size - 2) / 2
-                        Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { result ->
-                            val canvas = Canvas(result)
-                            canvas.drawColor(MaterialColors.getColor(artwork, com.google.android.material.R.attr.colorSurface))
-                            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                            images.take(4).forEachIndexed { index, image ->
-                                val crop = minOf(image.width, image.height)
-                                val left = (image.width - crop) / 2
-                                val top = (image.height - crop) / 2
-                                val x = (index % 2) * (tile + 2)
-                                val y = (index / 2) * (tile + 2)
-                                canvas.drawBitmap(image, Rect(left, top, left + crop, top + crop),
-                                    Rect(x, y, x + tile, y + tile), paint)
-                            }
-                        }
-                    } else if (cover.generationMode == PlaylistCoverGenerationMode.AtLeastOne) {
-                        images.firstOrNull()
-                    } else null
-                }
+            } else if (cover != null && cover.enabled) {
+                loadPlaylistCoverBitmap(
+                    context = context,
+                    entries = cover.entries,
+                    customArtworkUri = null,
+                    autoGenerate = true,
+                    generationMode = cover.generationMode
+                )
             } else null
             if (isActive) show(bitmap)
         }
@@ -446,6 +472,30 @@ internal class LibraryCollectionAdapter(
             SiliconTypeface.applyWeight(binding.tvSectionSummary, 400)
             bindPill(binding.btnSortPill, row.sortLabel, R.drawable.ic_swap_vert,
                 visible = row.showSort && onSortClick != null) { onSortClick?.invoke(it) }
+            val reorderVisible = row.showReorder && onPlaylistReorderClick != null
+            bindPill(
+                binding.btnReorderPill,
+                row.reorderLabel,
+                if (row.reorderIsDone) R.drawable.ic_check else R.drawable.ic_drag_handle,
+                visible = reorderVisible
+            ) { onPlaylistReorderClick?.invoke(it) }
+            if (reorderVisible) {
+                val bgAttr = if (row.reorderIsDone) {
+                    com.google.android.material.R.attr.colorPrimaryContainer
+                } else {
+                    com.google.android.material.R.attr.colorSurfaceContainerHigh
+                }
+                val fgAttr = if (row.reorderIsDone) {
+                    com.google.android.material.R.attr.colorOnPrimaryContainer
+                } else {
+                    com.google.android.material.R.attr.colorOnSurface
+                }
+                val bg = MaterialColors.getColor(binding.btnReorderPill.root, bgAttr)
+                val fg = MaterialColors.getColor(binding.btnReorderPill.root, fgAttr)
+                binding.btnReorderPill.root.setCardBackgroundColor(bg)
+                binding.btnReorderPill.pillLabel.setTextColor(fg)
+                ImageViewCompat.setImageTintList(binding.btnReorderPill.pillIcon, ColorStateList.valueOf(fg))
+            }
         }
     }
 
@@ -491,10 +541,57 @@ internal class LibraryCollectionAdapter(
                 ColorStateList.valueOf(if (!row.isGridMode) activeFg else inactiveFg)
             )
             binding.btnAlbumGrid.setOnClickListener {
-                if (!row.isGridMode) onAlbumLayoutToggle?.invoke(true)
+                if (!row.isGridMode) {
+                    if (row.isArtistAlbumToggle) onArtistAlbumLayoutToggle?.invoke(true)
+                    else onAlbumLayoutToggle?.invoke(true)
+                }
             }
             binding.btnAlbumList.setOnClickListener {
-                if (row.isGridMode) onAlbumLayoutToggle?.invoke(false)
+                if (row.isGridMode) {
+                    if (row.isArtistAlbumToggle) onArtistAlbumLayoutToggle?.invoke(false)
+                    else onAlbumLayoutToggle?.invoke(false)
+                }
+            }
+        }
+    }
+
+    private inner class ArtistTabsVH(
+        private val binding: ItemLibraryArtistTabsBinding
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: LibraryListRow.ArtistTabs) {
+            val selectedColor = MaterialColors.getColor(
+                binding.root,
+                com.google.android.material.R.attr.colorOnSurface
+            )
+            val unselectedColor = MaterialColors.getColor(
+                binding.root,
+                com.google.android.material.R.attr.colorOnSurfaceVariant
+            )
+            val albumsSelected = row.selectedTab == 0
+            binding.tvArtistTabAlbums.setTextColor(if (albumsSelected) selectedColor else unselectedColor)
+            binding.tvArtistTabTracks.setTextColor(if (!albumsSelected) selectedColor else unselectedColor)
+            SiliconTypeface.applyWeight(binding.tvArtistTabAlbums, if (albumsSelected) 600 else 500)
+            SiliconTypeface.applyWeight(binding.tvArtistTabTracks, if (!albumsSelected) 600 else 500)
+            binding.indicatorArtistAlbums.isVisible = albumsSelected
+            binding.indicatorArtistTracks.isVisible = !albumsSelected
+            binding.tabArtistAlbums.setOnClickListener { onArtistTabSelected?.invoke(0) }
+            binding.tabArtistTracks.setOnClickListener { onArtistTabSelected?.invoke(1) }
+        }
+    }
+
+    private inner class AlbumGroupHeaderVH(
+        private val binding: ItemLibraryAlbumGroupHeaderBinding
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: LibraryListRow.AlbumGroupHeader) {
+            binding.tvAlbumGroupTitle.text = row.title
+            SiliconTypeface.applyWeight(binding.tvAlbumGroupTitle, 600, "title-small", 500)
+            binding.tvAlbumGroupSubtitle.text = row.subtitle
+            SiliconTypeface.applyWeight(binding.tvAlbumGroupSubtitle, 400)
+            val albumName = row.albumRawName
+            binding.ivAlbumGroupChevron.isVisible = albumName != null
+            binding.albumGroupRoot.isClickable = albumName != null
+            binding.albumGroupRoot.setOnClickListener {
+                if (albumName != null) onAlbumGroupClick?.invoke(albumName)
             }
         }
     }
@@ -510,8 +607,22 @@ internal class LibraryCollectionAdapter(
             )
             val density = binding.root.resources.displayMetrics.density
 
+            val coverTint = harmonizedPlaylistTint(binding.root, row.cover?.tintArgb)
+            val iconTint = coverTint ?: primary
+            val heroContainer = MaterialColors.getColor(
+                binding.root,
+                com.google.android.material.R.attr.colorSurfaceContainerHighest
+            )
+            binding.heroArtworkCard.setCardBackgroundColor(
+                if (coverTint != null) {
+                    ColorUtils.compositeColors(
+                        ColorUtils.setAlphaComponent(coverTint, (255 * 0.18f).toInt()),
+                        heroContainer
+                    )
+                } else heroContainer
+            )
             binding.ivHeroIcon.setImageResource(row.heroIconRes)
-            ImageViewCompat.setImageTintList(binding.ivHeroIcon, ColorStateList.valueOf(primary))
+            ImageViewCompat.setImageTintList(binding.ivHeroIcon, ColorStateList.valueOf(iconTint))
 
             val radial = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -528,7 +639,12 @@ internal class LibraryCollectionAdapter(
 
             val innerCircle = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(ColorUtils.setAlphaComponent(primary, (255 * 0.14f).toInt()))
+                setColor(
+                    ColorUtils.setAlphaComponent(
+                        iconTint,
+                        (255 * if (coverTint != null) 0.22f else 0.14f).toInt()
+                    )
+                )
             }
             binding.heroIconCircle.background = innerCircle
             bindArtwork(binding.ivHeroArtwork, binding.heroIconCircle, row.artworkPath, row.cover) { hasArt ->
@@ -711,13 +827,91 @@ internal class LibraryCollectionAdapter(
             }
             binding.iconCard.setCardBackgroundColor(MaterialColors.getColor(binding.iconCard, bgAttr))
 
+            val baseTint = MaterialColors.getColor(binding.ivIcon, fgAttr)
+            val coverTint = harmonizedPlaylistTint(binding.ivIcon, item.cover?.tintArgb)
             binding.ivIcon.setImageResource(item.iconRes)
-            bindArtwork(binding.ivArtwork, binding.ivIcon, item.artworkPath, item.cover)
-            ImageViewCompat.setImageTintList(binding.ivIcon, ColorStateList.valueOf(MaterialColors.getColor(binding.ivIcon, fgAttr)))
+            ImageViewCompat.setImageTintList(binding.ivIcon, ColorStateList.valueOf(coverTint ?: baseTint))
+            bindArtwork(binding.ivArtwork, binding.ivIcon, item.artworkPath, item.cover) { hasArt ->
+                ImageViewCompat.setImageTintList(
+                    binding.ivIcon,
+                    ColorStateList.valueOf(if (hasArt) baseTint else (coverTint ?: baseTint))
+                )
+            }
+
+            val density = binding.root.resources.displayMetrics.density
+            if (item.isDragged) {
+                val draggedColor = MaterialColors.getColor(
+                    binding.root,
+                    com.google.android.material.R.attr.colorSurfaceContainerHigh
+                )
+                binding.root.background = GradientDrawable().apply {
+                    cornerRadius = 16f * density
+                    setColor(draggedColor)
+                }
+            } else {
+                val tv = TypedValue()
+                binding.root.context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                binding.root.setBackgroundResource(tv.resourceId)
+            }
+
+            val showHandle = item.showDragHandle && onPlaylistDragStep != null
+            binding.ivDragHandle.isVisible = showHandle
+            if (showHandle) {
+                val handleTint = if (item.isDragged) {
+                    MaterialColors.getColor(binding.root, androidx.appcompat.R.attr.colorPrimary)
+                } else {
+                    MaterialColors.getColor(
+                        binding.root,
+                        com.google.android.material.R.attr.colorOnSurfaceVariant
+                    )
+                }
+                ImageViewCompat.setImageTintList(
+                    binding.ivDragHandle,
+                    ColorStateList.valueOf(handleTint)
+                )
+                var lastY = 0f
+                var remainder = 0f
+                binding.ivDragHandle.setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            lastY = event.rawY
+                            remainder = 0f
+                            v.isPressed = true
+                            binding.root.parent?.requestDisallowInterceptTouchEvent(true)
+                            onPlaylistDragStateChange?.invoke(item.id)
+                            true
+                        }
+                        android.view.MotionEvent.ACTION_MOVE -> {
+                            val dy = event.rawY - lastY
+                            lastY = event.rawY
+                            remainder += dy
+                            val threshold = 44f * density
+                            while (remainder >= threshold) {
+                                onPlaylistDragStep?.invoke(item.id, 1)
+                                remainder -= threshold
+                            }
+                            while (remainder <= -threshold) {
+                                onPlaylistDragStep?.invoke(item.id, -1)
+                                remainder += threshold
+                            }
+                            true
+                        }
+                        android.view.MotionEvent.ACTION_UP,
+                        android.view.MotionEvent.ACTION_CANCEL -> {
+                            v.isPressed = false
+                            binding.root.parent?.requestDisallowInterceptTouchEvent(false)
+                            onPlaylistDragStateChange?.invoke(null)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            } else {
+                binding.ivDragHandle.setOnTouchListener(null)
+            }
 
             binding.btnMore.isVisible = item.showMoreButton && onMoreClick != null
             binding.btnMore.setOnClickListener { v -> onMoreClick?.invoke(item, v) }
-
 
             bindEntryClick(binding.root, item)
         }
@@ -743,6 +937,67 @@ internal class LibraryCollectionAdapter(
         private const val VIEW_TYPE_ENTRY = 8
         private const val VIEW_TYPE_EMPTY = 9
         private const val VIEW_TYPE_SEARCH_SECTION = 10
+        private const val VIEW_TYPE_ARTIST_TABS = 11
+        private const val VIEW_TYPE_ALBUM_GROUP_HEADER = 12
+    }
+}
+
+internal fun harmonizedPlaylistTint(view: View, tintArgb: Long?): Int? {
+    if (tintArgb == null) return null
+    val primary = MaterialColors.getColor(view, androidx.appcompat.R.attr.colorPrimary)
+    return AccentHarmony.harmonize(ComposeColor(tintArgb), ComposeColor(primary)).toArgb()
+}
+
+internal suspend fun loadPlaylistCoverBitmap(
+    context: Context,
+    entries: List<PlaylistTrackEntry>,
+    customArtworkUri: String?,
+    autoGenerate: Boolean,
+    generationMode: PlaylistCoverGenerationMode
+): Bitmap? {
+    if (!customArtworkUri.isNullOrBlank()) {
+        val file = File(customArtworkUri)
+        if (file.exists() && file.isFile && file.length() > 0L) {
+            loadLibraryThumbnail(context, customArtworkUri)?.asAndroidBitmap()?.let { return it }
+        }
+    }
+    if (!autoGenerate || generationMode == PlaylistCoverGenerationMode.Never || entries.isEmpty()) return null
+    return withContext(Dispatchers.IO) {
+        val images = resolvePlaylistCoverArtworks(
+            androidArtworkCacheSupport(context), entries
+        ).map { it.asAndroidBitmap() }
+        if (images.size >= 4) {
+            val size = 360
+            val tile = (size - 2) / 2
+            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { result ->
+                val canvas = Canvas(result)
+                canvas.drawColor(
+                    MaterialColors.getColor(
+                        context,
+                        com.google.android.material.R.attr.colorSurface,
+                        Color.BLACK
+                    )
+                )
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                images.take(4).forEachIndexed { index, image ->
+                    val crop = minOf(image.width, image.height)
+                    val left = (image.width - crop) / 2
+                    val top = (image.height - crop) / 2
+                    val x = (index % 2) * (tile + 2)
+                    val y = (index / 2) * (tile + 2)
+                    canvas.drawBitmap(
+                        image,
+                        Rect(left, top, left + crop, top + crop),
+                        Rect(x, y, x + tile, y + tile),
+                        paint
+                    )
+                }
+            }
+        } else if (generationMode == PlaylistCoverGenerationMode.AtLeastOne) {
+            images.firstOrNull()
+        } else {
+            null
+        }
     }
 }
 

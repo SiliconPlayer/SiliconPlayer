@@ -209,7 +209,7 @@ internal fun rememberAndroidPlaylistPlatformSupport(): PlaylistPlatformSupport {
         object : PlaylistPlatformSupport {
             override val supportsSystemPicker: Boolean = true
             override val coversDirectory: File
-                get() = File(context.filesDir, PLAYLIST_COVERS_DIR).apply { mkdirs() }
+                get() = playlistCoversDirectory(context)
 
             override suspend fun pickCoverImage(destFile: File): Boolean {
                 val uri = documentPicker(arrayOf("image/*")) ?: return false
@@ -357,7 +357,10 @@ internal class AndroidPlaylistRefreshNotifier(private val context: Context) : Pl
     }
 }
 
-private fun saveNormalizedPlaylistCover(context: Context, sourceUri: Uri, destFile: File): Boolean {
+internal fun playlistCoversDirectory(context: Context): File =
+    File(context.filesDir, PLAYLIST_COVERS_DIR).apply { mkdirs() }
+
+internal fun saveNormalizedPlaylistCover(context: Context, sourceUri: Uri, destFile: File): Boolean {
     val tempFile = File(destFile.parentFile ?: context.cacheDir, "temp_cover_${UUID.randomUUID()}.tmp")
     return try {
         context.contentResolver.openInputStream(sourceUri)?.use { input ->

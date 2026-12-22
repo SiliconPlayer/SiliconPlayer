@@ -99,6 +99,17 @@
                 android:textColor="?attr/colorOnSurfaceVariant" />
         </LinearLayout>
 
+        <ImageView
+            android:id="@+id/ivDragHandle"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:contentDescription="Drag to reorder"
+            android:padding="6dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_drag_handle"
+            android:visibility="gone"
+            app:tint="?attr/colorOnSurfaceVariant" />
+
         <ImageButton
             android:id="@+id/btnMore"
             android:layout_width="28dp"

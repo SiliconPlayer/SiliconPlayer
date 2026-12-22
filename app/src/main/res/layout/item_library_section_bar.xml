@@ -25,6 +25,16 @@
         android:textColor="?attr/colorOnSurfaceVariant" />
 
     <include
+        android:id="@+id/btnReorderPill"
+        layout="@layout/view_library_action_pill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="8dp"
+        android:visibility="gone" />
+
+    <include
         android:id="@+id/btnSortPill"
-        layout="@layout/view_library_action_pill" />
+        layout="@layout/view_library_action_pill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content" />
 </LinearLayout>

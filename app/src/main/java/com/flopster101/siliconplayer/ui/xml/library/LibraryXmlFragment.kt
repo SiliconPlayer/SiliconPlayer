@@ -8,6 +8,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -15,8 +17,13 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnLayout
+import androidx.core.widget.ImageViewCompat
 import androidx.core.view.children
 import com.flopster101.siliconplayer.PlaylistSortMode
 import com.flopster101.siliconplayer.PlaylistEntrySortMode
@@ -54,6 +61,14 @@ import com.flopster101.siliconplayer.moveStoredPlaylist
 import com.flopster101.siliconplayer.duplicateStoredPlaylist
 import com.flopster101.siliconplayer.getDescendantFolderIds
 import com.flopster101.siliconplayer.updateStoredPlaylistEntry
+import com.flopster101.siliconplayer.updateStoredPlaylistCover
+import com.flopster101.siliconplayer.clearLibraryArtworkThumbnailCache
+import com.flopster101.siliconplayer.platform.playlistCoversDirectory
+import com.flopster101.siliconplayer.platform.rotatePlaylistCoverFile
+import com.flopster101.siliconplayer.platform.saveNormalizedPlaylistCover
+import com.flopster101.siliconplayer.ui.screens.ArtistContentMode
+import com.flopster101.siliconplayer.ui.screens.PLAYLIST_COVER_TINT_PALETTE
+import com.flopster101.siliconplayer.ui.xml.dialogs.ColorPickerXmlDialog
 import com.flopster101.siliconplayer.PlaylistMetadataRefresher
 import com.flopster101.siliconplayer.platform.androidArtworkCacheSupport
 import com.flopster101.siliconplayer.platform.DefaultTrackProbeSupport
@@ -95,6 +110,7 @@ import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.StoredPlaylist
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
 import com.flopster101.siliconplayer.databinding.DialogNameInputBinding
+import com.flopster101.siliconplayer.databinding.DialogPlaylistCoverBinding
 import com.flopster101.siliconplayer.databinding.FragmentLibraryBinding
 import com.flopster101.siliconplayer.effectiveTitle
 import com.flopster101.siliconplayer.inferredDisplayTitleForName
@@ -179,6 +195,10 @@ internal class LibraryXmlFragment : Fragment() {
     private var selectedPlaylistFolderId: String? = null
     private var activeDetail: DetailScreen? = null
     private var isPlaylistEditMode: Boolean = false
+    private var playlistsEditMode: Boolean = false
+    private var draggingPlaylistId: String? = null
+    private var artistContentMode: ArtistContentMode = ArtistContentMode.Albums
+    private var artistAlbumsGridMode: Boolean = true
     private val selectedEntryIds = mutableSetOf<String>()
     private var detailTracks: List<LibraryTrackEntity> = emptyList()
     private var detailAlbum: LibraryAlbum? = null
@@ -186,6 +206,12 @@ internal class LibraryXmlFragment : Fragment() {
     private var previousArtist: DetailScreen.Artist? = null
     private var detailLoadJob: Job? = null
     private var refreshJob: Job? = null
+    private var coverDialog: AlertDialog? = null
+    private var coverDialogBinding: DialogPlaylistCoverBinding? = null
+    private var coverDialogPlaylist: StoredPlaylist? = null
+    private var coverPreviewJob: Job? = null
+    private var pendingCoverPlaylistId: String? = null
+    private var updatingCoverSwitch: Boolean = false
     private var syncState = LibrarySyncState()
     private var coverMode = PlaylistCoverGenerationMode.AtLeastFour
     private data class LoadedLibrary(
@@ -278,6 +304,24 @@ internal class LibraryXmlFragment : Fragment() {
             onBreadcrumbClick = { targetFolderId ->
                 selectedPlaylistFolderId = targetFolderId
                 rebuildUi()
+            },
+            onPlaylistReorderClick = {
+                playlistsEditMode = !playlistsEditMode
+                draggingPlaylistId = null
+                rebuildUi()
+            },
+            onPlaylistDragStep = { playlistId, offset ->
+                val next = moveStoredPlaylist(
+                    state = playlistState,
+                    playlistId = playlistId,
+                    offset = offset,
+                    targetFolderId = selectedPlaylistFolderId
+                )
+                if (next !== playlistState) persistPlaylistState(next)
+            },
+            onPlaylistDragStateChange = { id ->
+                draggingPlaylistId = id
+                if (id == null) rebuildUi()
             }
         )
         binding.libraryViewPager.adapter = pagerAdapter
@@ -340,7 +384,46 @@ internal class LibraryXmlFragment : Fragment() {
                     rebuildUi()
                 }
                 override fun onRemoveSelected() = confirmRemoveSelectedEntries()
-
+            },
+            onArtistAlbumLayoutToggle = { isGrid ->
+                if (activeDetail is DetailScreen.Artist && artistAlbumsGridMode != isGrid) {
+                    artistAlbumsGridMode = isGrid
+                    rebuildUi()
+                }
+            },
+            onArtistTabSelected = { index ->
+                val mode = if (index == 0) ArtistContentMode.Albums else ArtistContentMode.Tracks
+                if (artistContentMode != mode) {
+                    artistContentMode = mode
+                    rebuildUi()
+                }
+            },
+            onAlbumGroupClick = { rawName ->
+                handleEntryClick(
+                    LibraryEntryUiItem(
+                        id = rawName,
+                        title = rawName,
+                        kind = LibraryEntryKind.Album
+                    )
+                )
+            },
+            onPlaylistReorderClick = {
+                playlistsEditMode = !playlistsEditMode
+                draggingPlaylistId = null
+                rebuildUi()
+            },
+            onPlaylistDragStep = { playlistId, offset ->
+                val next = moveStoredPlaylist(
+                    state = playlistState,
+                    playlistId = playlistId,
+                    offset = offset,
+                    targetFolderId = selectedPlaylistFolderId
+                )
+                if (next !== playlistState) persistPlaylistState(next)
+            },
+            onPlaylistDragStateChange = { id ->
+                draggingPlaylistId = id
+                if (id == null) rebuildUi()
             }
         )
         binding.rvLibraryDetail.layoutManager = LinearLayoutManager(requireContext())
@@ -422,6 +505,12 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        coverPreviewJob?.cancel()
+        coverPreviewJob = null
+        coverDialog?.dismiss()
+        coverDialog = null
+        coverDialogBinding = null
+        coverDialogPlaylist = null
         fabMenuAnimator?.cancel()
         fabMenuAnimator = null
         mediator?.detach()
@@ -485,6 +574,12 @@ internal class LibraryXmlFragment : Fragment() {
         if (isPlaylistEditMode) {
             isPlaylistEditMode = false
             selectedEntryIds.clear()
+            rebuildUi()
+            return true
+        }
+        if (playlistsEditMode && activeDetail == null) {
+            playlistsEditMode = false
+            draggingPlaylistId = null
             rebuildUi()
             return true
         }
@@ -746,6 +841,32 @@ internal class LibraryXmlFragment : Fragment() {
         rebuildUi()
     }
 
+    private fun updateDetailLayoutManager(detail: DetailScreen?) {
+        val rv = _binding?.rvLibraryDetail ?: return
+        val ctx = context ?: return
+        val grid = detail is DetailScreen.Artist &&
+            artistContentMode == ArtistContentMode.Albums &&
+            artistAlbumsGridMode
+        if (grid) {
+            val density = resources.displayMetrics.density
+            val width = rv.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+            val spans = (((width / density) - 32 + 12) / (156 + 12)).toInt().coerceAtLeast(1)
+            val glm = rv.layoutManager as? GridLayoutManager
+            if (glm == null || glm.spanCount != spans) {
+                rv.layoutManager = GridLayoutManager(ctx, spans).apply {
+                    spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                        override fun getSpanSize(position: Int): Int =
+                            if (detailAdapter?.isFullSpan(position) != false) spans else 1
+                    }
+                }
+            }
+        } else if (rv.layoutManager !is LinearLayoutManager ||
+            rv.layoutManager is GridLayoutManager
+        ) {
+            rv.layoutManager = LinearLayoutManager(ctx)
+        }
+    }
+
     private fun rebuildUi() {
         if (_binding == null) return
         updateScanBanner()
@@ -763,6 +884,7 @@ internal class LibraryXmlFragment : Fragment() {
             val results = if (q.isBlank()) emptyList() else buildSearchResults(q).ifEmpty {
                 listOf(LibraryListRow.Empty("search-empty", "No results", "Nothing matches \"$searchQuery\" in the indexed library."))
             }
+            updateDetailLayoutManager(null)
             detailAdapter?.submitList(results)
             updateFabVisibility()
             return
@@ -784,6 +906,7 @@ internal class LibraryXmlFragment : Fragment() {
                 is DetailScreen.Artist -> detail.artistName
             }
             val rows = buildDetailRows(detail)
+            updateDetailLayoutManager(detail)
             detailAdapter?.submitList(rows)
             updateFabVisibility()
             return
@@ -879,12 +1002,17 @@ internal class LibraryXmlFragment : Fragment() {
         if (childPlaylists.isNotEmpty() || childFolders.isEmpty()) {
             summaryParts.add(formatCount(childPlaylists.size, "playlist", "playlists"))
         }
+        val showReorder = playlistsEditMode ||
+            (sortMode == PlaylistSortMode.Custom && childPlaylists.size > 1)
         rows.add(
             LibraryListRow.SectionBar(
                 rowId = "section:playlists:${folderId ?: "root"}",
                 summaryText = summaryParts.joinToString(" • "),
                 sortLabel = "Sort",
-                showSort = true
+                showSort = true,
+                showReorder = showReorder,
+                reorderLabel = if (playlistsEditMode) "Done" else "Reorder",
+                reorderIsDone = playlistsEditMode
             )
         )
 
@@ -922,7 +1050,14 @@ internal class LibraryXmlFragment : Fragment() {
                         presentation = LibraryRowPresentation.PlaylistRow,
                         iconRes = resolveCommonPlaylistFormatIconRes(playlist.entries),
                         artworkPath = playlist.customArtworkUri,
-                        cover = LibraryPlaylistCover(playlist.entries, coverMode, playlist.autoGenerateCover)
+                        cover = LibraryPlaylistCover(
+                            playlist.entries,
+                            coverMode,
+                            playlist.autoGenerateCover,
+                            playlist.iconTintArgb
+                        ),
+                        showDragHandle = playlistsEditMode && sortMode == PlaylistSortMode.Custom,
+                        isDragged = draggingPlaylistId == playlist.id
                     )
                 )
             )
@@ -1078,7 +1213,12 @@ internal class LibraryXmlFragment : Fragment() {
                         subtitle = trackCountLabel(entries.size),
                         heroIconRes = if (favorites) R.drawable.ic_star_filled else resolveCommonPlaylistFormatIconRes(entries),
                         artworkPath = playlist?.customArtworkUri,
-                        cover = LibraryPlaylistCover(entries, coverMode, playlist?.autoGenerateCover ?: true),
+                        cover = LibraryPlaylistCover(
+                            entries,
+                            coverMode,
+                            playlist?.autoGenerateCover ?: true,
+                            playlist?.iconTintArgb
+                        ),
                         isEditMode = isPlaylistEditMode,
                         selectedCount = selectedEntryIds.size,
                         entryCount = entries.size,
@@ -1117,20 +1257,78 @@ internal class LibraryXmlFragment : Fragment() {
                     R.drawable.ic_file_audio, artworkPath = artist.artworkPath, showAdd = false,
                     canPlay = detailTracks.isNotEmpty(), collectionHero = true
                 ))
-                if (detailArtistAlbums.isNotEmpty()) {
-                    add(LibraryListRow.SearchSection("artist-albums", "Albums"))
-                    detailArtistAlbums.sortedByDescending { it.year }.groupBy { it.year }.forEach { (year, albums) ->
-                        add(LibraryListRow.SearchSection(
-                            "artist-year:$year",
-                            if (year > 0) "$year · ${formatCount(albums.size, "album", "albums")}"
-                            else "Unknown year · ${formatCount(albums.size, "album", "albums")}"
-                        ))
-                        addAll(buildAlbumRows(albums, "", grid = false, showHeader = false))
+                add(
+                    LibraryListRow.ArtistTabs(
+                        rowId = "artist-tabs:${detail.artistName}",
+                        selectedTab = if (artistContentMode == ArtistContentMode.Albums) 0 else 1
+                    )
+                )
+                if (artistContentMode == ArtistContentMode.Albums) {
+                    add(
+                        LibraryListRow.AlbumHeader(
+                            rowId = "artist-album-toggle:${detail.artistName}",
+                            summaryText = "",
+                            isGridMode = artistAlbumsGridMode,
+                            isArtistAlbumToggle = true
+                        )
+                    )
+                    if (detailArtistAlbums.isEmpty()) {
+                        add(
+                            LibraryListRow.Empty(
+                                "artist-empty-albums",
+                                "No albums indexed for this artist.",
+                                "",
+                                plain = true
+                            )
+                        )
+                    } else {
+                        detailArtistAlbums.sortedByDescending { it.year }.groupBy { it.year }.forEach { (year, albums) ->
+                            add(LibraryListRow.SearchSection(
+                                "artist-year:$year",
+                                if (year > 0) "$year · ${formatCount(albums.size, "album", "albums")}"
+                                else "Unknown year · ${formatCount(albums.size, "album", "albums")}"
+                            ))
+                            addAll(
+                                buildAlbumRows(
+                                    albums,
+                                    "",
+                                    grid = artistAlbumsGridMode,
+                                    showHeader = false
+                                )
+                            )
+                        }
                     }
-                }
-                if (detailTracks.isNotEmpty()) {
-                    add(LibraryListRow.SearchSection("artist-tracks", "Tracks"))
-                    addAll(buildTrackRows(detailTracks, "", numbered = true))
+                } else {
+                    if (detailTracks.isEmpty()) {
+                        add(
+                            LibraryListRow.Empty(
+                                "artist-empty-tracks",
+                                "No tracks indexed for this artist.",
+                                "",
+                                plain = true
+                            )
+                        )
+                    } else {
+                        detailTracks.groupBy { it.album }.entries.forEach { (groupKey, groupTracks) ->
+                            val groupAlbum = detailArtistAlbums.firstOrNull { it.rawName == groupKey }
+                                ?: collections.albums.firstOrNull { it.rawName == groupKey }
+                            val groupName = groupKey.ifBlank { LibraryContract.UNKNOWN_ALBUM }
+                            val groupYear = groupAlbum?.year ?: 0
+                            val groupSubtitle = buildString {
+                                if (groupYear > 0) append("$groupYear · ")
+                                append(formatCount(groupTracks.size, "track", "tracks"))
+                            }
+                            add(
+                                LibraryListRow.AlbumGroupHeader(
+                                    rowId = "artist-album:$groupKey",
+                                    title = groupName,
+                                    subtitle = groupSubtitle,
+                                    albumRawName = groupAlbum?.rawName
+                                )
+                            )
+                            addAll(buildTrackRows(groupTracks, "", numbered = false))
+                        }
+                    }
                 }
             }
         }
@@ -1398,6 +1596,9 @@ internal class LibraryXmlFragment : Fragment() {
             LibraryEntryKind.Playlist -> {
                 val pl = playlistState.playlists.firstOrNull { it.id == item.id }
                 val actions = buildList {
+                    add(SiliconPopupMenu.Entry.Action("Change cover\u2026", iconRes = R.drawable.ic_palette) {
+                        pl?.let(::showPlaylistCoverDialog)
+                    })
                     add(SiliconPopupMenu.Entry.Action(
                         label = if (pl?.isPinned == true) "Unpin from top" else "Pin to top",
                         iconRes = R.drawable.ic_push_pin
@@ -1738,6 +1939,11 @@ internal class LibraryXmlFragment : Fragment() {
         val entries = activePlaylistEntries()
 
         val items = buildList {
+            if (!isFavorites && pl != null) {
+                add(SiliconPopupMenu.Entry.Action("Change cover\u2026", iconRes = R.drawable.ic_palette) {
+                    showPlaylistCoverDialog(pl)
+                })
+            }
             add(SiliconPopupMenu.Entry.Action("Refresh metadata", iconRes = R.drawable.ic_refresh) {
                 refreshPlaylistMetadata(playlistId ?: FAVORITES_PLAYLIST_ID)
             })
@@ -2039,6 +2245,371 @@ internal class LibraryXmlFragment : Fragment() {
         } else persist()
     }
 
+    private val coverImagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        handleCoverPicked(uri)
+    }
+
+    private fun showPlaylistCoverDialog(playlist: StoredPlaylist) {
+        val ctx = context ?: return
+        coverDialog?.dismiss()
+        val binding = DialogPlaylistCoverBinding.inflate(LayoutInflater.from(ctx))
+        val dialog = MaterialAlertDialogBuilder(ctx)
+            .setTitle("Playlist cover")
+            .setView(binding.root)
+            .setPositiveButton("Done", null)
+            .create()
+        coverDialog = dialog
+        coverDialogBinding = binding
+        coverDialogPlaylist = playlist
+        binding.btnCoverPickImage.setOnClickListener {
+            val current = coverDialogPlaylist ?: return@setOnClickListener
+            pendingCoverPlaylistId = current.id
+            coverImagePicker.launch(arrayOf("image/*"))
+        }
+        binding.btnCoverRotate.setOnClickListener {
+            val current = coverDialogPlaylist ?: return@setOnClickListener
+            val path = current.customArtworkUri ?: return@setOnClickListener
+            viewLifecycleOwner.lifecycleScope.launch {
+                val rotated = withContext(Dispatchers.IO) {
+                    rotatePlaylistCoverFile(File(path), 90f)
+                }
+                if (!rotated || _binding == null) return@launch
+                clearLibraryArtworkThumbnailCache(requireContext())
+                val latest = playlistState.playlists.firstOrNull { it.id == current.id } ?: return@launch
+                applyCoverUpdate(
+                    playlistId = latest.id,
+                    customArtworkUri = latest.customArtworkUri,
+                    iconTintArgb = latest.iconTintArgb,
+                    autoGenerateCover = latest.autoGenerateCover
+                )
+            }
+        }
+        binding.btnCoverRemove.setOnClickListener {
+            val current = coverDialogPlaylist ?: return@setOnClickListener
+            current.customArtworkUri?.let { path -> runCatching { File(path).delete() } }
+            applyCoverUpdate(
+                playlistId = current.id,
+                customArtworkUri = null,
+                iconTintArgb = current.iconTintArgb,
+                autoGenerateCover = current.autoGenerateCover
+            )
+        }
+        binding.switchAutoCover.setOnCheckedChangeListener { _, checked ->
+            if (updatingCoverSwitch) return@setOnCheckedChangeListener
+            val current = coverDialogPlaylist ?: return@setOnCheckedChangeListener
+            if (current.autoGenerateCover == checked) return@setOnCheckedChangeListener
+            applyCoverUpdate(
+                playlistId = current.id,
+                customArtworkUri = current.customArtworkUri,
+                iconTintArgb = current.iconTintArgb,
+                autoGenerateCover = checked
+            )
+        }
+        binding.rowAutoCover.setOnClickListener {
+            binding.switchAutoCover.toggle()
+        }
+        dialog.setOnDismissListener {
+            coverPreviewJob?.cancel()
+            coverPreviewJob = null
+            if (coverDialog === dialog) {
+                coverDialog = null
+                coverDialogBinding = null
+                coverDialogPlaylist = null
+            }
+        }
+        updateCoverDialog(playlist)
+        dialog.show()
+    }
+
+    private fun handleCoverPicked(uri: android.net.Uri?) {
+        val playlistId = pendingCoverPlaylistId
+        pendingCoverPlaylistId = null
+        if (uri == null || playlistId == null) return
+        val ctx = context ?: return
+        val targetFile = File(playlistCoversDirectory(ctx), "$playlistId.jpg")
+        viewLifecycleOwner.lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                saveNormalizedPlaylistCover(ctx, uri, targetFile)
+            }
+            if (!saved || _binding == null) return@launch
+            clearLibraryArtworkThumbnailCache(requireContext())
+            val latest = playlistState.playlists.firstOrNull { it.id == playlistId } ?: return@launch
+            applyCoverUpdate(
+                playlistId = playlistId,
+                customArtworkUri = targetFile.absolutePath,
+                iconTintArgb = latest.iconTintArgb,
+                autoGenerateCover = latest.autoGenerateCover
+            )
+        }
+    }
+
+    private fun applyCoverUpdate(
+        playlistId: String,
+        customArtworkUri: String?,
+        iconTintArgb: Long?,
+        autoGenerateCover: Boolean
+    ) {
+        val next = updateStoredPlaylistCover(
+            state = playlistState,
+            playlistId = playlistId,
+            customArtworkUri = customArtworkUri,
+            iconTintArgb = iconTintArgb,
+            autoGenerateCover = autoGenerateCover
+        )
+        persistPlaylistState(next)
+        next.playlists.firstOrNull { it.id == playlistId }?.let(::updateCoverDialog)
+    }
+
+    private fun updateCoverDialog(playlist: StoredPlaylist) {
+        val binding = coverDialogBinding ?: return
+        coverDialogPlaylist = playlist
+        val hasCustom = !playlist.customArtworkUri.isNullOrBlank()
+        binding.btnCoverRotate.isVisible = hasCustom
+        binding.btnCoverRemove.isVisible = hasCustom
+        updatingCoverSwitch = true
+        binding.switchAutoCover.isChecked = playlist.autoGenerateCover
+        updatingCoverSwitch = false
+        renderCoverSwatches(binding, playlist)
+        renderCoverPreview(binding, playlist)
+    }
+
+    private fun renderCoverPreview(binding: DialogPlaylistCoverBinding, playlist: StoredPlaylist) {
+        val ctx = binding.root.context
+        coverPreviewJob?.cancel()
+        val primary = MaterialColors.getColor(binding.root, androidx.appcompat.R.attr.colorPrimary)
+        val surfaceVariant = MaterialColors.getColor(
+            binding.root,
+            com.google.android.material.R.attr.colorSurfaceVariant
+        )
+        val container = MaterialColors.getColor(
+            binding.root,
+            com.google.android.material.R.attr.colorSurfaceContainerHighest
+        )
+        val density = binding.root.resources.displayMetrics.density
+        val tint = harmonizedPlaylistTint(binding.root, playlist.iconTintArgb)
+        val iconTint = tint ?: primary
+        binding.ivCoverPreviewIcon.setImageResource(resolveCommonPlaylistFormatIconRes(playlist.entries))
+        ImageViewCompat.setImageTintList(
+            binding.ivCoverPreviewIcon,
+            ColorStateList.valueOf(iconTint)
+        )
+        binding.coverPreviewIconCircle.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(
+                ColorUtils.setAlphaComponent(
+                    iconTint,
+                    (255 * if (tint != null) 0.22f else 0.14f).toInt()
+                )
+            )
+        }
+        val radial = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                ColorUtils.setAlphaComponent(primary, (255 * 0.28f).toInt()),
+                surfaceVariant
+            )
+        ).apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = 140f * density
+            setGradientCenter(0.5f, 0.5f)
+        }
+        binding.cvCoverPreview.setCardBackgroundColor(
+            if (tint != null) {
+                ColorUtils.compositeColors(
+                    ColorUtils.setAlphaComponent(tint, (255 * 0.18f).toInt()),
+                    container
+                )
+            } else container
+        )
+        binding.coverPreviewBackdrop.background = if (tint != null) null else radial
+        binding.ivCoverPreview.setImageDrawable(null)
+        binding.ivCoverPreview.isVisible = false
+        binding.coverPreviewIconCircle.isVisible = true
+
+        if (!playlist.customArtworkUri.isNullOrBlank() ||
+            (playlist.autoGenerateCover && coverMode != PlaylistCoverGenerationMode.Never)
+        ) {
+            coverPreviewJob = viewLifecycleOwner.lifecycleScope.launch {
+                val bitmap = loadPlaylistCoverBitmap(
+                    context = ctx.applicationContext,
+                    entries = playlist.entries,
+                    customArtworkUri = playlist.customArtworkUri,
+                    autoGenerate = playlist.autoGenerateCover,
+                    generationMode = coverMode
+                )
+                if (bitmap != null && coverDialogBinding === binding &&
+                    coverDialogPlaylist?.id == playlist.id
+                ) {
+                    binding.ivCoverPreview.setImageBitmap(bitmap)
+                    binding.ivCoverPreview.isVisible = true
+                    binding.coverPreviewIconCircle.isVisible = false
+                    binding.cvCoverPreview.setCardBackgroundColor(container)
+                    binding.coverPreviewBackdrop.background = null
+                }
+            }
+        }
+    }
+
+    private fun renderCoverSwatches(binding: DialogPlaylistCoverBinding, playlist: StoredPlaylist) {
+        val ctx = binding.root.context
+        val density = ctx.resources.displayMetrics.density
+        val palette = PLAYLIST_COVER_TINT_PALETTE
+        val rows = listOf(
+            binding.tintRow1 to palette.take(5),
+            binding.tintRow2 to palette.slice(5 until 10),
+            binding.tintRow3 to palette.drop(10)
+        )
+        val primary = MaterialColors.getColor(binding.root, androidx.appcompat.R.attr.colorPrimary)
+        val surfaceVariant = MaterialColors.getColor(
+            binding.root,
+            com.google.android.material.R.attr.colorSurfaceVariant
+        )
+        val onSurfaceVariant = MaterialColors.getColor(
+            binding.root,
+            com.google.android.material.R.attr.colorOnSurfaceVariant
+        )
+        val outlineVariant = MaterialColors.getColor(
+            binding.root,
+            com.google.android.material.R.attr.colorOutlineVariant
+        )
+        val unselectedBorder = ColorUtils.setAlphaComponent(outlineVariant, 128)
+        fun selectTint(value: Long?) {
+            val current = coverDialogPlaylist ?: return
+            applyCoverUpdate(
+                playlistId = current.id,
+                customArtworkUri = current.customArtworkUri,
+                iconTintArgb = value,
+                autoGenerateCover = current.autoGenerateCover
+            )
+        }
+        rows.forEachIndexed { index, (row, tints) ->
+            row.removeAllViews()
+            tints.forEach { tintValue ->
+                val selected = playlist.iconTintArgb == tintValue
+                val cell = FrameLayout(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                }
+                val swatchColor = tintValue?.let { it.toInt() } ?: surfaceVariant
+                val swatch = com.google.android.material.card.MaterialCardView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        (38 * density).toInt(),
+                        (38 * density).toInt(),
+                        android.view.Gravity.CENTER
+                    )
+                    setRadius(19f * density)
+                    setCardElevation(0f)
+                    setStrokeWidth((density * if (selected) 2.5f else 1f).toInt().coerceAtLeast(1))
+                    setStrokeColor(if (selected) primary else unselectedBorder)
+                    setCardBackgroundColor(swatchColor)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { selectTint(tintValue) }
+                }
+                val icon = ImageView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        (18 * density).toInt(),
+                        (18 * density).toInt(),
+                        android.view.Gravity.CENTER
+                    )
+                }
+                if (tintValue == null) {
+                    icon.setImageResource(if (selected) R.drawable.ic_check else R.drawable.ic_palette)
+                    ImageViewCompat.setImageTintList(
+                        icon,
+                        ColorStateList.valueOf(if (selected) primary else onSurfaceVariant)
+                    )
+                } else if (selected) {
+                    icon.setImageResource(R.drawable.ic_check)
+                    val luminance = ColorUtils.calculateLuminance(swatchColor)
+                    val iconColor = if (luminance > 0.5) Color.BLACK else Color.WHITE
+                    ImageViewCompat.setImageTintList(icon, ColorStateList.valueOf(iconColor))
+                }
+                swatch.addView(icon)
+                cell.addView(swatch)
+                row.addView(cell)
+            }
+            if (index == 2) {
+                val customValue = playlist.iconTintArgb
+                val isCustomSelected = customValue != null && customValue !in palette
+                val cell = FrameLayout(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                }
+                val rainbow = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(
+                        0xFFE53935.toInt(),
+                        0xFFFFB300.toInt(),
+                        0xFF43A047.toInt(),
+                        0xFF00ACC1.toInt(),
+                        0xFF1E88E5.toInt(),
+                        0xFF8E24AA.toInt()
+                    )
+                ).apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(
+                        (density * if (isCustomSelected) 2.5f else 1f).toInt().coerceAtLeast(1),
+                        if (isCustomSelected) primary else unselectedBorder
+                    )
+                }
+                val customSwatch = FrameLayout(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        (38 * density).toInt(),
+                        (38 * density).toInt(),
+                        android.view.Gravity.CENTER
+                    )
+                    background = rainbow
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        val current = coverDialogPlaylist ?: return@setOnClickListener
+                        val initial = current.iconTintArgb?.toInt() ?: 0xFF4A5FBEL.toInt()
+                        ColorPickerXmlDialog.show(ctx, "Custom icon tint", initial) { chosen ->
+                            val chosenLong = chosen.toLong() and 0xFFFFFFFFL
+                            applyCoverUpdate(
+                                playlistId = current.id,
+                                customArtworkUri = current.customArtworkUri,
+                                iconTintArgb = chosenLong,
+                                autoGenerateCover = current.autoGenerateCover
+                            )
+                        }
+                    }
+                }
+                if (isCustomSelected && customValue != null) {
+                    val innerColor = customValue.toInt()
+                    val inner = FrameLayout(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            (24 * density).toInt(),
+                            (24 * density).toInt(),
+                            android.view.Gravity.CENTER
+                        )
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(innerColor)
+                            setStroke((1 * density).toInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(Color.WHITE, 153))
+                        }
+                    }
+                    val check = ImageView(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            (15 * density).toInt(),
+                            (15 * density).toInt(),
+                            android.view.Gravity.CENTER
+                        )
+                        setImageResource(R.drawable.ic_check)
+                        val lum = ColorUtils.calculateLuminance(innerColor)
+                        ImageViewCompat.setImageTintList(
+                            this,
+                            ColorStateList.valueOf(if (lum > 0.5) Color.BLACK else Color.WHITE)
+                        )
+                    }
+                    inner.addView(check)
+                    customSwatch.addView(inner)
+                }
+                cell.addView(customSwatch)
+                row.addView(cell)
+            }
+        }
+    }
+
     private val importPlaylistDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
         val ctx = context ?: return@registerForActivityResult
@@ -2148,6 +2719,10 @@ internal class LibraryXmlFragment : Fragment() {
                 tintIconPrimary = mode == sortMode
             ) {
                 sortMode = mode
+                if (mode != PlaylistSortMode.Custom) {
+                    playlistsEditMode = false
+                    draggingPlaylistId = null
+                }
                 requireContext().corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE).edit().putString(AppPreferenceKeys.LIBRARY_PLAYLIST_SORT_MODE, mode.storageValue).apply()
                 rebuildUi()
             }
@@ -2313,7 +2888,10 @@ internal class LibraryXmlFragment : Fragment() {
         private val onMoreClick: (LibraryEntryUiItem, View) -> Unit,
         private val onSortClick: (View) -> Unit,
         private val onAlbumLayoutToggle: (Boolean) -> Unit,
-        private val onBreadcrumbClick: (String?) -> Unit
+        private val onBreadcrumbClick: (String?) -> Unit,
+        private val onPlaylistReorderClick: (View) -> Unit,
+        private val onPlaylistDragStep: (String, Int) -> Unit,
+        private val onPlaylistDragStateChange: (String?) -> Unit
     ) : RecyclerView.Adapter<LibraryTabsPagerAdapter.PageVH>() {
 
         private var playlists: List<LibraryListRow> = emptyList()
@@ -2359,7 +2937,10 @@ internal class LibraryXmlFragment : Fragment() {
                 onMoreClick = onMoreClick,
                 onSortClick = onSortClick,
                 onAlbumLayoutToggle = onAlbumLayoutToggle,
-                onBreadcrumbClick = onBreadcrumbClick
+                onBreadcrumbClick = onBreadcrumbClick,
+                onPlaylistReorderClick = onPlaylistReorderClick,
+                onPlaylistDragStep = onPlaylistDragStep,
+                onPlaylistDragStateChange = onPlaylistDragStateChange
             )
             rv.adapter = adapter
             container.addView(rv)
