@@ -44,6 +44,7 @@ import com.flopster101.siliconplayer.ensureRecentArtworkThumbnailCached
 import com.flopster101.siliconplayer.formatByteCount
 import com.flopster101.siliconplayer.inferredDisplayTitleForName
 import com.flopster101.siliconplayer.inferredPrimaryExtensionForName
+import com.flopster101.siliconplayer.isSupportedPlaylistFileName
 import com.flopster101.siliconplayer.parseHttpSourceSpecFromInput
 import com.flopster101.siliconplayer.parseSmbSourceSpecFromInput
 import com.flopster101.siliconplayer.placeholderArtworkDrawableResIdForFile
@@ -103,6 +104,9 @@ class MainXmlShellHost(
     private var currentBrowserSearch: String = ""
     private val folderSummaryCache = HashMap<String, String>()
     private var browserLoadGeneration: Int = 0
+    private var currentBrowserListingDir: String? = null
+    private var currentBrowserListing: List<FileItem> = emptyList()
+    private var browserLoadingDirPath: String? = null
     private var activeTrackPath: String? = null
     private var activeTrackTitle: String = ""
     private var activeTrackArtist: String = ""
@@ -141,6 +145,9 @@ class MainXmlShellHost(
                 return
             }
             if (currentFragment is LibraryXmlFragment && currentFragment.handleBack()) {
+                return
+            }
+            if (currentFragment is FileBrowserXmlFragment && currentFragment.handleBack()) {
                 return
             }
             if (activeView == MainView.Browser && navigateBrowserUp()) {
@@ -355,6 +362,7 @@ class MainXmlShellHost(
             is FileBrowserXmlFragment -> {
                 fragment.host = object : FileBrowserXmlFragment.Host {
                     override fun onNavigateUp() {
+                        if (browserFragment()?.handleBack() == true) return
                         if (!navigateBrowserUp()) selectDestination(MainView.Home)
                     }
 
@@ -386,17 +394,32 @@ class MainXmlShellHost(
                             currentBrowserDir,
                             restoreScroll = true,
                             transition = BrowserTransitionDirection.NONE,
-                            forceAppearAnimation = true
+                            forceAppearAnimation = true,
+                            showLoadingView = false,
+                            exitSelection = false
                         )
                     }
 
                     override fun onSearchQueryChanged(query: String) {
                         currentBrowserSearch = query
-                        loadDirectoryIntoBrowser(
-                            currentBrowserDir,
-                            restoreScroll = false,
-                            transition = BrowserTransitionDirection.NONE
-                        )
+                        val dir = currentBrowserDir
+                        if (currentBrowserListingDir == dir.absolutePath && browserLoadingDirPath == null) {
+                            submitBrowserListing(
+                                dir = dir,
+                                allFiles = currentBrowserListing,
+                                restoreScroll = false,
+                                transition = BrowserTransitionDirection.NONE,
+                                forceAppearAnimation = false
+                            )
+                        } else if (browserLoadingDirPath != dir.absolutePath) {
+                            loadDirectoryIntoBrowser(
+                                dir,
+                                restoreScroll = false,
+                                transition = BrowserTransitionDirection.NONE,
+                                showLoadingView = false,
+                                exitSelection = false
+                            )
+                        }
                     }
 
                     override fun onGoHome() = selectDestination(MainView.Home)
@@ -445,7 +468,24 @@ class MainXmlShellHost(
                                 transition = BrowserTransitionDirection.FORWARD
                             )
                         } else {
-                            loadAndPlayTrack(file.absolutePath, item.title, null)
+                            when (item.kind) {
+                                BrowserEntryKind.PREVIEW_TEXT -> {
+                                    if (isSupportedPlaylistFileName(item.title)) {
+                                        loadAndPlayTrack(file.absolutePath, item.title, null)
+                                    } else {
+                                        browserFragment()?.openTextPreview(item)
+                                    }
+                                }
+                                BrowserEntryKind.PREVIEW_IMAGE -> {
+                                    browserFragment()?.openImagePreview(item)
+                                }
+                                BrowserEntryKind.UNSUPPORTED -> {
+                                    showPlayWithDialog(file.absolutePath, item.title)
+                                }
+                                else -> {
+                                    loadAndPlayTrack(file.absolutePath, item.title, null)
+                                }
+                            }
                         }
                     }
 
@@ -475,6 +515,28 @@ class MainXmlShellHost(
 
                     override fun onSelect(item: BrowserEntryUiItem) {
                         Toast.makeText(activity, "Selected ${item.title}", Toast.LENGTH_SHORT).show()
+                    }
+
+                    override fun onDeleteSelectedFiles(paths: List<String>) {
+                        if (paths.isEmpty()) return
+                        ioExecutor.execute {
+                            var deleted = 0
+                            paths.forEach { path ->
+                                val file = File(path)
+                                val ok = runCatching {
+                                    file.exists() && file.isFile && file.delete()
+                                }.getOrDefault(false)
+                                if (ok) deleted++
+                            }
+                            val failed = paths.size - deleted
+                            mainHandler.post {
+                                folderSummaryCache.clear()
+                                val message = "Deleted $deleted file(s)" +
+                                    if (failed > 0) " ($failed failed)" else ""
+                                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+                                loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = true)
+                            }
+                        }
                     }
 
                     override fun onDelete(item: BrowserEntryUiItem) {
@@ -690,7 +752,7 @@ class MainXmlShellHost(
         refreshHomeFragment()
         refreshLibraryFragment()
         if (activeView == MainView.Browser) {
-            loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = true)
+            browserFragment()?.updateFavoriteState(path, isFavorite = !exists)
         }
         Toast.makeText(
             activity,
@@ -749,7 +811,8 @@ class MainXmlShellHost(
         rows.add("Modified" to modified)
         TrackInfoXmlDialog.show(
             activity,
-            listOf(TrackInfoXmlDialog.InfoSection("Details", rows))
+            listOf(TrackInfoXmlDialog.InfoSection("Details", rows)),
+            title = "Info"
         )
     }
 
@@ -877,14 +940,18 @@ class MainXmlShellHost(
         return true
     }
 
+    private fun browserFragment(): FileBrowserXmlFragment? =
+        activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser)) as? FileBrowserXmlFragment
+
     private fun loadDirectoryIntoBrowser(
         dir: File,
         restoreScroll: Boolean,
         transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE,
-        forceAppearAnimation: Boolean = false
+        forceAppearAnimation: Boolean = false,
+        showLoadingView: Boolean = true,
+        exitSelection: Boolean = true
     ) {
-        val fragment = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
-            as? FileBrowserXmlFragment ?: return
+        val fragment = browserFragment() ?: return
         if (!fragment.isAdded || fragment.view == null) return
 
         recordRecentFolder(dir)
@@ -893,15 +960,60 @@ class MainXmlShellHost(
         val supportedExts = runCatching {
             (activity as? MainActivity)?.getSupportedExtensions()?.map { it.lowercase(Locale.ROOT) }?.toSet().orEmpty()
         }.getOrDefault(emptySet())
-        val repository = FileRepository(
-            supportedExtensions = supportedExts,
-            prefs = prefs,
-            sortArchivesBeforeFiles = prefs.getBoolean(AppPreferenceKeys.BROWSER_SORT_ARCHIVES_BEFORE_FILES, true),
-            nameSortMode = BrowserNameSortMode.fromStorage(
-                prefs.getString(AppPreferenceKeys.BROWSER_NAME_SORT_MODE, null)
-            )
+        val sortArchivesBeforeFiles = prefs.getBoolean(
+            AppPreferenceKeys.BROWSER_SORT_ARCHIVES_BEFORE_FILES,
+            true
         )
-        val allFiles = runCatching { repository.getFiles(dir) }.getOrElse { emptyList() }
+        val nameSortMode = BrowserNameSortMode.fromStorage(
+            prefs.getString(AppPreferenceKeys.BROWSER_NAME_SORT_MODE, null)
+        )
+        val generation = ++browserLoadGeneration
+        browserLoadingDirPath = dir.absolutePath
+        fragment.beginDirectoryLoad(
+            pathKey = dir.absolutePath,
+            title = dir.name.ifBlank { "Storage" },
+            breadcrumbs = buildBreadcrumbs(dir),
+            showLoadingView = showLoadingView,
+            exitSelection = exitSelection
+        )
+
+        ioExecutor.execute {
+            val repository = FileRepository(
+                supportedExtensions = supportedExts,
+                prefs = prefs,
+                sortArchivesBeforeFiles = sortArchivesBeforeFiles,
+                nameSortMode = nameSortMode
+            )
+            val allFiles = runCatching { repository.getFiles(dir) }.getOrElse { emptyList() }
+            mainHandler.post {
+                if (browserLoadGeneration != generation) return@post
+                val currentFragment = browserFragment() ?: return@post
+                if (!currentFragment.isAdded || currentFragment.view == null) return@post
+                browserLoadingDirPath = null
+                currentBrowserListingDir = dir.absolutePath
+                currentBrowserListing = allFiles
+                submitBrowserListing(
+                    dir = dir,
+                    allFiles = allFiles,
+                    restoreScroll = restoreScroll,
+                    transition = transition,
+                    forceAppearAnimation = forceAppearAnimation
+                )
+            }
+        }
+    }
+
+    private fun submitBrowserListing(
+        dir: File,
+        allFiles: List<FileItem>,
+        restoreScroll: Boolean,
+        transition: BrowserTransitionDirection,
+        forceAppearAnimation: Boolean
+    ) {
+        val fragment = browserFragment() ?: return
+        if (!fragment.isAdded || fragment.view == null) return
+
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val query = currentBrowserSearch.trim()
         val filtered = if (query.isEmpty()) {
             allFiles
@@ -917,10 +1029,9 @@ class MainXmlShellHost(
             AppPreferenceKeys.BROWSER_SHOW_FILE_ICON_CHIP_BACKGROUND,
             AppDefaults.Browser.showFileIconChipBackground
         )
-        val generation = ++browserLoadGeneration
+        val generation = browserLoadGeneration
 
         val items = buildList {
-            val storageRoot = Environment.getExternalStorageDirectory()
             if (showParent) {
                 val parent = dir.parentFile
                 add(
@@ -929,6 +1040,16 @@ class MainXmlShellHost(
                         title = "..",
                         subtitle = "Parent directory",
                         kind = BrowserEntryKind.PARENT_DIRECTORY
+                    )
+                )
+            }
+            if (query.isNotEmpty() && filtered.isEmpty()) {
+                add(
+                    BrowserEntryUiItem(
+                        key = "search-empty",
+                        title = "No results",
+                        subtitle = "No entries match \"$query\"",
+                        kind = BrowserEntryKind.SEARCH_EMPTY
                     )
                 )
             }
@@ -998,8 +1119,7 @@ class MainXmlShellHost(
                 mainHandler.post {
                     if (browserLoadGeneration != generation) return@post
                     folderSummaryCache.putAll(computed)
-                    val current = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
-                        as? FileBrowserXmlFragment
+                    val current = browserFragment()
                     if (current != null && current.isAdded) {
                         current.updateFolderSummaries(computed)
                     }

@@ -10,18 +10,32 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.FragmentFileBrowserBinding
+import com.flopster101.siliconplayer.ExportFileItem
 import com.flopster101.siliconplayer.databinding.ItemBreadcrumbChipBinding
+import com.flopster101.siliconplayer.session.exportFilesToTree
+import com.flopster101.siliconplayer.ui.screens.BrowserInfoEntry
+import com.flopster101.siliconplayer.ui.screens.buildBrowserInfoFields
+import com.flopster101.siliconplayer.ui.screens.readTextPreviewContent
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.ui.xml.dialogs.BrowserPreviewXmlDialogs
+import com.flopster101.siliconplayer.ui.xml.dialogs.PlaylistXmlDialogs
+import com.flopster101.siliconplayer.ui.xml.dialogs.TrackInfoXmlDialog
 import com.google.android.material.color.MaterialColors
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class BrowserTransitionDirection {
     NONE,
@@ -41,6 +55,7 @@ class FileBrowserXmlFragment : Fragment() {
         fun onGoHome() {}
         fun onOpenUrlOrPath() {}
         fun onOpenSettings() {}
+        fun onDeleteSelectedFiles(paths: List<String>) {}
     }
 
     private var _binding: FragmentFileBrowserBinding? = null
@@ -53,18 +68,46 @@ class FileBrowserXmlFragment : Fragment() {
     private var searchAnimator: ValueAnimator? = null
     private val scrollPositions = HashMap<String, Pair<Int, Int>>()
     private val interpolator = FastOutSlowInInterpolator()
+    private var isSelectionMode: Boolean = false
+    private val selectedKeys = LinkedHashSet<String>()
+    private var selectionAnchorKey: String? = null
+    private var pendingExportFiles: List<File> = emptyList()
+
+    private val exportTreeLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        val targets = pendingExportFiles
+        pendingExportFiles = emptyList()
+        if (treeUri == null || targets.isEmpty()) return@registerForActivityResult
+        if (!isAdded) return@registerForActivityResult
+        val appContext = requireContext().applicationContext
+        lifecycleScope.launch {
+            val exportItems = targets.map { ExportFileItem(it) }
+            val result = withContext(Dispatchers.IO) {
+                exportFilesToTree(appContext, treeUri, exportItems)
+            }
+            Toast.makeText(appContext, "Saved ${result.exportedCount} file(s)", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val adapter by lazy {
         BrowserEntryAdapter(object : BrowserEntryAdapter.Callbacks {
-            override fun onOpenOrPlay(item: BrowserEntryUiItem) { host?.onOpenOrPlay(item) }
+            override fun onOpenOrPlay(item: BrowserEntryUiItem) {
+                if (isSelectionMode && item.kind != BrowserEntryKind.PARENT_DIRECTORY) {
+                    toggleSelection(item)
+                } else {
+                    host?.onOpenOrPlay(item)
+                }
+            }
             override fun onPlayWith(item: BrowserEntryUiItem) { host?.onPlayWith(item) }
             override fun onAddToPlaylist(item: BrowserEntryUiItem) { host?.onAddToPlaylist(item) }
             override fun onExportAudio(item: BrowserEntryUiItem) { host?.onExportAudio(item) }
             override fun onToggleFavorite(item: BrowserEntryUiItem) { host?.onToggleFavorite(item) }
             override fun onPinHome(item: BrowserEntryUiItem) { host?.onPinHome(item) }
             override fun onDetails(item: BrowserEntryUiItem) { host?.onDetails(item) }
-            override fun onSelect(item: BrowserEntryUiItem) { host?.onSelect(item) }
+            override fun onSelect(item: BrowserEntryUiItem) { enterSelectionMode(item) }
             override fun onDelete(item: BrowserEntryUiItem) { host?.onDelete(item) }
+            override fun onLongPress(item: BrowserEntryUiItem) { handleEntryLongPress(item) }
         })
     }
 
@@ -81,6 +124,7 @@ class FileBrowserXmlFragment : Fragment() {
         binding.rvBrowserEntries.layoutManager = LinearLayoutManager(requireContext())
         binding.rvBrowserEntries.adapter = adapter
         binding.rvBrowserEntries.itemAnimator = null
+        adapter.useSelectionOnLongPress = true
 
         binding.toolbar.setNavigationOnClickListener { host?.onNavigateUp() }
         binding.btnBrowserHome.setOnClickListener { host?.onGoHome() }
@@ -89,6 +133,9 @@ class FileBrowserXmlFragment : Fragment() {
         binding.btnDirectoryTree.setOnClickListener { showStorageSelectorPopup(binding.tvStorageLabel) }
         binding.btnRefresh.setOnClickListener { triggerRefreshAction() }
         binding.btnRetry.setOnClickListener { triggerRefreshAction() }
+        binding.btnSelectionCancel.setOnClickListener { exitSelectionMode() }
+        binding.btnSelectionActions.setOnClickListener { showSelectionActionsMenu() }
+        binding.btnSelectionToggles.setOnClickListener { showSelectionTogglesMenu() }
 
         binding.tvStorageInternalPath.text = Environment.getExternalStorageDirectory().absolutePath
         binding.cardStorageHome.setOnClickListener { host?.onGoHome() }
@@ -158,8 +205,266 @@ class FileBrowserXmlFragment : Fragment() {
 
     fun isShowingStorageLocations(): Boolean = isShowingStorageLocations
 
+    fun handleBack(): Boolean {
+        if (isSelectionMode) {
+            exitSelectionMode()
+            return true
+        }
+        return false
+    }
+
+    private fun selectedItems(): List<BrowserEntryUiItem> =
+        adapter.currentList.filter {
+            it.kind != BrowserEntryKind.PARENT_DIRECTORY &&
+                it.kind != BrowserEntryKind.SEARCH_EMPTY &&
+                selectedKeys.contains(it.key)
+        }
+
+    private fun isRegularFileItem(item: BrowserEntryUiItem): Boolean {
+        if (item.kind == BrowserEntryKind.PARENT_DIRECTORY ||
+            item.kind == BrowserEntryKind.SEARCH_EMPTY ||
+            item.kind == BrowserEntryKind.DIRECTORY ||
+            item.kind == BrowserEntryKind.ARCHIVE ||
+            item.kind == BrowserEntryKind.SMB_SHARE ||
+            item.kind == BrowserEntryKind.HTTP_SOURCE
+        ) {
+            return false
+        }
+        val file = File(item.key)
+        return file.exists() && file.isFile
+    }
+
+    private fun applySelectionUi() {
+        if (_binding == null) return
+        adapter.updateSelection(selectedKeys, isSelectionMode)
+        binding.selectionControls.isVisible = isSelectionMode
+    }
+
+    private fun enterSelectionMode(item: BrowserEntryUiItem) {
+        if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) return
+        isSelectionMode = true
+        selectedKeys.clear()
+        selectedKeys.add(item.key)
+        selectionAnchorKey = item.key
+        applySelectionUi()
+    }
+
+    private fun toggleSelection(item: BrowserEntryUiItem) {
+        if (!isSelectionMode) return
+        if (selectedKeys.contains(item.key)) {
+            selectedKeys.remove(item.key)
+        } else {
+            selectedKeys.add(item.key)
+        }
+        selectionAnchorKey = when {
+            selectedKeys.isEmpty() -> null
+            selectedKeys.contains(item.key) -> item.key
+            else -> selectedKeys.firstOrNull()
+        }
+        applySelectionUi()
+    }
+
+    private fun selectRangeTo(item: BrowserEntryUiItem): Boolean {
+        if (!isSelectionMode) return false
+        val anchor = selectionAnchorKey ?: selectedKeys.singleOrNull() ?: return false
+        val orderedKeys = adapter.currentList
+            .filter { it.kind != BrowserEntryKind.PARENT_DIRECTORY && it.kind != BrowserEntryKind.SEARCH_EMPTY }
+            .map { it.key }
+        val anchorIndex = orderedKeys.indexOf(anchor)
+        val targetIndex = orderedKeys.indexOf(item.key)
+        if (anchorIndex < 0 || targetIndex < 0) return false
+        val start = minOf(anchorIndex, targetIndex)
+        val end = maxOf(anchorIndex, targetIndex)
+        selectedKeys.addAll(orderedKeys.subList(start, end + 1))
+        selectionAnchorKey = anchor
+        applySelectionUi()
+        return true
+    }
+
+    private fun handleEntryLongPress(item: BrowserEntryUiItem) {
+        if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) return
+        if (isSelectionMode) {
+            if (!selectRangeTo(item)) toggleSelection(item)
+        } else {
+            enterSelectionMode(item)
+        }
+    }
+
+    private fun selectAllEntries() {
+        val keys = adapter.currentList
+            .filter { it.kind != BrowserEntryKind.PARENT_DIRECTORY && it.kind != BrowserEntryKind.SEARCH_EMPTY }
+            .map { it.key }
+        isSelectionMode = true
+        selectedKeys.clear()
+        selectedKeys.addAll(keys)
+        selectionAnchorKey = keys.firstOrNull()
+        applySelectionUi()
+    }
+
+    private fun deselectAllEntries() {
+        selectedKeys.clear()
+        selectionAnchorKey = null
+        applySelectionUi()
+    }
+
+    fun exitSelectionMode() {
+        if (!isSelectionMode && selectedKeys.isEmpty()) return
+        isSelectionMode = false
+        selectedKeys.clear()
+        selectionAnchorKey = null
+        applySelectionUi()
+    }
+
+    private fun showSelectionTogglesMenu() {
+        val canSelectAny = adapter.currentList.any {
+            it.kind != BrowserEntryKind.PARENT_DIRECTORY && it.kind != BrowserEntryKind.SEARCH_EMPTY
+        }
+        val entries = listOf(
+            SiliconPopupMenu.Entry.Action(
+                label = "Select all",
+                iconRes = R.drawable.ic_select_all,
+                enabled = canSelectAny
+            ) { selectAllEntries() },
+            SiliconPopupMenu.Entry.Action(
+                label = "Deselect all",
+                iconRes = R.drawable.ic_close
+            ) { deselectAllEntries() }
+        )
+        SiliconPopupMenu.show(binding.btnSelectionToggles, entries, minWidthDp = 180)
+    }
+
+    private fun showSelectionActionsMenu() {
+        val items = selectedItems()
+        val regularFiles = items.filter(::isRegularFileItem)
+        val singleRegular = regularFiles.singleOrNull()
+        val singleAny = items.singleOrNull()
+        val entries = listOf(
+            SiliconPopupMenu.Entry.Action(
+                label = "Play",
+                iconRes = R.drawable.ic_play_arrow,
+                enabled = singleRegular != null
+            ) {
+                if (singleRegular != null) {
+                    exitSelectionMode()
+                    host?.onOpenOrPlay(singleRegular)
+                }
+            },
+            SiliconPopupMenu.Entry.Action(
+                label = if (regularFiles.size == 1) "Save file" else "Save files",
+                iconRes = R.drawable.ic_save,
+                enabled = regularFiles.isNotEmpty()
+            ) {
+                if (regularFiles.isNotEmpty()) startExport(regularFiles.map { File(it.key) })
+            },
+            SiliconPopupMenu.Entry.Action(
+                label = singleAny?.let {
+                    if (it.kind == BrowserEntryKind.DIRECTORY) "Pin folder to home" else "Pin file to home"
+                } ?: "Pin to home",
+                iconRes = R.drawable.ic_home,
+                enabled = singleAny != null
+            ) {
+                if (singleAny != null) host?.onPinHome(singleAny)
+            },
+            SiliconPopupMenu.Entry.Action(
+                label = "Delete",
+                iconRes = R.drawable.ic_delete,
+                enabled = regularFiles.isNotEmpty()
+            ) {
+                if (regularFiles.isNotEmpty()) confirmDeleteSelection(regularFiles)
+            },
+            SiliconPopupMenu.Entry.Action(
+                label = "Info",
+                iconRes = R.drawable.ic_info,
+                enabled = items.isNotEmpty()
+            ) {
+                if (items.isNotEmpty()) showSelectionInfo(items)
+            }
+        )
+        SiliconPopupMenu.show(binding.btnSelectionActions, entries, minWidthDp = 180)
+    }
+
+    private fun startExport(files: List<File>) {
+        if (files.isEmpty()) return
+        pendingExportFiles = files
+        exitSelectionMode()
+        exportTreeLauncher.launch(null)
+    }
+
+    private fun confirmDeleteSelection(regularFiles: List<BrowserEntryUiItem>) {
+        PlaylistXmlDialogs.showDeleteConfirm(
+            context = requireContext(),
+            title = "Delete files",
+            message = "Delete ${regularFiles.size} selected file(s)?"
+        ) {
+            exitSelectionMode()
+            host?.onDeleteSelectedFiles(regularFiles.map { it.key })
+        }
+    }
+
+    private fun showSelectionInfo(items: List<BrowserEntryUiItem>) {
+        if (_binding == null) return
+        val entries = items.map { item ->
+            val file = File(item.key)
+            BrowserInfoEntry(
+                name = item.title,
+                isDirectory = item.kind == BrowserEntryKind.DIRECTORY,
+                sizeBytes = if (item.kind == BrowserEntryKind.DIRECTORY) null else file.length()
+            )
+        }
+        val storageLabel = when {
+            currentPathKey.startsWith(Environment.getExternalStorageDirectory().absolutePath) -> "Internal storage"
+            currentPathKey == "/" -> "Root"
+            else -> "Storage"
+        }
+        val fields = buildBrowserInfoFields(
+            entries = entries,
+            path = currentPathKey,
+            storageOrHostLabel = "Storage",
+            storageOrHost = storageLabel
+        )
+        TrackInfoXmlDialog.show(
+            context = requireContext(),
+            sections = listOf(TrackInfoXmlDialog.InfoSection("Details", fields.map { it.label to it.value })),
+            title = "Info"
+        )
+    }
+
+    fun openTextPreview(item: BrowserEntryUiItem) {
+        if (_binding == null) return
+        val file = File(item.key)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val content = withContext(Dispatchers.IO) { readTextPreviewContent(file) }
+            if (!isAdded || _binding == null) return@launch
+            if (content != null) {
+                BrowserPreviewXmlDialogs.showTextPreview(requireContext(), item.title, content)
+            } else {
+                Toast.makeText(requireContext(), "Unable to preview text file", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun openImagePreview(item: BrowserEntryUiItem) {
+        if (_binding == null) return
+        BrowserPreviewXmlDialogs.showImagePreview(
+            context = requireContext(),
+            fileName = item.title,
+            imageFile = File(item.key),
+            scope = viewLifecycleOwner.lifecycleScope
+        )
+    }
+
+    fun updateFavoriteState(path: String, isFavorite: Boolean) {
+        if (_binding == null) return
+        val current = adapter.currentList
+        if (current.none { it.key == path && it.isFavorite != isFavorite }) return
+        adapter.submitList(current.map { item ->
+            if (item.key == path) item.copy(isFavorite = isFavorite) else item
+        })
+    }
+
     fun showStorageLocations() {
         if (_binding == null) return
+        exitSelectionMode()
         isShowingStorageLocations = true
         binding.tvStorageLabel.text = "File Browser"
         binding.pathSubtitleRow.isVisible = true
@@ -278,6 +583,43 @@ class FileBrowserXmlFragment : Fragment() {
         }
     }
 
+    fun beginDirectoryLoad(
+        pathKey: String,
+        title: String,
+        breadcrumbs: List<Pair<String, String>>,
+        showLoadingView: Boolean = true,
+        exitSelection: Boolean = true
+    ) {
+        if (_binding == null) return
+        hideStorageLocations()
+        if (exitSelection) exitSelectionMode()
+        saveCurrentScrollPosition()
+        currentPathKey = pathKey
+        updatePathHeader(pathKey, title)
+        renderBreadcrumbs(breadcrumbs)
+        adapter.submitList(null)
+        binding.rvBrowserEntries.visibility = View.GONE
+        binding.emptyView.visibility = View.GONE
+        binding.errorView.visibility = View.GONE
+        binding.loadingView.visibility = if (showLoadingView) View.VISIBLE else View.GONE
+        if (showLoadingView) {
+            binding.tvLoadingTitle.text = "Loading directory…"
+            binding.swipeRefresh.isRefreshing = false
+        }
+    }
+
+    private fun updatePathHeader(pathKey: String, title: String) {
+        val internalRoot = Environment.getExternalStorageDirectory().absolutePath
+        val isInternal = pathKey.startsWith(internalRoot)
+        binding.tvStorageLabel.text = when {
+            isInternal -> "Internal storage"
+            pathKey == "/" -> "Root"
+            else -> title
+        }
+        binding.ivPathIcon.setImageResource(if (isInternal) R.drawable.ic_smartphone else R.drawable.ic_tag_hash)
+        binding.tvCurrentPath.text = pathKey
+    }
+
     fun submitDirectory(
         pathKey: String,
         title: String,
@@ -290,26 +632,9 @@ class FileBrowserXmlFragment : Fragment() {
     ) {
         if (_binding == null) return
         hideStorageLocations()
-        saveCurrentScrollPosition()
         currentPathKey = pathKey
         adapter.showFileIconChipBackground = showFileIconChipBackground
-
-        val internalRoot = Environment.getExternalStorageDirectory().absolutePath
-        val isInternal = pathKey.startsWith(internalRoot)
-        binding.tvStorageLabel.text = when {
-            isInternal -> "Internal storage"
-            pathKey == "/" -> "Root"
-            else -> title
-        }
-        binding.ivPathIcon.setImageResource(if (isInternal) R.drawable.ic_smartphone else R.drawable.ic_tag_hash)
-        binding.tvCurrentPath.text = pathKey
-
-        binding.swipeRefresh.postDelayed({ _binding?.swipeRefresh?.isRefreshing = false }, 180L)
-        binding.loadingView.visibility = View.GONE
-        binding.errorView.visibility = View.GONE
-        binding.emptyView.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
-        binding.rvBrowserEntries.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
-
+        updatePathHeader(pathKey, title)
         renderBreadcrumbs(breadcrumbs)
 
         val shouldAnimateRows = transition != BrowserTransitionDirection.NONE || forceAppearAnimation
@@ -317,22 +642,35 @@ class FileBrowserXmlFragment : Fragment() {
             adapter.triggerEntryAppearAnimation()
         }
 
-        val submitListBlock = {
+        fun commitBlock() {
+            val rv = _binding?.rvBrowserEntries ?: return
+            if (currentPathKey != pathKey) return
+            _binding?.loadingView?.visibility = View.GONE
+            _binding?.errorView?.visibility = View.GONE
+            _binding?.swipeRefresh?.isRefreshing = false
+            val isEmpty = entries.isEmpty()
+            _binding?.emptyView?.visibility = if (isEmpty) View.VISIBLE else View.GONE
+            rv.visibility = if (isEmpty) View.GONE else View.VISIBLE
+            if (isEmpty) return
+            val lm = rv.layoutManager as? LinearLayoutManager ?: return
+            if (restoreScroll) {
+                val saved = scrollPositions[pathKey]
+                if (saved != null) lm.scrollToPositionWithOffset(saved.first, saved.second)
+            } else {
+                lm.scrollToPositionWithOffset(0, 0)
+            }
+            if (forceAppearAnimation) {
+                adapter.notifyDataSetChanged()
+            }
+            animateDirectoryTransition(rv, transition)
+        }
+
+        fun submitListBlock() {
             adapter.submitList(if (forceAppearAnimation) entries.toList() else entries) {
-                val rv = _binding?.rvBrowserEntries ?: return@submitList
-                val lm = rv.layoutManager as? LinearLayoutManager ?: return@submitList
-                if (restoreScroll) {
-                    val saved = scrollPositions[pathKey]
-                    if (saved != null) lm.scrollToPositionWithOffset(saved.first, saved.second)
-                } else {
-                    lm.scrollToPositionWithOffset(0, 0)
-                }
-                if (forceAppearAnimation) {
-                    adapter.notifyDataSetChanged()
-                }
-                animateDirectoryTransition(rv, transition)
+                commitBlock()
             }
         }
+
         if (forceAppearAnimation) {
             adapter.submitList(null) { submitListBlock() }
         } else {

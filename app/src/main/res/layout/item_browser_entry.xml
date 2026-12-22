@@ -87,6 +87,19 @@
     </LinearLayout>
 
     <ImageButton
+        android:id="@+id/btnEntryFavorite"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Toggle favorite"
+        android:focusable="true"
+        android:padding="7dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_star_outline"
+        android:visibility="gone"
+        app:tint="?attr/colorPrimary" />
+
+    <ImageButton
         android:id="@+id/btnEntryOverflow"
         android:layout_width="32dp"
         android:layout_height="32dp"

@@ -16,7 +16,11 @@ object TrackInfoXmlDialog {
         val rows: List<Pair<String, String>>
     )
 
-    fun show(context: Context, sections: List<InfoSection>) {
+    fun show(
+        context: Context,
+        sections: List<InfoSection>,
+        title: String = "Track and decoder info"
+    ) {
         val binding = DialogTrackInfoBinding.inflate(LayoutInflater.from(context))
         val density = context.resources.displayMetrics.density
         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
@@ -57,7 +61,7 @@ object TrackInfoXmlDialog {
         }
 
         MaterialAlertDialogBuilder(context)
-            .setTitle("Track and decoder info")
+            .setTitle(title)
             .setView(binding.root)
             .setPositiveButton("Close", null)
             .show()

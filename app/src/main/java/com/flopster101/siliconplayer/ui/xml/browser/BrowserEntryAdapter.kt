@@ -2,6 +2,8 @@ package com.flopster101.siliconplayer.ui.xml.browser
 
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -15,6 +17,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.ItemBrowserEntryBinding
+import com.flopster101.siliconplayer.databinding.ItemBrowserSearchEmptyBinding
 import com.flopster101.siliconplayer.isSupportedPlaylistFileName
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
@@ -22,7 +25,7 @@ import com.google.android.material.color.MaterialColors
 
 enum class BrowserEntryKind {
     PARENT_DIRECTORY, DIRECTORY, ARCHIVE, SMB_SHARE, HTTP_SOURCE,
-    AUDIO, GAME, TRACKED, PREVIEW_TEXT, PREVIEW_IMAGE, UNSUPPORTED
+    AUDIO, GAME, TRACKED, PREVIEW_TEXT, PREVIEW_IMAGE, UNSUPPORTED, SEARCH_EMPTY
 }
 
 data class BrowserEntryUiItem(
@@ -38,7 +41,7 @@ data class BrowserEntryUiItem(
 class BrowserEntryAdapter(
     private val callbacks: Callbacks,
     private val isNetworkSourceList: Boolean = false
-) : ListAdapter<BrowserEntryUiItem, BrowserEntryAdapter.EntryVH>(DiffCallback) {
+) : ListAdapter<BrowserEntryUiItem, RecyclerView.ViewHolder>(DiffCallback) {
 
     interface Callbacks {
         fun onOpenOrPlay(item: BrowserEntryUiItem)
@@ -50,9 +53,22 @@ class BrowserEntryAdapter(
         fun onDetails(item: BrowserEntryUiItem)
         fun onSelect(item: BrowserEntryUiItem)
         fun onDelete(item: BrowserEntryUiItem)
+        fun onLongPress(item: BrowserEntryUiItem) {}
     }
 
     var showFileIconChipBackground: Boolean = true
+    var useSelectionOnLongPress: Boolean = false
+
+    var isSelectionMode: Boolean = false
+        private set
+    private val selectedKeys = HashSet<String>()
+
+    fun updateSelection(keys: Set<String>, selectionMode: Boolean) {
+        selectedKeys.clear()
+        selectedKeys.addAll(keys)
+        isSelectionMode = selectionMode
+        notifyDataSetChanged()
+    }
 
     private var animationEpoch: Int = 0
     private var animatedEpoch: Int = -1
@@ -64,21 +80,41 @@ class BrowserEntryAdapter(
         lastAnimatedPosition = -1
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EntryVH {
-        val binding = ItemBrowserEntryBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-        return EntryVH(binding)
+    override fun getItemViewType(position: Int): Int =
+        if (getItem(position).kind == BrowserEntryKind.SEARCH_EMPTY) VIEW_TYPE_SEARCH_EMPTY else VIEW_TYPE_ENTRY
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == VIEW_TYPE_SEARCH_EMPTY) {
+            SearchEmptyVH(ItemBrowserSearchEmptyBinding.inflate(inflater, parent, false))
+        } else {
+            EntryVH(ItemBrowserEntryBinding.inflate(inflater, parent, false))
+        }
     }
 
-    override fun onBindViewHolder(holder: EntryVH, position: Int) {
-        holder.bind(getItem(position))
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        val item = getItem(position)
+        if (holder is SearchEmptyVH) {
+            holder.bind(item)
+        } else if (holder is EntryVH) {
+            holder.bind(item, position)
+        }
         applyAppearAnimationIfNeeded(holder.itemView, position)
     }
 
-    override fun onViewRecycled(holder: EntryVH) {
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         holder.itemView.animate().cancel()
         holder.itemView.alpha = 1f
         holder.itemView.translationY = 0f
         super.onViewRecycled(holder)
+    }
+
+    private class SearchEmptyVH(
+        private val binding: ItemBrowserSearchEmptyBinding
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(item: BrowserEntryUiItem) {
+            binding.tvSearchEmptyMessage.text = item.subtitle
+        }
     }
 
     private fun applyAppearAnimationIfNeeded(view: View, position: Int) {
@@ -109,8 +145,21 @@ class BrowserEntryAdapter(
         private val binding: ItemBrowserEntryBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(item: BrowserEntryUiItem) {
+        fun bind(item: BrowserEntryUiItem, position: Int) {
             val ctx = binding.root.context
+            val selectionMode = this@BrowserEntryAdapter.isSelectionMode
+            val selectable = item.kind != BrowserEntryKind.PARENT_DIRECTORY
+            val isSelected = selectionMode && selectable && selectedKeys.contains(item.key)
+            val hasSelectedAbove = isSelected && position > 0 &&
+                currentList.getOrNull(position - 1)?.let { above ->
+                    above.kind != BrowserEntryKind.PARENT_DIRECTORY && selectedKeys.contains(above.key)
+                } == true
+            val hasSelectedBelow = isSelected && position < itemCount - 1 &&
+                currentList.getOrNull(position + 1)?.let { below ->
+                    below.kind != BrowserEntryKind.PARENT_DIRECTORY && selectedKeys.contains(below.key)
+                } == true
+            applyRowBackground(binding.browserEntryRow, isSelected, hasSelectedAbove, hasSelectedBelow)
+
             binding.tvEntryTitle.text = item.title
             if (isNetworkSourceList) {
                 SiliconTypeface.applyWeight(binding.tvEntryTitle, 500, "title-small", 500)
@@ -180,10 +229,29 @@ class BrowserEntryAdapter(
                     BrowserEntryKind.PREVIEW_IMAGE -> R.drawable.ic_photo
                     BrowserEntryKind.UNSUPPORTED -> R.drawable.ic_file_unsupported
                     BrowserEntryKind.AUDIO -> R.drawable.ic_file_audio
+                    BrowserEntryKind.SEARCH_EMPTY -> R.drawable.ic_folder
                 }
             )
 
-            val showOverflow = item.kind != BrowserEntryKind.PARENT_DIRECTORY
+            val showFavoriteToggle = selectionMode &&
+                (item.kind == BrowserEntryKind.AUDIO ||
+                    item.kind == BrowserEntryKind.GAME ||
+                    item.kind == BrowserEntryKind.TRACKED)
+            binding.btnEntryFavorite.isVisible = showFavoriteToggle
+            if (showFavoriteToggle) {
+                binding.btnEntryFavorite.setImageResource(
+                    if (item.isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
+                )
+                ImageViewCompat.setImageTintList(
+                    binding.btnEntryFavorite,
+                    ColorStateList.valueOf(MaterialColors.getColor(ctx, androidx.appcompat.R.attr.colorPrimary, 0))
+                )
+                binding.btnEntryFavorite.setOnClickListener { callbacks.onToggleFavorite(item) }
+            } else {
+                binding.btnEntryFavorite.setOnClickListener(null)
+            }
+
+            val showOverflow = !selectionMode && item.kind != BrowserEntryKind.PARENT_DIRECTORY
             binding.btnEntryOverflow.isVisible = showOverflow
             binding.btnEntryOverflow.setImageResource(
                 if (isNetworkSourceList) R.drawable.ic_more_vert else R.drawable.ic_more_horiz
@@ -198,7 +266,14 @@ class BrowserEntryAdapter(
             )
 
             binding.browserEntryRow.setOnClickListener { callbacks.onOpenOrPlay(item) }
-            if (showOverflow) {
+            if (useSelectionOnLongPress && item.kind != BrowserEntryKind.PARENT_DIRECTORY) {
+                binding.browserEntryRow.setOnLongClickListener {
+                    callbacks.onLongPress(item)
+                    true
+                }
+                binding.browserEntryRow.setOnKeyListener(null)
+                binding.btnEntryOverflow.setOnClickListener { showMeatballMenu(item, it) }
+            } else if (showOverflow) {
                 binding.browserEntryRow.setOnLongClickListener {
                     showMeatballMenu(item, binding.btnEntryOverflow)
                     true
@@ -220,6 +295,52 @@ class BrowserEntryAdapter(
                 binding.btnEntryOverflow.setOnClickListener(null)
             }
         }
+
+        private fun applyRowBackground(
+            view: View,
+            isSelected: Boolean,
+            hasSelectedAbove: Boolean,
+            hasSelectedBelow: Boolean
+        ) {
+            val ctx = view.context
+            val radius = 18f * ctx.resources.displayMetrics.density
+            val radii = floatArrayOf(
+                if (hasSelectedAbove) 0f else radius,
+                if (hasSelectedAbove) 0f else radius,
+                if (hasSelectedAbove) 0f else radius,
+                if (hasSelectedAbove) 0f else radius,
+                if (hasSelectedBelow) 0f else radius,
+                if (hasSelectedBelow) 0f else radius,
+                if (hasSelectedBelow) 0f else radius,
+                if (hasSelectedBelow) 0f else radius
+            )
+            val primaryContainer = MaterialColors.getColor(
+                ctx,
+                com.google.android.material.R.attr.colorPrimaryContainer,
+                0
+            )
+            val fillColor = if (isSelected) {
+                ColorUtils.setAlphaComponent(primaryContainer, (255 * 0.6f).toInt())
+            } else {
+                Color.TRANSPARENT
+            }
+            val content = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadii = radii
+                setColor(fillColor)
+            }
+            val mask = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadii = radii
+                setColor(Color.WHITE)
+            }
+            val rippleColor = ColorUtils.setAlphaComponent(
+                MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0),
+                (255 * 0.12f).toInt()
+            )
+            view.background = RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+        }
+
 
         private fun showMeatballMenu(item: BrowserEntryUiItem, anchor: View) {
             val isContainer = item.kind == BrowserEntryKind.DIRECTORY ||
@@ -297,6 +418,11 @@ class BrowserEntryAdapter(
             }
             SiliconPopupMenu.show(anchor, entries)
         }
+    }
+
+    private companion object ViewTypes {
+        const val VIEW_TYPE_ENTRY = 0
+        const val VIEW_TYPE_SEARCH_EMPTY = 1
     }
 
     private object DiffCallback : DiffUtil.ItemCallback<BrowserEntryUiItem>() {

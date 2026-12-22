@@ -3563,7 +3563,7 @@ private fun pluralize(count: Int, singular: String): String {
     return "$count $word"
 }
 
-private fun readTextPreviewContent(
+internal fun readTextPreviewContent(
     file: File,
     maxBytes: Int = 512 * 1024
 ): String? {
