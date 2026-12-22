@@ -174,7 +174,7 @@
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/libraryTabs"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="48dp"
             android:background="?android:attr/colorBackground"
             app:tabIndicatorColor="?attr/colorPrimary"
             app:tabIndicatorFullWidth="false"

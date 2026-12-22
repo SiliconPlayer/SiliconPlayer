@@ -300,7 +300,6 @@ internal class LibraryXmlFragment : Fragment() {
             (binding.libraryTabs.getChildAt(0) as? ViewGroup)?.children?.forEach { tab ->
                 (tab as? ViewGroup)?.children?.filterIsInstance<TextView>()?.forEach { text ->
                     SiliconTypeface.applyWeight(text, 500, "title-small", 500)
-                    text.includeFontPadding = false
                 }
             }
         }
