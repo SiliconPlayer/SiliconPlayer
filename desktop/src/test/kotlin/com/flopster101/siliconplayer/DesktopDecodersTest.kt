@@ -31,7 +31,8 @@ class DesktopDecodersTest {
         "klystrack-plus",
         "Furnace",
         "libdnfamitracker",
-        "FluidSynth"
+        "FluidSynth",
+        "Wwise"
     )
 
     @Test

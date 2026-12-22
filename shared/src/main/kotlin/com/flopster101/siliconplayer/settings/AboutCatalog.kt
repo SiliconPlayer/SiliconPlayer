@@ -160,6 +160,18 @@ internal object AboutCatalog {
             )
         ),
         AboutEntity(
+            id = "core.wwise",
+            kind = AboutEntityKind.Core,
+            name = DecoderNames.WWISE,
+            description = "Audiokinetic Wwise media support for .wem audio, .bnk soundbanks and .pck file packages, including the stripped Wwise Vorbis codec.",
+            author = "SiliconPlayer integration; Wwise Vorbis handling based on ww2ogg by Adam Gashlin",
+            license = "GPL-3.0-or-later; bundled codebooks from ww2ogg are BSD-3-Clause",
+            links = listOf(
+                AboutEntityLink("Project", "https://www.audiokinetic.com/products/wwise/"),
+                AboutEntityLink("ww2ogg", "https://github.com/hcs64/ww2ogg")
+            )
+        ),
+        AboutEntity(
             id = "core.fluidsynth",
             kind = AboutEntityKind.Core,
             name = DecoderNames.FLUID_SYNTH,
@@ -665,7 +677,8 @@ internal object AboutCatalog {
         DecoderNames.AYFLY to "core.ayfly",
         DecoderNames.LIBXMP to "core.libxmp",
         DecoderNames.UFMOD to "core.ufmod",
-        DecoderNames.NEZPLUGPP to "core.nezplugpp"
+        DecoderNames.NEZPLUGPP to "core.nezplugpp",
+        DecoderNames.WWISE to "core.wwise"
     )
 
     private val entityById: Map<String, AboutEntity> = (coreEntries + libraryEntries).associateBy { it.id }

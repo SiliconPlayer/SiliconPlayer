@@ -686,6 +686,25 @@ target_link_libraries(siliconplayer_libdnfamitracker_decoder PRIVATE
     m
 )
 
+add_library(siliconplayer_wwise_decoder SHARED
+    "${APP_CPP_DIR}/decoders/WwiseDecoder.cpp"
+    "${APP_CPP_DIR}/decoders/WwiseDecoderPlugin.cpp"
+    "${APP_CPP_DIR}/decoders/WwiseMedia.cpp"
+    "${APP_CPP_DIR}/decoders/WwiseVorbis.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/LibmCompatWrappers.c"
+)
+target_include_directories(siliconplayer_wwise_decoder PRIVATE
+    ${COMMON_INCLUDES}
+    ${AVCODEC_INCLUDE_DIRS}
+    ${AVUTIL_INCLUDE_DIRS}
+)
+target_link_libraries(siliconplayer_wwise_decoder PRIVATE
+    ${AVCODEC_LIBRARIES}
+    ${AVUTIL_LIBRARIES}
+    m
+)
+target_link_options(siliconplayer_wwise_decoder PRIVATE ${LIBM_WRAP_FLAGS})
+
 # -----------------------------------------------------------------------------
 # Native regression tests
 # -----------------------------------------------------------------------------
@@ -709,3 +728,22 @@ target_link_libraries(siliconplayer_spatializer_test PRIVATE
     m
 )
 add_test(NAME spatializer COMMAND siliconplayer_spatializer_test)
+
+add_executable(siliconplayer_wwise_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/WwiseNativeTest.cpp"
+    "${APP_CPP_DIR}/decoders/WwiseMedia.cpp"
+    "${APP_CPP_DIR}/decoders/WwiseVorbis.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/LibmCompatWrappers.c"
+)
+target_include_directories(siliconplayer_wwise_test PRIVATE
+    ${COMMON_INCLUDES}
+    ${AVCODEC_INCLUDE_DIRS}
+    ${AVUTIL_INCLUDE_DIRS}
+)
+target_link_libraries(siliconplayer_wwise_test PRIVATE
+    ${AVCODEC_LIBRARIES}
+    ${AVUTIL_LIBRARIES}
+    m
+)
+target_link_options(siliconplayer_wwise_test PRIVATE ${LIBM_WRAP_FLAGS})
+add_test(NAME wwise COMMAND siliconplayer_wwise_test)

@@ -62,6 +62,7 @@ package under `/usr/share/licenses/siliconplayer/`.
 | lib.pffft | BSD-3-Clause | v1.3.0-e0bf595c | `external/pffft` @ `e0bf595c98de` |
 | lib.chipgoodizer | MIT | v0.2.1-90f85b00 | `external/chipgoodizer` @ `90f85b003861` |
 | app.siliconplayer | GPL-3.0 | n/a | in-tree |
+| core.wwise | GPL-3.0-or-later; BSD-3-Clause for the bundled ww2ogg codebooks | ww2ogg-0.24 | in-tree |
 | core.fluidsynth | LGPL-2.1-or-later | v2.6.3-cd8b576a | `external/fluidsynth` @ `cd8b576ae6d3` |
 
 **core.vgmplay**: No single license text upstream; per-chip sources carry their own notices.
@@ -113,3 +114,5 @@ package under `/usr/share/licenses/siliconplayer/`.
 **lib.chipgoodizer**: 2-bus mastering effect for chiptune and tracker mixes.
 
 **app.siliconplayer**: Silicon Player application license.
+
+**core.wwise**: Wwise Vorbis setup rebuilding and the aoTuV 6.03 codebook blob are ported from ww2ogg (BSD-3-Clause); the rest of the decoder is original GPL-3.0-or-later code.

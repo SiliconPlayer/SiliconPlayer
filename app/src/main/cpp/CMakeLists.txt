@@ -988,3 +988,38 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}/libusb_gen)
             ${log-lib}
             m
     )
+
+    add_library(
+            siliconplayer_wwise_decoder
+            SHARED
+            decoders/WwiseDecoder.cpp
+            decoders/WwiseDecoderPlugin.cpp
+            decoders/WwiseMedia.cpp
+            decoders/WwiseVorbis.cpp
+    )
+    if (ANDROID)
+        target_compile_options(
+                siliconplayer_wwise_decoder
+                PRIVATE
+                "-fvisibility=hidden"
+                "-fvisibility-inlines-hidden"
+        )
+        target_link_options(
+                siliconplayer_wwise_decoder
+                PRIVATE
+                "-Wl,-z,max-page-size=16384"
+                "-Wl,-z,common-page-size=16384"
+        )
+    endif()
+    target_include_directories(
+            siliconplayer_wwise_decoder
+            PRIVATE
+            "${PREBUILT_DIR}/include"
+    )
+    target_link_libraries(
+            siliconplayer_wwise_decoder
+            libavcodec
+            libavutil
+            ${log-lib}
+            m
+    )

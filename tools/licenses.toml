@@ -338,6 +338,16 @@ license_dir = "."
 note = "Silicon Player application license."
 
 [[dep]]
+id = "core.wwise"
+spdx = "GPL-3.0-or-later; BSD-3-Clause for the bundled ww2ogg codebooks"
+source = ""
+license_dir = "external/ww2ogg"
+license_files = ["external/ww2ogg/README.md"]
+git_version = false
+override = "ww2ogg-0.24"
+note = "Wwise Vorbis setup rebuilding and the aoTuV 6.03 codebook blob are ported from ww2ogg (BSD-3-Clause); the rest of the decoder is original GPL-3.0-or-later code."
+
+[[dep]]
 id = "core.fluidsynth"
 spdx = "LGPL-2.1-or-later"
 source = "external/fluidsynth"
