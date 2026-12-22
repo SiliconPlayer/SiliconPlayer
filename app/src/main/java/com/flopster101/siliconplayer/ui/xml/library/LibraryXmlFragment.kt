@@ -7,21 +7,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Rect
 import android.content.res.ColorStateList
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.LayoutInflater
-import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.view.doOnLayout
 import androidx.core.view.children
@@ -80,9 +73,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
-import androidx.interpolator.view.animation.FastOutLinearInInterpolator
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
-import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -204,8 +195,6 @@ internal class LibraryXmlFragment : Fragment() {
     )
     private var extensionArtworkHints: Map<String, DecoderArtworkHint> = emptyMap()
     private val interpolator = FastOutSlowInInterpolator()
-    private var albumSwapOverlay: ImageView? = null
-    private var albumSwapPending = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -435,8 +424,6 @@ internal class LibraryXmlFragment : Fragment() {
     override fun onDestroyView() {
         fabMenuAnimator?.cancel()
         fabMenuAnimator = null
-        albumSwapOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        albumSwapOverlay = null
         mediator?.detach()
         mediator = null
         pagerAdapter = null
@@ -755,115 +742,8 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     private fun animateAlbumLayoutSwap(isGrid: Boolean) {
-        if (albumSwapPending) return
-        val ctx = context ?: return
-        albumSwapPending = true
-        val pager = binding.libraryViewPager
-        pager.animate().cancel()
-        captureAlbumPageSnapshot(pager) { snapshot ->
-            albumSwapPending = false
-            if (_binding == null) return@captureAlbumPageSnapshot
-            albumSwapOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
-            albumSwapOverlay = null
-
-            val currentPager = binding.libraryViewPager
-            val parent = currentPager.parent as? FrameLayout
-            val overlay = if (snapshot != null && parent != null) {
-                ImageView(ctx).apply {
-                    scaleType = ImageView.ScaleType.FIT_XY
-                    setImageBitmap(snapshot)
-                }
-            } else {
-                null
-            }
-            if (overlay != null && parent != null) {
-                parent.addView(
-                    overlay,
-                    FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                )
-                albumSwapOverlay = overlay
-            }
-
-            albumsGridMode = isGrid
-            currentPager.alpha = if (overlay != null) 0f else 1f
-            rebuildUi()
-
-            if (overlay != null && parent != null) {
-                overlay.animate()
-                    .alpha(0f)
-                    .setDuration(120L)
-                    .setInterpolator(FastOutLinearInInterpolator())
-                    .withEndAction {
-                        (overlay.parent as? ViewGroup)?.removeView(overlay)
-                        if (albumSwapOverlay === overlay) albumSwapOverlay = null
-                    }
-                    .start()
-                currentPager.animate()
-                    .alpha(1f)
-                    .setDuration(160L)
-                    .setInterpolator(LinearOutSlowInInterpolator())
-                    .start()
-            } else if (currentPager.alpha != 1f) {
-                currentPager.alpha = 1f
-            }
-        }
-    }
-
-    private fun captureAlbumPageSnapshot(view: View, onDone: (Bitmap?) -> Unit) {
-        if (view.width <= 0 || view.height <= 0) {
-            onDone(null)
-            return
-        }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-            val window = activity?.window
-            if (window != null) {
-                val bitmap = runCatching {
-                    Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                }.getOrNull()
-                if (bitmap != null) {
-                    val location = IntArray(2)
-                    view.getLocationInWindow(location)
-                    val rect = Rect(
-                        location[0],
-                        location[1],
-                        location[0] + view.width,
-                        location[1] + view.height
-                    )
-                    val requested = runCatching {
-                        PixelCopy.request(
-                            window,
-                            rect,
-                            bitmap,
-                            { result ->
-                                if (result == PixelCopy.SUCCESS) {
-                                    onDone(bitmap)
-                                } else {
-                                    bitmap.recycle()
-                                    onDone(drawAlbumPageSnapshot(view))
-                                }
-                            },
-                            Handler(Looper.getMainLooper())
-                        )
-                        true
-                    }.getOrDefault(false)
-                    if (requested) return
-                    bitmap.recycle()
-                }
-            }
-        }
-        onDone(drawAlbumPageSnapshot(view))
-    }
-
-    private fun drawAlbumPageSnapshot(view: View): Bitmap? {
-        if (view.width <= 0 || view.height <= 0) return null
-        return runCatching {
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(bitmap))
-            bitmap
-        }.getOrNull()
+        albumsGridMode = isGrid
+        rebuildUi()
     }
 
     private fun rebuildUi() {
