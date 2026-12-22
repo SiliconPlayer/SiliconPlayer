@@ -1,7 +1,14 @@
 package com.flopster101.siliconplayer
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -231,12 +238,19 @@ private fun AboutComponentSection(
     onEntryClick: (AboutEntity) -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val easing = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
+    val durationMillis = if (expanded) 300 else 200
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = durationMillis, easing = easing),
         label = "aboutSectionChevron"
     )
     val colors = MaterialTheme.colorScheme
+    val headerColor by animateColorAsState(
+        targetValue = if (expanded) colors.surfaceContainer else colors.surfaceContainerLow,
+        animationSpec = tween(durationMillis = durationMillis, easing = easing),
+        label = "aboutSectionHeaderColor"
+    )
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -257,7 +271,7 @@ private fun AboutComponentSection(
                 )
             },
             colors = ListItemDefaults.colors(
-                containerColor = if (expanded) colors.surfaceContainer else colors.surfaceContainerLow
+                containerColor = headerColor
             ),
             modifier = Modifier
                 .clickable(role = Role.Button) { expanded = !expanded }
@@ -266,19 +280,31 @@ private fun AboutComponentSection(
                     stateDescription = if (expanded) "Expanded" else "Collapsed"
                 }
         )
-        if (expanded) {
-            HorizontalDivider(color = colors.outlineVariant)
-            entries.forEachIndexed { index, entry ->
-                key(entry.id) {
-                    AboutEntityListItem(
-                        entity = entry,
-                        onClick = { onEntryClick(entry) }
-                    )
-                    if (index != entries.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = colors.outlineVariant
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                expandFrom = Alignment.Top,
+                animationSpec = tween(durationMillis = 300, easing = easing)
+            ) + fadeIn(animationSpec = tween(durationMillis = 150, easing = easing)),
+            exit = shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                animationSpec = tween(durationMillis = 200, easing = easing)
+            ) + fadeOut(animationSpec = tween(durationMillis = 100, easing = easing))
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = colors.outlineVariant)
+                entries.forEachIndexed { index, entry ->
+                    key(entry.id) {
+                        AboutEntityListItem(
+                            entity = entry,
+                            onClick = { onEntryClick(entry) }
                         )
+                        if (index != entries.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = colors.outlineVariant
+                            )
+                        }
                     }
                 }
             }
