@@ -1039,7 +1039,8 @@ class MainXmlShellHost(
             exitSelection = true,
             displayPath = archiveFile.absolutePath,
             storageLabelOverride = archiveStorageLabel(archiveFile),
-            pathIconRes = R.drawable.ic_folder_zip
+            pathIconRes = R.drawable.ic_folder_zip,
+            transition = BrowserTransitionDirection.FORWARD
         )
         ioExecutor.execute {
             val mountDir = runCatching { ensureArchiveMounted(cacheDir, archiveFile) }.getOrNull()
@@ -1114,7 +1115,8 @@ class MainXmlShellHost(
             exitSelection = exitSelection,
             displayPath = displayInfo.displayPath,
             storageLabelOverride = displayInfo.storageLabelOverride,
-            pathIconRes = displayInfo.pathIconRes
+            pathIconRes = displayInfo.pathIconRes,
+            transition = transition
         )
 
         ioExecutor.execute {

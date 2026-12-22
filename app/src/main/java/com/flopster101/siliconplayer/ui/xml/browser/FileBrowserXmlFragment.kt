@@ -2,14 +2,21 @@ package com.flopster101.siliconplayer.ui.xml.browser
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Bundle
 import android.os.Environment
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
@@ -73,6 +80,8 @@ class FileBrowserXmlFragment : Fragment() {
     private val selectedKeys = LinkedHashSet<String>()
     private var selectionAnchorKey: String? = null
     private var pendingExportFiles: List<File> = emptyList()
+    private var paneTransitionOverlay: ImageView? = null
+    private var paneTransitionAnimator: AnimatorSet? = null
 
     private val exportTreeLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -141,11 +150,9 @@ class FileBrowserXmlFragment : Fragment() {
         binding.tvStorageInternalPath.text = Environment.getExternalStorageDirectory().absolutePath
         binding.cardStorageHome.setOnClickListener { host?.onGoHome() }
         binding.cardStorageRoot.setOnClickListener {
-            hideStorageLocations()
             host?.onOpenStorageRoot(File("/"))
         }
         binding.cardStorageInternal.setOnClickListener {
-            hideStorageLocations()
             host?.onOpenStorageRoot(Environment.getExternalStorageDirectory())
         }
 
@@ -183,7 +190,6 @@ class FileBrowserXmlFragment : Fragment() {
                 subtitle = "/",
                 iconRes = R.drawable.ic_tag_hash
             ) {
-                hideStorageLocations()
                 host?.onOpenStorageRoot(File("/"))
             },
             SiliconPopupMenu.Entry.Action(
@@ -191,7 +197,6 @@ class FileBrowserXmlFragment : Fragment() {
                 subtitle = Environment.getExternalStorageDirectory().absolutePath,
                 iconRes = R.drawable.ic_smartphone
             ) {
-                hideStorageLocations()
                 host?.onOpenStorageRoot(Environment.getExternalStorageDirectory())
             },
             SiliconPopupMenu.Entry.Divider,
@@ -466,6 +471,8 @@ class FileBrowserXmlFragment : Fragment() {
 
     fun showStorageLocations() {
         if (_binding == null) return
+        if (isShowingStorageLocations) return
+        val oldSnapshot = capturePaneSnapshot()
         exitSelectionMode()
         isShowingStorageLocations = true
         binding.tvStorageLabel.text = "File Browser"
@@ -478,14 +485,11 @@ class FileBrowserXmlFragment : Fragment() {
         binding.loadingView.isVisible = false
         binding.emptyView.isVisible = false
         binding.errorView.isVisible = false
-        binding.storageLocationsView.alpha = 0f
-        binding.storageLocationsView.translationX = -24f * resources.displayMetrics.density
-        binding.storageLocationsView.animate()
-            .alpha(1f)
-            .translationX(0f)
-            .setDuration(220L)
-            .setInterpolator(interpolator)
-            .start()
+        animatePaneChange(
+            oldSnapshot = oldSnapshot,
+            incoming = binding.storageLocationsView,
+            direction = BrowserTransitionDirection.BACKWARD
+        )
     }
 
     private fun hideStorageLocations() {
@@ -494,6 +498,204 @@ class FileBrowserXmlFragment : Fragment() {
         binding.storageLocationsView.isVisible = false
         binding.swipeRefresh.isVisible = true
         binding.pathSubtitleRow.isVisible = true
+    }
+
+    private fun contentContainer(): ViewGroup? =
+        (_binding?.swipeRefresh?.parent as? ViewGroup)
+
+    private fun visiblePaneView(): View? {
+        val b = _binding ?: return null
+        return when {
+            b.storageLocationsView.isVisible -> b.storageLocationsView
+            b.loadingView.isVisible -> b.loadingView
+            b.errorView.isVisible -> b.errorView
+            b.emptyView.isVisible -> b.emptyView
+            b.swipeRefresh.isVisible -> b.swipeRefresh
+            else -> null
+        }
+    }
+
+    private fun capturePaneSnapshot(view: View? = visiblePaneView()): Bitmap? {
+        if (view == null || view.width <= 0 || view.height <= 0) return null
+        return runCatching {
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            view.draw(canvas)
+            bitmap
+        }.getOrNull()
+    }
+
+    private fun clearPaneTransition() {
+        paneTransitionAnimator?.cancel()
+        paneTransitionAnimator = null
+        paneTransitionOverlay?.let { overlay ->
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+        }
+        paneTransitionOverlay = null
+        val container = contentContainer() ?: return
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            child.animate().cancel()
+            child.translationX = 0f
+            child.translationY = 0f
+            child.alpha = 1f
+        }
+    }
+
+    private fun animatePaneChange(
+        oldSnapshot: Bitmap?,
+        incoming: View?,
+        direction: BrowserTransitionDirection,
+        loadingTransition: Boolean = false
+    ) {
+        val container = contentContainer() ?: return
+        if (oldSnapshot == null && incoming == null) return
+        clearPaneTransition()
+        val width = container.width.takeIf { it > 0 }?.toFloat()
+            ?: resources.displayMetrics.widthPixels.toFloat()
+        val height = container.height.takeIf { it > 0 }?.toFloat()
+            ?: resources.displayMetrics.heightPixels.toFloat()
+        val forward = direction == BrowserTransitionDirection.FORWARD
+        val backward = direction == BrowserTransitionDirection.BACKWARD
+        val animators = ArrayList<Animator>()
+
+        if (oldSnapshot != null) {
+            val overlay = ImageView(requireContext()).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                setImageBitmap(oldSnapshot)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                isClickable = false
+                isFocusable = false
+            }
+            container.addView(overlay)
+            paneTransitionOverlay = overlay
+            val exitX: Float
+            val exitY: Float
+            val slideDuration: Long
+            val fadeDuration: Long
+            if (loadingTransition) {
+                exitX = 0f
+                exitY = -height / 16f
+                slideDuration = 160L
+                fadeDuration = 120L
+            } else when {
+                forward -> {
+                    exitX = -width / 5f
+                    exitY = 0f
+                    slideDuration = 240L
+                    fadeDuration = 120L
+                }
+                backward -> {
+                    exitX = width / 3f
+                    exitY = 0f
+                    slideDuration = 240L
+                    fadeDuration = 120L
+                }
+                else -> {
+                    exitX = 0f
+                    exitY = 0f
+                    slideDuration = 220L
+                    fadeDuration = 140L
+                }
+            }
+            overlay.translationX = 0f
+            overlay.translationY = 0f
+            overlay.alpha = 1f
+            if (exitX != 0f) {
+                animators += ObjectAnimator.ofFloat(overlay, View.TRANSLATION_X, 0f, exitX).apply {
+                    duration = slideDuration
+                    interpolator = this@FileBrowserXmlFragment.interpolator
+                }
+            }
+            if (exitY != 0f) {
+                animators += ObjectAnimator.ofFloat(overlay, View.TRANSLATION_Y, 0f, exitY).apply {
+                    duration = slideDuration
+                    interpolator = this@FileBrowserXmlFragment.interpolator
+                }
+            }
+            animators += ObjectAnimator.ofFloat(overlay, View.ALPHA, 1f, 0f).apply {
+                duration = fadeDuration
+                interpolator = LinearInterpolator()
+            }
+        }
+
+        if (incoming != null) {
+            val enterX: Float
+            val enterY: Float
+            val slideDuration: Long
+            val fadeDuration: Long
+            val fadeDelay: Long
+            if (loadingTransition) {
+                enterX = 0f
+                enterY = height / 14f
+                slideDuration = 190L
+                fadeDuration = 170L
+                fadeDelay = 0L
+            } else when {
+                forward -> {
+                    enterX = width / 2f
+                    enterY = 0f
+                    slideDuration = 260L
+                    fadeDuration = 180L
+                    fadeDelay = 40L
+                }
+                backward -> {
+                    enterX = -width / 4f
+                    enterY = 0f
+                    slideDuration = 260L
+                    fadeDuration = 180L
+                    fadeDelay = 40L
+                }
+                else -> {
+                    enterX = 0f
+                    enterY = 0f
+                    slideDuration = 240L
+                    fadeDuration = 180L
+                    fadeDelay = 0L
+                }
+            }
+            incoming.animate().cancel()
+            incoming.translationX = enterX
+            incoming.translationY = enterY
+            incoming.alpha = 0f
+            if (enterX != 0f) {
+                animators += ObjectAnimator.ofFloat(incoming, View.TRANSLATION_X, enterX, 0f).apply {
+                    duration = slideDuration
+                    interpolator = this@FileBrowserXmlFragment.interpolator
+                }
+            }
+            if (enterY != 0f) {
+                animators += ObjectAnimator.ofFloat(incoming, View.TRANSLATION_Y, enterY, 0f).apply {
+                    duration = slideDuration
+                    interpolator = this@FileBrowserXmlFragment.interpolator
+                }
+            }
+            animators += ObjectAnimator.ofFloat(incoming, View.ALPHA, 0f, 1f).apply {
+                duration = fadeDuration
+                startDelay = fadeDelay
+                interpolator = this@FileBrowserXmlFragment.interpolator
+            }
+        }
+
+        if (animators.isEmpty()) return
+        val set = AnimatorSet()
+        set.playTogether(animators)
+        set.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                paneTransitionOverlay?.let { overlay ->
+                    (overlay.parent as? ViewGroup)?.removeView(overlay)
+                }
+                paneTransitionOverlay = null
+                if (paneTransitionAnimator === set) {
+                    paneTransitionAnimator = null
+                }
+            }
+        })
+        paneTransitionAnimator = set
+        set.start()
     }
 
     private fun triggerRefreshAction(fromSwipe: Boolean = false) {
@@ -593,9 +795,18 @@ class FileBrowserXmlFragment : Fragment() {
         exitSelection: Boolean = true,
         displayPath: String = pathKey,
         storageLabelOverride: String? = null,
-        pathIconRes: Int? = null
+        pathIconRes: Int? = null,
+        transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE
     ) {
         if (_binding == null) return
+        val oldPaneView = visiblePaneView()
+        val oldWasStorageLocations = isShowingStorageLocations
+        val oldSnapshot = if (showLoadingView && oldPaneView !== binding.loadingView) {
+            capturePaneSnapshot(oldPaneView)
+        } else {
+            null
+        }
+        if (!showLoadingView) clearPaneTransition()
         hideStorageLocations()
         if (exitSelection) exitSelectionMode()
         saveCurrentScrollPosition()
@@ -610,6 +821,21 @@ class FileBrowserXmlFragment : Fragment() {
         if (showLoadingView) {
             binding.tvLoadingTitle.text = "Loading directory…"
             binding.swipeRefresh.isRefreshing = false
+            if (oldPaneView === binding.loadingView) {
+                clearPaneTransition()
+            } else {
+                val direction = when {
+                    transition != BrowserTransitionDirection.NONE -> transition
+                    oldWasStorageLocations -> BrowserTransitionDirection.FORWARD
+                    else -> BrowserTransitionDirection.NONE
+                }
+                animatePaneChange(
+                    oldSnapshot = oldSnapshot,
+                    incoming = binding.loadingView,
+                    direction = direction,
+                    loadingTransition = direction == BrowserTransitionDirection.NONE
+                )
+            }
         }
     }
 
@@ -660,26 +886,47 @@ class FileBrowserXmlFragment : Fragment() {
         }
 
         fun commitBlock() {
-            val rv = _binding?.rvBrowserEntries ?: return
+            val b = _binding ?: return
+            val rv = b.rvBrowserEntries
             if (currentPathKey != pathKey) return
-            _binding?.loadingView?.visibility = View.GONE
-            _binding?.errorView?.visibility = View.GONE
-            _binding?.swipeRefresh?.isRefreshing = false
-            val isEmpty = entries.isEmpty()
-            _binding?.emptyView?.visibility = if (isEmpty) View.VISIBLE else View.GONE
-            rv.visibility = if (isEmpty) View.GONE else View.VISIBLE
-            if (isEmpty) return
-            val lm = rv.layoutManager as? LinearLayoutManager ?: return
-            if (restoreScroll) {
-                val saved = scrollPositions[pathKey]
-                if (saved != null) lm.scrollToPositionWithOffset(saved.first, saved.second)
+            val oldLoadingSnapshot = if (b.loadingView.isVisible) {
+                capturePaneSnapshot(b.loadingView)
             } else {
-                lm.scrollToPositionWithOffset(0, 0)
+                null
+            }
+            b.loadingView.visibility = View.GONE
+            b.errorView.visibility = View.GONE
+            b.swipeRefresh.isRefreshing = false
+            val isEmpty = entries.isEmpty()
+            b.emptyView.visibility = if (isEmpty) View.VISIBLE else View.GONE
+            rv.visibility = if (isEmpty) View.GONE else View.VISIBLE
+            if (!isEmpty) {
+                val lm = rv.layoutManager as? LinearLayoutManager ?: return
+                if (restoreScroll) {
+                    val saved = scrollPositions[pathKey]
+                    if (saved != null) lm.scrollToPositionWithOffset(saved.first, saved.second)
+                } else {
+                    lm.scrollToPositionWithOffset(0, 0)
+                }
             }
             if (forceAppearAnimation) {
                 adapter.notifyDataSetChanged()
             }
-            animateDirectoryTransition(rv, transition)
+            val incoming: View = if (isEmpty) b.emptyView else b.swipeRefresh
+            if (oldLoadingSnapshot != null) {
+                animatePaneChange(
+                    oldSnapshot = oldLoadingSnapshot,
+                    incoming = incoming,
+                    direction = transition,
+                    loadingTransition = transition == BrowserTransitionDirection.NONE
+                )
+            } else if (transition != BrowserTransitionDirection.NONE) {
+                animatePaneChange(
+                    oldSnapshot = null,
+                    incoming = incoming,
+                    direction = transition
+                )
+            }
         }
 
         fun submitListBlock() {
@@ -707,26 +954,6 @@ class FileBrowserXmlFragment : Fragment() {
             }
         }
         adapter.submitList(updated)
-    }
-
-    private fun animateDirectoryTransition(rv: View, direction: BrowserTransitionDirection) {
-        if (direction == BrowserTransitionDirection.NONE) return
-        rv.animate().cancel()
-        val width = rv.width.takeIf { it > 0 }?.toFloat()
-            ?: resources.displayMetrics.widthPixels.toFloat()
-        val startX = when (direction) {
-            BrowserTransitionDirection.FORWARD -> width * 0.45f
-            BrowserTransitionDirection.BACKWARD -> -width * 0.25f
-            BrowserTransitionDirection.NONE -> 0f
-        }
-        rv.translationX = startX
-        rv.alpha = 0f
-        rv.animate()
-            .translationX(0f)
-            .alpha(1f)
-            .setDuration(260L)
-            .setInterpolator(interpolator)
-            .start()
     }
 
     fun showLoading(label: String = "Loading directory…") {
@@ -779,6 +1006,7 @@ class FileBrowserXmlFragment : Fragment() {
     override fun onDestroyView() {
         searchAnimator?.cancel()
         searchAnimator = null
+        clearPaneTransition()
         saveCurrentScrollPosition()
         super.onDestroyView()
         _binding = null
