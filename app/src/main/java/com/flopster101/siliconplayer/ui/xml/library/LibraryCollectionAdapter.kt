@@ -181,6 +181,8 @@ internal class LibraryCollectionAdapter(
     private val heroCallbacks: PlaylistHeroCallbacks? = null
 ) : ListAdapter<LibraryListRow, RecyclerView.ViewHolder>(Diff) {
 
+    var onStartDrag: ((RecyclerView.ViewHolder) -> Boolean)? = null
+
     fun isFullSpan(position: Int): Boolean {
         if (position < 0 || position >= itemCount) return true
         return getItemViewType(position) != VIEW_TYPE_ALBUM_GRID
@@ -594,7 +596,16 @@ internal class LibraryCollectionAdapter(
 
             binding.btnPlaylistTrackMore.isVisible = item.showMoreButton && onMoreClick != null
             binding.btnPlaylistTrackMore.setOnClickListener { v -> onMoreClick?.invoke(item, v) }
-            bindEntryClick(binding.root, item)
+            binding.root.setOnClickListener { onClick(item) }
+            binding.root.setOnLongClickListener { v ->
+                if (item.editMode && onStartDrag?.invoke(this) == true) {
+                    true
+                } else {
+                    val callback = onMoreClick ?: return@setOnLongClickListener false
+                    callback(item, v)
+                    true
+                }
+            }
         }
     }
 

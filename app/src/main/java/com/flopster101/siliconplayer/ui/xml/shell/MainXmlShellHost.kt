@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.ResultReceiver
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -14,6 +15,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import com.flopster101.siliconplayer.samePath
+import com.flopster101.siliconplayer.CorePlaybackSession
+import com.flopster101.siliconplayer.RepeatMode
+import com.flopster101.siliconplayer.cycleRepeatModeValue
+import com.flopster101.siliconplayer.effectiveTitle
+import com.flopster101.siliconplayer.resolvePlaylistEntryLocalFile
+import com.flopster101.siliconplayer.REMOTE_SOURCE_CACHE_DIR
+import com.flopster101.siliconplayer.data.findExistingCachedFileForSource
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.BrowserNameSortMode
 import com.flopster101.siliconplayer.FilePreviewKind
@@ -63,6 +71,19 @@ import com.flopster101.siliconplayer.ui.xml.browser.NetworkBrowserXmlFragment
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlState
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialogHandle
+import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportRequest
+import com.flopster101.siliconplayer.export.AudioExportCodec
+import com.flopster101.siliconplayer.export.AudioExportContainer
+import com.flopster101.siliconplayer.export.AudioExportDialogSource
+import com.flopster101.siliconplayer.export.AudioExportEncoder
+import com.flopster101.siliconplayer.export.AudioExportFfmpegMode
+import com.flopster101.siliconplayer.export.AudioExportLoopType
+import com.flopster101.siliconplayer.export.AudioExportRenderOptions
+import com.flopster101.siliconplayer.export.AudioExportRepeatMode
+import com.flopster101.siliconplayer.export.AudioExportSampleFormat
+import com.flopster101.siliconplayer.export.AudioExportUiRequest
+import com.flopster101.siliconplayer.export.AndroidAudioExportService
 import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelControlsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelToggleState
 import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
@@ -123,6 +144,13 @@ class MainXmlShellHost(
     private var activeTrackDuration: Double = 0.0
     private var activeTrackPosition: Double = 0.0
     private var hasTrackLoaded: Boolean = false
+    private var activeTrackSourceId: String? = null
+    private var activeTrackSubtuneIndex: Int? = null
+    private var activePlaylist: StoredPlaylist? = null
+    private var activePlaylistEntryId: String? = null
+    private var activePlaylistShuffleActive: Boolean = false
+    private var activeRepeatMode: RepeatMode = RepeatMode.None
+    private var playbackSession: CorePlaybackSession? = null
 
     private val decoderExtensionHints: Map<String, DecoderArtworkHint> by lazy {
         runCatching { buildDecoderExtensionArtworkHintMap() }.getOrDefault(emptyMap())
@@ -135,6 +163,18 @@ class MainXmlShellHost(
 
     private val playbackTicker = object : Runnable {
         override fun run() {
+            if (hasTrackLoaded) {
+                val main = activity as? MainActivity
+                val ended = main?.let { runCatching { it.consumeNaturalEndEvent() }.getOrDefault(false) } ?: false
+                if (ended) {
+                    val pos = runCatching { main?.getPosition() }.getOrNull() ?: activeTrackPosition
+                    val dur = runCatching { main?.getDuration() }.getOrNull() ?: activeTrackDuration
+                    val nearEnd = dur > 0.0 && pos >= dur - 1.5
+                    if (nearEnd && !playAdjacentQueueEntry(1)) {
+                        syncLivePlaybackUi()
+                    }
+                }
+            }
             syncLivePlaybackUi()
             mainHandler.postDelayed(this, 250L)
         }
@@ -179,6 +219,7 @@ class MainXmlShellHost(
             ?: MainView.Home
         isPlayerExpanded = savedInstanceState?.getBoolean(STATE_PLAYER_EXPANDED, false) ?: false
 
+        playbackSession = runCatching { CorePlaybackSession() }.getOrNull()
         miniPlayerController = MiniPlayerViewController(
             binding = binding.miniPlayer,
             callbacks = miniPlayerCallbacks ?: defaultMiniCallbacks()
@@ -206,6 +247,8 @@ class MainXmlShellHost(
         mainHandler.removeCallbacks(playbackTicker)
         ioExecutor.shutdownNow()
         backCallback.remove()
+        runCatching { playbackSession?.close() }
+        playbackSession = null
     }
 
     fun renderMiniPlayer(state: MiniPlayerViewController.UiState) {
@@ -587,6 +630,25 @@ class MainXmlShellHost(
                         loadAndPlayTrack(path, title, artist)
                     }
 
+                    override fun onPlayQueue(playlist: StoredPlaylist, shuffle: Boolean, entryId: String?) {
+                        playStoredPlaylist(playlist, shuffle, entryId)
+                    }
+
+                    override fun isActivePlaylist(playlistId: String): Boolean =
+                        activePlaylist?.id == playlistId
+
+                    override fun currentTrackEntry(): PlaylistTrackEntry? {
+                        if (!hasTrackLoaded) return null
+                        val source = activeTrackSourceId ?: activeTrackPath ?: return null
+                        val artist = activeTrackArtist.takeUnless { it.isBlank() || it == "Unknown Artist" }
+                        return PlaylistTrackEntry(
+                            source = source,
+                            title = activeTrackTitle.ifBlank { inferredDisplayTitleForName(File(source).name) },
+                            artist = artist,
+                            subtuneIndex = activeTrackSubtuneIndex
+                        )
+                    }
+
                     override fun onPlayWithTrack(path: String, title: String?) {
                         showPlayWithDialog(path, title)
                     }
@@ -731,9 +793,120 @@ class MainXmlShellHost(
             suggestedBaseName = baseName,
             sourceMeta = artist ?: file.parentFile?.name.orEmpty(),
             durationText = if (path == activeTrackPath && activeTrackDuration > 0.0) formatClock(activeTrackDuration) else ""
-        ) { _, handle ->
+        ) { request, handle ->
+            startXmlAudioExport(request, handle, path, displayTitle, artist)
+        }
+    }
+
+    private fun startXmlAudioExport(
+        request: AudioExportRequest,
+        handle: AudioExportXmlDialogHandle,
+        path: String,
+        title: String,
+        artist: String?
+    ) {
+        val file = File(path)
+        if (!file.isFile) {
             handle.dismiss()
-            Toast.makeText(activity, "Export queued for $displayTitle", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "Audio export requires a local file", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val container = when (request.format) {
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.M4A -> AudioExportContainer.M4a
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.WAV -> AudioExportContainer.Wav
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.FLAC -> AudioExportContainer.Flac
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.MP3 -> AudioExportContainer.Mp3
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.OPUS -> AudioExportContainer.Ogg
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.MP4 -> AudioExportContainer.M4a
+        }
+        val codec = when (request.format) {
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.M4A,
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.MP4 -> AudioExportCodec.Aac
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.WAV -> AudioExportCodec.Pcm24
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.FLAC -> AudioExportCodec.Flac
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.MP3 -> AudioExportCodec.Mp3
+            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.OPUS -> AudioExportCodec.Opus
+        }
+        val bitrate = request.quality.substringBefore(' ').toIntOrNull()?.let { it * 1000 }
+        val baseName = request.outputBaseName.ifBlank { file.nameWithoutExtension }
+        val isCurrent = samePath(path, activeTrackPath)
+        val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                val data = resultData ?: Bundle.EMPTY
+                when (resultCode) {
+                    AndroidAudioExportService.RESULT_PROGRESS -> {
+                        val rendered = data.getLong("renderedFrames")
+                        val total = data.getLong("totalFrames")
+                        val percent = if (total > 0L) ((rendered * 100L) / total).toInt() else 0
+                        handle.updateProgress(percent, "Encoding audio…")
+                    }
+                    AndroidAudioExportService.RESULT_COMPLETE -> {
+                        val outputName = data.getString("outputName") ?: baseName
+                        handle.updateProgress(100, "Done")
+                        handle.dismiss()
+                        Toast.makeText(activity, "Exported $outputName", Toast.LENGTH_SHORT).show()
+                    }
+                    AndroidAudioExportService.RESULT_CANCELLED -> {
+                        handle.dismiss()
+                        Toast.makeText(activity, "Audio export cancelled", Toast.LENGTH_SHORT).show()
+                    }
+                    AndroidAudioExportService.RESULT_ERROR -> {
+                        handle.dismiss()
+                        Toast.makeText(
+                            activity,
+                            data.getString("error") ?: "Audio export failed",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        }
+        val exportRequest = AudioExportUiRequest(
+            source = AudioExportDialogSource(
+                sourceId = path,
+                filePath = file.absolutePath,
+                title = title,
+                artist = artist.orEmpty(),
+                decoderName = if (isCurrent) activeTrackDecoder else null,
+                subtuneIndex = 0,
+                subtuneCount = 1,
+                durationSeconds = if (isCurrent) activeTrackDuration else 0.0,
+                durationReliable = true
+            ),
+            encoder = AudioExportEncoder.MediaCodec,
+            container = container,
+            codec = codec,
+            bitrateBps = bitrate,
+            ffmpegMode = AudioExportFfmpegMode.Easy,
+            ffmpegArguments = "",
+            externalBinaryLocation = null,
+            destinationLocation = AndroidAudioExportService.DESTINATION_MUSIC,
+            overwriteExisting = false,
+            destinationName = "$baseName.${container.extension}",
+            includeMetadata = true,
+            loopType = AudioExportLoopType.Repeat,
+            repeatMode = AudioExportRepeatMode.Track,
+            repeatCount = 1,
+            loopDurationSeconds = null,
+            renderOptions = AudioExportRenderOptions(
+                sampleRateHz = request.sampleRateHz,
+                sampleFormat = AudioExportSampleFormat.Pcm24,
+                endFadeDurationMs = null,
+                endFadeCurve = null,
+                useActiveGain = true,
+                useActiveEffects = request.includeEffects
+            )
+        )
+        handle.updateProgress(0, "Starting export…")
+        try {
+            AndroidAudioExportService.start(activity.applicationContext, exportRequest, receiver)
+        } catch (error: Exception) {
+            handle.dismiss()
+            Toast.makeText(
+                activity,
+                error.message ?: "Could not start audio export",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -871,8 +1044,13 @@ class MainXmlShellHost(
     }
 
     private fun isCurrentTrack(path: String, subtuneIndex: Int?): Boolean {
-        if (!samePath(activeTrackPath, path)) return false
-        return subtuneIndex == null || subtuneIndex == NativeBridge.getCurrentSubtuneIndex().coerceAtLeast(0)
+        val source = activeTrackSourceId
+        val matches = if (source != null) samePath(source, path) else samePath(activeTrackPath, path)
+        if (!matches) return false
+        if (subtuneIndex == null) return true
+        val currentIndex = activeTrackSubtuneIndex
+            ?: NativeBridge.getCurrentSubtuneIndex().coerceAtLeast(0)
+        return subtuneIndex == currentIndex
     }
 
     private fun refreshHomeFragment() {
@@ -1349,7 +1527,10 @@ class MainXmlShellHost(
         path: String,
         title: String?,
         artist: String?,
-        forcedDecoderName: String? = null
+        forcedDecoderName: String? = null,
+        sourceIdOverride: String? = null,
+        subtuneIndex: Int? = null,
+        clearQueue: Boolean = true
     ) {
         val main = activity as? MainActivity ?: return
         runCatching {
@@ -1358,7 +1539,18 @@ class MainXmlShellHost(
             } else {
                 main.loadAudio(path)
             }
+            if (subtuneIndex != null && subtuneIndex > 0) {
+                runCatching { NativeBridge.selectSubtune(subtuneIndex) }
+            }
             main.startEngine()
+            runCatching { main.consumeNaturalEndEvent() }
+            if (clearQueue) {
+                activePlaylist = null
+                activePlaylistEntryId = null
+                activePlaylistShuffleActive = false
+            }
+            activeTrackSourceId = sourceIdOverride ?: path
+            activeTrackSubtuneIndex = subtuneIndex
             activeTrackPath = path
             activeTrackTitle = main.getTrackTitle().ifBlank {
                 title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(File(path).name)
@@ -1377,6 +1569,85 @@ class MainXmlShellHost(
         }.onFailure { err ->
             Toast.makeText(activity, "Playback failed: ${err.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun playStoredPlaylist(playlist: StoredPlaylist, shuffle: Boolean, entryId: String? = null) {
+        if (playlist.entries.isEmpty()) {
+            Toast.makeText(activity, "No tracks in playlist", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val session = playbackSession
+        val activated = runCatching {
+            if (shuffle) {
+                session?.activate(playlist, shuffle = true)
+                    ?: playlist.copy(entries = playlist.entries.shuffled())
+            } else {
+                val targetId = entryId ?: playlist.entries.first().id
+                session?.activate(playlist, shuffle = false, entryId = targetId, reorder = false) ?: playlist
+            }
+        }.getOrElse {
+            if (shuffle) playlist.copy(entries = playlist.entries.shuffled()) else playlist
+        }
+        val target = if (shuffle) {
+            activated.entries.firstOrNull()
+        } else {
+            activated.entries.firstOrNull { it.id == (entryId ?: playlist.entries.first().id) }
+                ?: activated.entries.firstOrNull()
+        } ?: return
+        activePlaylist = activated
+        activePlaylistEntryId = target.id
+        activePlaylistShuffleActive = shuffle
+        playQueueEntry(target)
+    }
+
+    private fun playQueueEntry(entry: PlaylistTrackEntry) {
+        val resolvedLocal = resolvePlaylistEntryLocalFile(entry.source)
+        val localFile = resolvedLocal?.takeIf { it.exists() && it.isFile }
+        val cachedFile = if (localFile == null) {
+            val cacheRoot = File(activity.cacheDir, REMOTE_SOURCE_CACHE_DIR)
+            (findExistingCachedFileForSource(cacheRoot, entry.source)
+                ?: entry.requestUrlHint?.let { findExistingCachedFileForSource(cacheRoot, it) })
+                ?.takeIf { it.exists() && it.isFile }
+        } else null
+        val playable = localFile ?: cachedFile
+        if (playable == null && resolvedLocal != null) {
+            Toast.makeText(activity, "Playlist entry is not available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        loadAndPlayTrack(
+            path = playable?.absolutePath ?: entry.source,
+            title = entry.effectiveTitle,
+            artist = entry.artist,
+            sourceIdOverride = entry.source,
+            subtuneIndex = entry.subtuneIndex,
+            clearQueue = false
+        )
+    }
+
+    private fun playAdjacentQueueEntry(offset: Int): Boolean {
+        val playlist = activePlaylist ?: return false
+        val currentId = activePlaylistEntryId ?: return false
+        val entries = playlist.entries
+        if (entries.isEmpty()) return false
+        val session = playbackSession
+        val targetIndex = session?.adjacent(currentId, offset, wrap = true)?.first
+            ?: run {
+                val currentIndex = entries.indexOfFirst { it.id == currentId }
+                if (currentIndex < 0) return false
+                (currentIndex + offset + entries.size) % entries.size
+            }
+        val target = entries.getOrNull(targetIndex) ?: return false
+        activePlaylistEntryId = target.id
+        runCatching {
+            session?.activate(
+                playlist,
+                shuffle = activePlaylistShuffleActive,
+                entryId = target.id,
+                reorder = false
+            )
+        }
+        playQueueEntry(target)
+        return true
     }
 
     private fun syncLivePlaybackUi() {
@@ -1426,6 +1697,13 @@ class MainXmlShellHost(
                 positionSeconds = activeTrackPosition,
                 durationSeconds = activeTrackDuration,
                 isPlaying = isPlaying,
+                repeatBadge = when (activeRepeatMode) {
+                    RepeatMode.None -> null
+                    RepeatMode.Track -> "1"
+                    RepeatMode.Playlist -> "All"
+                    RepeatMode.Subtune -> "S"
+                    RepeatMode.LoopPoint -> "L"
+                },
                 placeholderIconRes = placeholderIcon
             )
         )
@@ -1484,14 +1762,19 @@ class MainXmlShellHost(
             (activity as? MainActivity)?.stopEngine()
             hasTrackLoaded = false
             activeTrackPath = null
+            activeTrackSourceId = null
+            activeTrackSubtuneIndex = null
+            activePlaylist = null
+            activePlaylistEntryId = null
+            activePlaylistShuffleActive = false
             refreshHomeFragment()
             (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
             binding.miniPlayerOverlayContainer.isVisible = false
             updateChildBottomInsets()
         }
 
-        override fun onPrevious() = Unit
-        override fun onNext() = Unit
+        override fun onPrevious() { playAdjacentQueueEntry(-1) }
+        override fun onNext() { playAdjacentQueueEntry(1) }
         override fun onDismissWhenPaused() = onStop()
     }
 
@@ -1580,10 +1863,27 @@ class MainXmlShellHost(
             defaultMiniCallbacks().onStop()
         }
 
-        override fun onPrevious(forceTrack: Boolean) = Unit
+        override fun onPrevious(forceTrack: Boolean) {
+            if (!forceTrack && activeTrackPosition > 3.0) {
+                (activity as? MainActivity)?.seekTo(0.0)
+                activeTrackPosition = 0.0
+                syncLivePlaybackUi()
+            } else {
+                playAdjacentQueueEntry(-1)
+            }
+        }
         override fun onPlayPause() = defaultMiniCallbacks().onPlayPause()
-        override fun onNext(forceTrack: Boolean) = Unit
-        override fun onCycleRepeat() = Unit
+        override fun onNext(forceTrack: Boolean) {
+            playAdjacentQueueEntry(1)
+        }
+        override fun onCycleRepeat() {
+            val main = activity as? MainActivity ?: return
+            val flags = runCatching { main.getRepeatModeCapabilities() }.getOrDefault(0)
+            val next = cycleRepeatModeValue(activeRepeatMode, flags) ?: return
+            activeRepeatMode = next
+            runCatching { main.setRepeatMode(next.nativeValue) }
+            syncLivePlaybackUi()
+        }
     }
 
     private fun tagFor(view: MainView): String = "xml_shell_${view.name.lowercase()}"

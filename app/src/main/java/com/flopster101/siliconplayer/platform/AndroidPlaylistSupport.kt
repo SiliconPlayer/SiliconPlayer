@@ -453,7 +453,7 @@ internal fun rotatePlaylistCoverFile(file: File, degrees: Float = 90f): Boolean 
     }
 }
 
-private fun parsePlaylistDocumentFromUri(
+internal fun parsePlaylistDocumentFromUri(
     context: Context,
     uri: Uri
 ): ParsedPlaylistDocument? {
