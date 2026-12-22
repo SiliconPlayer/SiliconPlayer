@@ -174,9 +174,8 @@ object SiliconPopupMenu {
                     val textCol = LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
                         layoutParams = LinearLayout.LayoutParams(
-                            0,
                             ViewGroup.LayoutParams.WRAP_CONTENT,
-                            1f
+                            ViewGroup.LayoutParams.WRAP_CONTENT
                         )
                     }
                     val titleView = TextView(context).apply {
@@ -184,6 +183,7 @@ object SiliconPopupMenu {
                         setTextAppearance(resolveAttr(context, com.google.android.material.R.attr.textAppearanceBodyLarge))
                         setTextColor(contentColor)
                         maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
                     }
                     textCol.addView(titleView)
 
@@ -193,6 +193,7 @@ object SiliconPopupMenu {
                             setTextAppearance(resolveAttr(context, com.google.android.material.R.attr.textAppearanceBodySmall))
                             setTextColor(onSurfaceVariant)
                             maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
                         }
                         textCol.addView(subView)
                     }
@@ -210,7 +211,13 @@ object SiliconPopupMenu {
                         row.addView(trailing)
                     }
 
-                    column.addView(row)
+                    column.addView(
+                        row,
+                        LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                    )
                 }
             }
         }

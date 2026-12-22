@@ -14,6 +14,14 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import com.flopster101.siliconplayer.samePath
+import com.flopster101.siliconplayer.AppDefaults
+import com.flopster101.siliconplayer.BrowserNameSortMode
+import com.flopster101.siliconplayer.FilePreviewKind
+import com.flopster101.siliconplayer.data.FileItem
+import com.flopster101.siliconplayer.data.FileRepository
+import com.flopster101.siliconplayer.ui.screens.browserPreviewKindForName
+import com.flopster101.siliconplayer.ui.screens.buildFolderSummary
+import com.flopster101.siliconplayer.ui.screens.matchesBrowserSearchQuery
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DecoderArtworkHint
 import com.flopster101.siliconplayer.DomainStoreDirs
@@ -44,8 +52,6 @@ import com.flopster101.siliconplayer.readPinnedHomeEntries
 import com.flopster101.siliconplayer.readPlaylistLibraryState
 import com.flopster101.siliconplayer.readRecentEntries
 import com.flopster101.siliconplayer.resolveDecoderArtworkHintForFileName
-import com.flopster101.siliconplayer.ui.screens.BrowserArchiveCapability
-import com.flopster101.siliconplayer.ui.screens.browserArchiveCapabilityForName
 import com.flopster101.siliconplayer.ui.xml.browser.BrowserEntryKind
 import com.flopster101.siliconplayer.ui.xml.browser.BrowserEntryUiItem
 import com.flopster101.siliconplayer.ui.xml.browser.BrowserTransitionDirection
@@ -95,6 +101,8 @@ class MainXmlShellHost(
 
     private var currentBrowserDir: File = Environment.getExternalStorageDirectory()
     private var currentBrowserSearch: String = ""
+    private val folderSummaryCache = HashMap<String, String>()
+    private var browserLoadGeneration: Int = 0
     private var activeTrackPath: String? = null
     private var activeTrackTitle: String = ""
     private var activeTrackArtist: String = ""
@@ -365,7 +373,6 @@ class MainXmlShellHost(
 
                     override fun onOpenStorageRoot(dir: File) {
                         currentBrowserDir = dir
-                        currentBrowserSearch = ""
                         loadDirectoryIntoBrowser(
                             dir,
                             restoreScroll = false,
@@ -374,6 +381,7 @@ class MainXmlShellHost(
                     }
 
                     override fun onRefresh() {
+                        folderSummaryCache.clear()
                         loadDirectoryIntoBrowser(
                             currentBrowserDir,
                             restoreScroll = true,
@@ -410,19 +418,31 @@ class MainXmlShellHost(
                     }
 
                     override fun onOpenOrPlay(item: BrowserEntryUiItem) {
+                        if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) {
+                            val root = Environment.getExternalStorageDirectory()
+                            if (currentBrowserDir.absolutePath == root.absolutePath) {
+                                (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
+                                    as? FileBrowserXmlFragment)?.showStorageLocations()
+                            } else {
+                                val parent = currentBrowserDir.parentFile
+                                if (parent != null) {
+                                    currentBrowserDir = parent
+                                    loadDirectoryIntoBrowser(
+                                        parent,
+                                        restoreScroll = true,
+                                        transition = BrowserTransitionDirection.BACKWARD
+                                    )
+                                }
+                            }
+                            return
+                        }
                         val file = File(item.key)
                         if (file.isDirectory) {
-                            val isUp = item.kind == BrowserEntryKind.PARENT_DIRECTORY
                             currentBrowserDir = file
-                            currentBrowserSearch = ""
                             loadDirectoryIntoBrowser(
                                 file,
-                                restoreScroll = isUp,
-                                transition = if (isUp) {
-                                    BrowserTransitionDirection.BACKWARD
-                                } else {
-                                    BrowserTransitionDirection.FORWARD
-                                }
+                                restoreScroll = false,
+                                transition = BrowserTransitionDirection.FORWARD
                             )
                         } else {
                             loadAndPlayTrack(file.absolutePath, item.title, null)
@@ -468,6 +488,7 @@ class MainXmlShellHost(
                                 if (file.isDirectory) file.deleteRecursively() else file.delete()
                             }.getOrDefault(false)
                             if (deleted) {
+                                folderSummaryCache.clear()
                                 Toast.makeText(activity, "Deleted ${item.title}", Toast.LENGTH_SHORT).show()
                                 loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = true)
                             } else {
@@ -668,6 +689,9 @@ class MainXmlShellHost(
         writePlaylistLibraryState(prefs, state.copy(favorites = updatedFavorites))
         refreshHomeFragment()
         refreshLibraryFragment()
+        if (activeView == MainView.Browser) {
+            loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = true)
+        }
         Toast.makeText(
             activity,
             if (exists) "Removed from favorites" else "Added to favorites",
@@ -838,10 +862,17 @@ class MainXmlShellHost(
 
     private fun navigateBrowserUp(): Boolean {
         val root = Environment.getExternalStorageDirectory()
+        if (currentBrowserDir.absolutePath == root.absolutePath) {
+            val fragment = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
+                as? FileBrowserXmlFragment
+            if (fragment != null && fragment.isAdded && !fragment.isShowingStorageLocations()) {
+                fragment.showStorageLocations()
+                return true
+            }
+            return false
+        }
         val parent = currentBrowserDir.parentFile ?: return false
-        if (currentBrowserDir.absolutePath == root.absolutePath) return false
         currentBrowserDir = parent
-        currentBrowserSearch = ""
         loadDirectoryIntoBrowser(parent, restoreScroll = true, transition = BrowserTransitionDirection.BACKWARD)
         return true
     }
@@ -858,50 +889,76 @@ class MainXmlShellHost(
 
         recordRecentFolder(dir)
 
-        val files = runCatching { dir.listFiles()?.toList().orEmpty() }.getOrElse { emptyList() }
-        val query = currentBrowserSearch.trim().lowercase(Locale.ROOT)
-        val filtered = files
-            .filter { !it.name.startsWith(".") }
-            .filter { query.isEmpty() || it.name.lowercase(Locale.ROOT).contains(query) }
-            .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
-
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val supportedExts = runCatching {
             (activity as? MainActivity)?.getSupportedExtensions()?.map { it.lowercase(Locale.ROOT) }?.toSet().orEmpty()
         }.getOrDefault(emptySet())
+        val repository = FileRepository(
+            supportedExtensions = supportedExts,
+            prefs = prefs,
+            sortArchivesBeforeFiles = prefs.getBoolean(AppPreferenceKeys.BROWSER_SORT_ARCHIVES_BEFORE_FILES, true),
+            nameSortMode = BrowserNameSortMode.fromStorage(
+                prefs.getString(AppPreferenceKeys.BROWSER_NAME_SORT_MODE, null)
+            )
+        )
+        val allFiles = runCatching { repository.getFiles(dir) }.getOrElse { emptyList() }
+        val query = currentBrowserSearch.trim()
+        val filtered = if (query.isEmpty()) {
+            allFiles
+        } else {
+            allFiles.filter { matchesBrowserSearchQuery(it.name, query) }
+        }
+        val favorites = readPlaylistLibraryState(prefs).favorites.map { it.source }.toHashSet()
+        val showParent = prefs.getBoolean(
+            AppPreferenceKeys.BROWSER_SHOW_PARENT_DIRECTORY_ENTRY,
+            AppDefaults.Browser.showParentDirectoryEntry
+        )
+        val showChip = prefs.getBoolean(
+            AppPreferenceKeys.BROWSER_SHOW_FILE_ICON_CHIP_BACKGROUND,
+            AppDefaults.Browser.showFileIconChipBackground
+        )
+        val generation = ++browserLoadGeneration
 
         val items = buildList {
             val storageRoot = Environment.getExternalStorageDirectory()
-            val parent = dir.parentFile
-            if (parent != null && dir.absolutePath != storageRoot.absolutePath && query.isEmpty()) {
+            if (showParent) {
+                val parent = dir.parentFile
                 add(
                     BrowserEntryUiItem(
-                        key = parent.absolutePath,
+                        key = parent?.absolutePath ?: dir.absolutePath,
                         title = "..",
                         subtitle = "Parent directory",
                         kind = BrowserEntryKind.PARENT_DIRECTORY
                     )
                 )
             }
-            filtered.forEach { f ->
-                val ext = inferredPrimaryExtensionForName(f.name)?.lowercase(Locale.ROOT).orEmpty()
-                val archiveCap = browserArchiveCapabilityForName(f.name)
-                val hint = resolveDecoderArtworkHintForFileName(f.name, decoderExtensionHints)
+            filtered.forEach { item ->
+                val f = item.file
+                val hint = if (item.isDirectory) {
+                    null
+                } else {
+                    resolveDecoderArtworkHintForFileName(f.name, decoderExtensionHints)
+                }
+                val previewKind = if (item.isDirectory) null else browserPreviewKindForName(f.name)
                 val kind = when {
-                    f.isDirectory -> BrowserEntryKind.DIRECTORY
-                    archiveCap != BrowserArchiveCapability.None -> BrowserEntryKind.ARCHIVE
+                    item.kind == FileItem.Kind.Directory -> BrowserEntryKind.DIRECTORY
+                    item.kind == FileItem.Kind.ArchiveZip -> BrowserEntryKind.ARCHIVE
                     hint == DecoderArtworkHint.TrackedFile -> BrowserEntryKind.TRACKED
                     hint == DecoderArtworkHint.GameFile -> BrowserEntryKind.GAME
-                    hint != null || (ext.isNotEmpty() && ext in supportedExts) -> BrowserEntryKind.AUDIO
-                    ext in setOf("mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "mid", "midi", "aiff", "wma") ->
-                        BrowserEntryKind.AUDIO
+                    previewKind == FilePreviewKind.Text -> BrowserEntryKind.PREVIEW_TEXT
+                    previewKind == FilePreviewKind.Image -> BrowserEntryKind.PREVIEW_IMAGE
+                    item.kind == FileItem.Kind.AudioFile -> BrowserEntryKind.AUDIO
                     else -> BrowserEntryKind.UNSUPPORTED
                 }
-                val subtitle = if (f.isDirectory) {
-                    "Folder"
-                } else {
-                    val sizeText = formatByteCount(f.length())
-                    val extUpper = ext.uppercase(Locale.ROOT)
-                    if (extUpper.isNotBlank()) "$extUpper • $sizeText" else sizeText
+                val subtitle = when {
+                    item.kind == FileItem.Kind.Directory ->
+                        folderSummaryCache[f.absolutePath] ?: "Loading..."
+                    item.kind == FileItem.Kind.ArchiveZip ->
+                        "ZIP archive \u2022 ${formatByteCount(item.size)}"
+                    else -> {
+                        val extUpper = inferredPrimaryExtensionForName(f.name)?.uppercase(Locale.ROOT) ?: "UNKNOWN"
+                        "$extUpper \u2022 ${formatByteCount(item.size)}"
+                    }
                 }
                 add(
                     BrowserEntryUiItem(
@@ -909,7 +966,8 @@ class MainXmlShellHost(
                         title = f.name,
                         subtitle = subtitle,
                         kind = kind,
-                        isPlaying = activeTrackPath == f.absolutePath
+                        isPlaying = activeTrackPath == f.absolutePath,
+                        isFavorite = favorites.contains(f.absolutePath)
                     )
                 )
             }
@@ -923,8 +981,31 @@ class MainXmlShellHost(
             entries = items,
             restoreScroll = restoreScroll,
             transition = transition,
-            forceAppearAnimation = forceAppearAnimation
+            forceAppearAnimation = forceAppearAnimation,
+            showFileIconChipBackground = showChip
         )
+
+        val missingSummaries = filtered
+            .filter { it.kind == FileItem.Kind.Directory }
+            .filter { !folderSummaryCache.containsKey(it.file.absolutePath) }
+        if (missingSummaries.isNotEmpty()) {
+            ioExecutor.execute {
+                val computed = LinkedHashMap<String, String>()
+                missingSummaries.forEach { item ->
+                    computed[item.file.absolutePath] = runCatching { buildFolderSummary(item.file) }
+                        .getOrDefault("0 files")
+                }
+                mainHandler.post {
+                    if (browserLoadGeneration != generation) return@post
+                    folderSummaryCache.putAll(computed)
+                    val current = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
+                        as? FileBrowserXmlFragment
+                    if (current != null && current.isAdded) {
+                        current.updateFolderSummaries(computed)
+                    }
+                }
+            }
+        }
     }
 
     private fun buildBreadcrumbs(dir: File): List<Pair<String, String>> {

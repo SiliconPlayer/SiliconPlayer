@@ -3542,7 +3542,7 @@ private fun isLikelyVideoFile(file: File): Boolean {
     }
 }
 
-private fun buildFolderSummary(folder: File): String {
+internal fun buildFolderSummary(folder: File): String {
     val children = folder.listFiles().orEmpty()
     val folderCount = children.count { it.isDirectory }
     val fileCount = children.count { it.isFile }

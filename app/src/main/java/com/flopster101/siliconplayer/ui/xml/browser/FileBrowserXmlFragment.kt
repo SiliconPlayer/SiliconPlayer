@@ -19,6 +19,7 @@ import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.FragmentFileBrowserBinding
 import com.flopster101.siliconplayer.databinding.ItemBreadcrumbChipBinding
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
+import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.google.android.material.color.MaterialColors
 import java.io.File
 
@@ -85,7 +86,7 @@ class FileBrowserXmlFragment : Fragment() {
         binding.btnBrowserHome.setOnClickListener { host?.onGoHome() }
         binding.btnBrowserUrl.setOnClickListener { host?.onOpenUrlOrPath() }
         binding.btnBrowserSettings.setOnClickListener { host?.onOpenSettings() }
-        binding.btnDirectoryTree.setOnClickListener { anchor -> showStorageSelectorPopup(anchor) }
+        binding.btnDirectoryTree.setOnClickListener { showStorageSelectorPopup(binding.tvStorageLabel) }
         binding.btnRefresh.setOnClickListener { triggerRefreshAction() }
         binding.btnRetry.setOnClickListener { triggerRefreshAction() }
 
@@ -118,6 +119,7 @@ class FileBrowserXmlFragment : Fragment() {
         binding.etSearch.doAfterTextChanged { text ->
             host?.onSearchQueryChanged(text?.toString().orEmpty())
         }
+        SiliconTypeface.applyWeight(binding.tvStorageLocationsHeader, 600, "title-medium", 600)
     }
 
     private fun showStorageSelectorPopup(anchor: View) {
@@ -125,10 +127,12 @@ class FileBrowserXmlFragment : Fragment() {
             SiliconPopupMenu.Entry.SectionHeader("Storage locations"),
             SiliconPopupMenu.Entry.Action(
                 label = "Browser home",
+                subtitle = "Storage locations",
                 iconRes = R.drawable.ic_home
             ) { showStorageLocations() },
             SiliconPopupMenu.Entry.Action(
                 label = "Root",
+                subtitle = "/",
                 iconRes = R.drawable.ic_tag_hash
             ) {
                 hideStorageLocations()
@@ -136,6 +140,7 @@ class FileBrowserXmlFragment : Fragment() {
             },
             SiliconPopupMenu.Entry.Action(
                 label = "Internal storage",
+                subtitle = Environment.getExternalStorageDirectory().absolutePath,
                 iconRes = R.drawable.ic_smartphone
             ) {
                 hideStorageLocations()
@@ -148,14 +153,19 @@ class FileBrowserXmlFragment : Fragment() {
                 iconRes = R.drawable.ic_folder
             ) { host?.onDirectoryTreeClick() }
         )
-        SiliconPopupMenu.show(anchor, entries, minWidthDp = 236)
+        SiliconPopupMenu.show(anchor, entries, minWidthDp = 180)
     }
+
+    fun isShowingStorageLocations(): Boolean = isShowingStorageLocations
 
     fun showStorageLocations() {
         if (_binding == null) return
         isShowingStorageLocations = true
-        binding.tvStorageLabel.text = "Storage Locations"
-        binding.pathSubtitleRow.isVisible = false
+        binding.tvStorageLabel.text = "File Browser"
+        binding.pathSubtitleRow.isVisible = true
+        binding.ivPathIcon.setImageResource(R.drawable.ic_home)
+        binding.tvCurrentPath.text = "Storage locations"
+        binding.breadcrumbScroll.isVisible = false
         binding.storageLocationsView.isVisible = true
         binding.swipeRefresh.isVisible = false
         binding.loadingView.isVisible = false
@@ -231,9 +241,6 @@ class FileBrowserXmlFragment : Fragment() {
                         }
                         container.alpha = 1f
                         container.translationY = 0f
-                        binding.etSearch.requestFocus()
-                        val imm = context?.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                        imm?.showSoftInput(binding.etSearch, InputMethodManager.SHOW_IMPLICIT)
                     }
                 })
                 start()
@@ -278,12 +285,14 @@ class FileBrowserXmlFragment : Fragment() {
         entries: List<BrowserEntryUiItem>,
         restoreScroll: Boolean,
         transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE,
-        forceAppearAnimation: Boolean = false
+        forceAppearAnimation: Boolean = false,
+        showFileIconChipBackground: Boolean = true
     ) {
         if (_binding == null) return
         hideStorageLocations()
         saveCurrentScrollPosition()
         currentPathKey = pathKey
+        adapter.showFileIconChipBackground = showFileIconChipBackground
 
         val internalRoot = Environment.getExternalStorageDirectory().absolutePath
         val isInternal = pathKey.startsWith(internalRoot)
@@ -329,6 +338,20 @@ class FileBrowserXmlFragment : Fragment() {
         } else {
             submitListBlock()
         }
+    }
+
+    fun updateFolderSummaries(summaries: Map<String, String>) {
+        if (_binding == null || summaries.isEmpty()) return
+        val current = adapter.currentList
+        val updated = current.map { item ->
+            val summary = summaries[item.key]
+            if (summary != null && item.kind == BrowserEntryKind.DIRECTORY) {
+                item.copy(subtitle = summary)
+            } else {
+                item
+            }
+        }
+        adapter.submitList(updated)
     }
 
     private fun animateDirectoryTransition(rv: View, direction: BrowserTransitionDirection) {

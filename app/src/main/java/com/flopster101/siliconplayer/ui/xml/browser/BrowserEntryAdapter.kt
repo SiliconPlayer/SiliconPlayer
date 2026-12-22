@@ -1,10 +1,12 @@
 package com.flopster101.siliconplayer.ui.xml.browser
 
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
@@ -13,12 +15,14 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.ItemBrowserEntryBinding
+import com.flopster101.siliconplayer.isSupportedPlaylistFileName
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.google.android.material.color.MaterialColors
 
 enum class BrowserEntryKind {
-    PARENT_DIRECTORY, DIRECTORY, ARCHIVE, SMB_SHARE, HTTP_SOURCE, AUDIO, GAME, TRACKED, UNSUPPORTED
+    PARENT_DIRECTORY, DIRECTORY, ARCHIVE, SMB_SHARE, HTTP_SOURCE,
+    AUDIO, GAME, TRACKED, PREVIEW_TEXT, PREVIEW_IMAGE, UNSUPPORTED
 }
 
 data class BrowserEntryUiItem(
@@ -47,6 +51,8 @@ class BrowserEntryAdapter(
         fun onSelect(item: BrowserEntryUiItem)
         fun onDelete(item: BrowserEntryUiItem)
     }
+
+    var showFileIconChipBackground: Boolean = true
 
     private var animationEpoch: Int = 0
     private var animatedEpoch: Int = -1
@@ -123,22 +129,42 @@ class BrowserEntryAdapter(
 
             val isPrimaryChip = item.kind == BrowserEntryKind.PARENT_DIRECTORY ||
                 item.kind == BrowserEntryKind.DIRECTORY ||
+                item.kind == BrowserEntryKind.ARCHIVE ||
                 item.kind == BrowserEntryKind.SMB_SHARE ||
                 item.kind == BrowserEntryKind.HTTP_SOURCE
-            val chipBgAttr = if (isPrimaryChip) {
-                com.google.android.material.R.attr.colorPrimaryContainer
-            } else {
-                com.google.android.material.R.attr.colorSurfaceContainerHighest
+            val showChip = isPrimaryChip || showFileIconChipBackground
+            val chipBgColor = when {
+                isPrimaryChip -> MaterialColors.getColor(
+                    ctx,
+                    com.google.android.material.R.attr.colorPrimaryContainer,
+                    0
+                )
+                showChip -> MaterialColors.getColor(
+                    ctx,
+                    com.google.android.material.R.attr.colorSecondaryContainer,
+                    0
+                )
+                else -> Color.TRANSPARENT
             }
-            val iconTintAttr = if (isPrimaryChip) {
-                com.google.android.material.R.attr.colorOnPrimaryContainer
-            } else {
-                com.google.android.material.R.attr.colorOnSurfaceVariant
+            val iconTintColor = when {
+                isPrimaryChip -> MaterialColors.getColor(
+                    ctx,
+                    com.google.android.material.R.attr.colorOnPrimaryContainer,
+                    0
+                )
+                showChip -> MaterialColors.getColor(
+                    ctx,
+                    com.google.android.material.R.attr.colorOnSecondaryContainer,
+                    0
+                )
+                else -> MaterialColors.getColor(ctx, androidx.appcompat.R.attr.colorPrimary, 0)
             }
-            binding.iconChipContainer.setCardBackgroundColor(MaterialColors.getColor(ctx, chipBgAttr, 0))
+            val density = ctx.resources.displayMetrics.density
+            binding.iconChipContainer.radius = (if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) 14f else 11f) * density
+            binding.iconChipContainer.setCardBackgroundColor(chipBgColor)
             ImageViewCompat.setImageTintList(
                 binding.ivEntryIcon,
-                ColorStateList.valueOf(MaterialColors.getColor(ctx, iconTintAttr, 0))
+                ColorStateList.valueOf(iconTintColor)
             )
 
             binding.ivEntryIcon.setImageResource(
@@ -150,6 +176,8 @@ class BrowserEntryAdapter(
                     BrowserEntryKind.HTTP_SOURCE -> R.drawable.ic_public
                     BrowserEntryKind.GAME -> R.drawable.ic_file_game
                     BrowserEntryKind.TRACKED -> R.drawable.ic_file_tracked
+                    BrowserEntryKind.PREVIEW_TEXT -> R.drawable.ic_description
+                    BrowserEntryKind.PREVIEW_IMAGE -> R.drawable.ic_photo
                     BrowserEntryKind.UNSUPPORTED -> R.drawable.ic_file_unsupported
                     BrowserEntryKind.AUDIO -> R.drawable.ic_file_audio
                 }
@@ -159,6 +187,14 @@ class BrowserEntryAdapter(
             binding.btnEntryOverflow.isVisible = showOverflow
             binding.btnEntryOverflow.setImageResource(
                 if (isNetworkSourceList) R.drawable.ic_more_vert else R.drawable.ic_more_horiz
+            )
+            val overflowColor = ColorUtils.setAlphaComponent(
+                MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0),
+                (255 * 0.65f).toInt()
+            )
+            ImageViewCompat.setImageTintList(
+                binding.btnEntryOverflow,
+                ColorStateList.valueOf(overflowColor)
             )
 
             binding.browserEntryRow.setOnClickListener { callbacks.onOpenOrPlay(item) }
@@ -191,47 +227,57 @@ class BrowserEntryAdapter(
                 item.kind == BrowserEntryKind.SMB_SHARE ||
                 item.kind == BrowserEntryKind.HTTP_SOURCE
             val isFile = !isContainer
+            val isUnsupported = item.kind == BrowserEntryKind.UNSUPPORTED
+            val isPlayableAudio = item.kind == BrowserEntryKind.AUDIO ||
+                item.kind == BrowserEntryKind.GAME ||
+                item.kind == BrowserEntryKind.TRACKED
+            val isPlaylistPreview = item.kind == BrowserEntryKind.PREVIEW_TEXT &&
+                isSupportedPlaylistFileName(item.title)
 
             val entries = buildList<SiliconPopupMenu.Entry> {
                 val primaryLabel = when {
                     !isFile -> "Open"
-                    item.kind == BrowserEntryKind.UNSUPPORTED -> "Play with\u2026"
+                    isUnsupported -> "Play with..."
                     else -> "Play"
                 }
-                val primaryIcon = if (isFile) R.drawable.ic_play_arrow else R.drawable.ic_folder
+                val primaryIcon = when {
+                    !isFile -> R.drawable.ic_folder_open
+                    isUnsupported -> R.drawable.ic_tune
+                    else -> R.drawable.ic_play_arrow
+                }
                 add(SiliconPopupMenu.Entry.Action(primaryLabel, iconRes = primaryIcon) {
                     callbacks.onOpenOrPlay(item)
                 })
 
-                if (isFile && item.kind != BrowserEntryKind.UNSUPPORTED) {
-                    add(SiliconPopupMenu.Entry.Action("Play with\u2026", iconRes = R.drawable.ic_tune) {
+                if (isFile && !isUnsupported && (isPlayableAudio || isPlaylistPreview)) {
+                    add(SiliconPopupMenu.Entry.Action("Play with...", iconRes = R.drawable.ic_tune) {
                         callbacks.onPlayWith(item)
                     })
                 }
-                if (isFile) {
-                    add(SiliconPopupMenu.Entry.Action("Add to playlist…", iconRes = R.drawable.ic_playlist_add) {
+                if (isPlayableAudio) {
+                    add(SiliconPopupMenu.Entry.Action("Add to playlist...", iconRes = R.drawable.ic_playlist_add) {
                         callbacks.onAddToPlaylist(item)
                     })
                 }
-                if (isFile && !item.isRemote) {
+                if (isPlayableAudio && !item.isRemote) {
                     add(SiliconPopupMenu.Entry.Action("Export audio", iconRes = R.drawable.ic_file_download) {
                         callbacks.onExportAudio(item)
                     })
                 }
-                if (isFile) {
+                if (isPlayableAudio) {
                     val favLabel = if (item.isFavorite) "Remove from favorites" else "Add to favorites"
                     val favIcon = if (item.isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
                     add(SiliconPopupMenu.Entry.Action(favLabel, iconRes = favIcon, tintIconPrimary = true) {
                         callbacks.onToggleFavorite(item)
                     })
                 }
-                add(SiliconPopupMenu.Entry.Action(if (isContainer) "Pin folder to home" else "Pin file to home", iconRes = R.drawable.ic_push_pin) {
+                add(SiliconPopupMenu.Entry.Action(if (isContainer) "Pin folder to home" else "Pin file to home", iconRes = R.drawable.ic_home) {
                     callbacks.onPinHome(item)
                 })
                 add(SiliconPopupMenu.Entry.Action("Details", iconRes = R.drawable.ic_info) {
                     callbacks.onDetails(item)
                 })
-                add(SiliconPopupMenu.Entry.Action("Select", iconRes = R.drawable.ic_check) {
+                add(SiliconPopupMenu.Entry.Action("Select", iconRes = R.drawable.ic_check_circle) {
                     callbacks.onSelect(item)
                 })
 
