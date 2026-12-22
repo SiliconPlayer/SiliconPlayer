@@ -1031,6 +1031,11 @@ class MainXmlShellHost(
         browserLoadingDirPath = archiveFile.absolutePath
         val parentDir = currentBrowserDir
         val cacheDir = activity.cacheDir
+        val showParentEntry = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(
+                AppPreferenceKeys.BROWSER_SHOW_PARENT_DIRECTORY_ENTRY,
+                AppDefaults.Browser.showParentDirectoryEntry
+            )
         fragment.beginDirectoryLoad(
             pathKey = archiveFile.absolutePath,
             title = archiveFile.name,
@@ -1040,7 +1045,8 @@ class MainXmlShellHost(
             displayPath = archiveFile.absolutePath,
             storageLabelOverride = archiveStorageLabel(archiveFile),
             pathIconRes = R.drawable.ic_folder_zip,
-            transition = BrowserTransitionDirection.FORWARD
+            transition = BrowserTransitionDirection.FORWARD,
+            showParentEntry = showParentEntry
         )
         ioExecutor.execute {
             val mountDir = runCatching { ensureArchiveMounted(cacheDir, archiveFile) }.getOrNull()
@@ -1107,6 +1113,11 @@ class MainXmlShellHost(
         val cacheDir = activity.cacheDir
         val archiveMountForLoad = archiveMount
         val displayInfo = browserDisplayInfo(dir)
+        val showParentEntry = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(
+                AppPreferenceKeys.BROWSER_SHOW_PARENT_DIRECTORY_ENTRY,
+                AppDefaults.Browser.showParentDirectoryEntry
+            )
         fragment.beginDirectoryLoad(
             pathKey = dir.absolutePath,
             title = displayInfo.title,
@@ -1116,7 +1127,8 @@ class MainXmlShellHost(
             displayPath = displayInfo.displayPath,
             storageLabelOverride = displayInfo.storageLabelOverride,
             pathIconRes = displayInfo.pathIconRes,
-            transition = transition
+            transition = transition,
+            showParentEntry = showParentEntry
         )
 
         ioExecutor.execute {

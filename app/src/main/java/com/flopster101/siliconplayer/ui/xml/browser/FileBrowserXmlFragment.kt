@@ -82,6 +82,7 @@ class FileBrowserXmlFragment : Fragment() {
     private var pendingExportFiles: List<File> = emptyList()
     private var paneTransitionOverlay: ImageView? = null
     private var paneTransitionAnimator: AnimatorSet? = null
+    private var isShowingSkeleton: Boolean = false
 
     private val exportTreeLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -482,7 +483,6 @@ class FileBrowserXmlFragment : Fragment() {
         binding.breadcrumbScroll.isVisible = false
         binding.storageLocationsView.isVisible = true
         binding.swipeRefresh.isVisible = false
-        binding.loadingView.isVisible = false
         binding.emptyView.isVisible = false
         binding.errorView.isVisible = false
         animatePaneChange(
@@ -507,7 +507,6 @@ class FileBrowserXmlFragment : Fragment() {
         val b = _binding ?: return null
         return when {
             b.storageLocationsView.isVisible -> b.storageLocationsView
-            b.loadingView.isVisible -> b.loadingView
             b.errorView.isVisible -> b.errorView
             b.emptyView.isVisible -> b.emptyView
             b.swipeRefresh.isVisible -> b.swipeRefresh
@@ -796,16 +795,13 @@ class FileBrowserXmlFragment : Fragment() {
         displayPath: String = pathKey,
         storageLabelOverride: String? = null,
         pathIconRes: Int? = null,
-        transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE
+        transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE,
+        showParentEntry: Boolean = true
     ) {
         if (_binding == null) return
         val oldPaneView = visiblePaneView()
         val oldWasStorageLocations = isShowingStorageLocations
-        val oldSnapshot = if (showLoadingView && oldPaneView !== binding.loadingView) {
-            capturePaneSnapshot(oldPaneView)
-        } else {
-            null
-        }
+        val oldSnapshot = if (showLoadingView) capturePaneSnapshot(oldPaneView) else null
         if (!showLoadingView) clearPaneTransition()
         hideStorageLocations()
         if (exitSelection) exitSelectionMode()
@@ -813,29 +809,47 @@ class FileBrowserXmlFragment : Fragment() {
         currentPathKey = pathKey
         updatePathHeader(pathKey, title, displayPath, storageLabelOverride, pathIconRes)
         renderBreadcrumbs(breadcrumbs)
-        adapter.submitList(null)
-        binding.rvBrowserEntries.visibility = View.GONE
-        binding.emptyView.visibility = View.GONE
-        binding.errorView.visibility = View.GONE
-        binding.loadingView.visibility = if (showLoadingView) View.VISIBLE else View.GONE
         if (showLoadingView) {
-            binding.tvLoadingTitle.text = "Loading directory…"
+            isShowingSkeleton = true
+            binding.emptyView.isVisible = false
+            binding.errorView.isVisible = false
+            binding.swipeRefresh.isVisible = true
             binding.swipeRefresh.isRefreshing = false
-            if (oldPaneView === binding.loadingView) {
-                clearPaneTransition()
-            } else {
-                val direction = when {
-                    transition != BrowserTransitionDirection.NONE -> transition
-                    oldWasStorageLocations -> BrowserTransitionDirection.FORWARD
-                    else -> BrowserTransitionDirection.NONE
+            binding.rvBrowserEntries.visibility = View.VISIBLE
+            val skeletonEntries = buildList {
+                if (showParentEntry) {
+                    val parent = File(pathKey).parentFile
+                    add(
+                        BrowserEntryUiItem(
+                            key = parent?.absolutePath ?: pathKey,
+                            title = "..",
+                            subtitle = "Parent directory",
+                            kind = BrowserEntryKind.PARENT_DIRECTORY
+                        )
+                    )
                 }
-                animatePaneChange(
-                    oldSnapshot = oldSnapshot,
-                    incoming = binding.loadingView,
-                    direction = direction,
-                    loadingTransition = direction == BrowserTransitionDirection.NONE
-                )
+                repeat(SKELETON_ROW_COUNT) { index ->
+                    add(
+                        BrowserEntryUiItem(
+                            key = "skeleton-$index",
+                            title = "",
+                            subtitle = "",
+                            kind = BrowserEntryKind.SKELETON
+                        )
+                    )
+                }
             }
+            adapter.submitList(skeletonEntries)
+            val direction = when {
+                transition != BrowserTransitionDirection.NONE -> transition
+                oldWasStorageLocations -> BrowserTransitionDirection.FORWARD
+                else -> BrowserTransitionDirection.NONE
+            }
+            animatePaneChange(
+                oldSnapshot = oldSnapshot,
+                incoming = binding.swipeRefresh,
+                direction = direction
+            )
         }
     }
 
@@ -880,7 +894,10 @@ class FileBrowserXmlFragment : Fragment() {
         updatePathHeader(pathKey, title, displayPath, storageLabelOverride, pathIconRes)
         renderBreadcrumbs(breadcrumbs)
 
-        val shouldAnimateRows = transition != BrowserTransitionDirection.NONE || forceAppearAnimation
+        val wasSkeleton = isShowingSkeleton
+        val shouldAnimateRows = transition != BrowserTransitionDirection.NONE ||
+            forceAppearAnimation ||
+            wasSkeleton
         if (shouldAnimateRows) {
             adapter.triggerEntryAppearAnimation()
         }
@@ -889,12 +906,7 @@ class FileBrowserXmlFragment : Fragment() {
             val b = _binding ?: return
             val rv = b.rvBrowserEntries
             if (currentPathKey != pathKey) return
-            val oldLoadingSnapshot = if (b.loadingView.isVisible) {
-                capturePaneSnapshot(b.loadingView)
-            } else {
-                null
-            }
-            b.loadingView.visibility = View.GONE
+            isShowingSkeleton = false
             b.errorView.visibility = View.GONE
             b.swipeRefresh.isRefreshing = false
             val isEmpty = entries.isEmpty()
@@ -912,20 +924,13 @@ class FileBrowserXmlFragment : Fragment() {
             if (forceAppearAnimation) {
                 adapter.notifyDataSetChanged()
             }
-            val incoming: View = if (isEmpty) b.emptyView else b.swipeRefresh
-            if (oldLoadingSnapshot != null) {
-                animatePaneChange(
-                    oldSnapshot = oldLoadingSnapshot,
-                    incoming = incoming,
-                    direction = transition,
-                    loadingTransition = transition == BrowserTransitionDirection.NONE
-                )
-            } else if (transition != BrowserTransitionDirection.NONE) {
-                animatePaneChange(
-                    oldSnapshot = null,
-                    incoming = incoming,
-                    direction = transition
-                )
+            if (isEmpty && wasSkeleton) {
+                b.emptyView.alpha = 0f
+                b.emptyView.animate()
+                    .alpha(1f)
+                    .setDuration(180L)
+                    .setInterpolator(interpolator)
+                    .start()
             }
         }
 
@@ -956,16 +961,9 @@ class FileBrowserXmlFragment : Fragment() {
         adapter.submitList(updated)
     }
 
-    fun showLoading(label: String = "Loading directory…") {
-        binding.tvLoadingTitle.text = label
-        binding.loadingView.visibility = View.VISIBLE
-        binding.emptyView.visibility = View.GONE
-        binding.errorView.visibility = View.GONE
-    }
-
     fun showError(message: String) {
         binding.swipeRefresh.isRefreshing = false
-        binding.loadingView.visibility = View.GONE
+        isShowingSkeleton = false
         binding.emptyView.visibility = View.GONE
         binding.rvBrowserEntries.visibility = View.GONE
         binding.tvErrorMessage.text = message
@@ -1011,4 +1009,8 @@ class FileBrowserXmlFragment : Fragment() {
         super.onDestroyView()
         _binding = null
     }
+    private companion object {
+        const val SKELETON_ROW_COUNT = 8
+    }
+
 }

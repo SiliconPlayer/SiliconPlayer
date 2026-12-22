@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.ItemBrowserEntryBinding
+import com.flopster101.siliconplayer.databinding.ItemBrowserSkeletonBinding
 import com.flopster101.siliconplayer.databinding.ItemBrowserSearchEmptyBinding
 import com.flopster101.siliconplayer.isSupportedPlaylistFileName
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
@@ -25,7 +26,7 @@ import com.google.android.material.color.MaterialColors
 
 enum class BrowserEntryKind {
     PARENT_DIRECTORY, DIRECTORY, ARCHIVE, SMB_SHARE, HTTP_SOURCE,
-    AUDIO, GAME, TRACKED, PREVIEW_TEXT, PREVIEW_IMAGE, UNSUPPORTED, SEARCH_EMPTY
+    AUDIO, GAME, TRACKED, PREVIEW_TEXT, PREVIEW_IMAGE, UNSUPPORTED, SEARCH_EMPTY, SKELETON
 }
 
 data class BrowserEntryUiItem(
@@ -80,20 +81,27 @@ class BrowserEntryAdapter(
         lastAnimatedPosition = -1
     }
 
-    override fun getItemViewType(position: Int): Int =
-        if (getItem(position).kind == BrowserEntryKind.SEARCH_EMPTY) VIEW_TYPE_SEARCH_EMPTY else VIEW_TYPE_ENTRY
+    override fun getItemViewType(position: Int): Int = when (getItem(position).kind) {
+        BrowserEntryKind.SEARCH_EMPTY -> VIEW_TYPE_SEARCH_EMPTY
+        BrowserEntryKind.SKELETON -> VIEW_TYPE_SKELETON
+        else -> VIEW_TYPE_ENTRY
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == VIEW_TYPE_SEARCH_EMPTY) {
-            SearchEmptyVH(ItemBrowserSearchEmptyBinding.inflate(inflater, parent, false))
-        } else {
-            EntryVH(ItemBrowserEntryBinding.inflate(inflater, parent, false))
+        return when (viewType) {
+            VIEW_TYPE_SEARCH_EMPTY -> SearchEmptyVH(ItemBrowserSearchEmptyBinding.inflate(inflater, parent, false))
+            VIEW_TYPE_SKELETON -> SkeletonVH(ItemBrowserSkeletonBinding.inflate(inflater, parent, false))
+            else -> EntryVH(ItemBrowserEntryBinding.inflate(inflater, parent, false))
         }
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val item = getItem(position)
+        if (holder is SkeletonVH) {
+            holder.bind(position)
+            return
+        }
         if (holder is SearchEmptyVH) {
             holder.bind(item)
         } else if (holder is EntryVH) {
@@ -114,6 +122,14 @@ class BrowserEntryAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(item: BrowserEntryUiItem) {
             binding.tvSearchEmptyMessage.text = item.subtitle
+        }
+    }
+
+    private class SkeletonVH(
+        private val binding: ItemBrowserSkeletonBinding
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(position: Int) {
+            binding.root.rowIndex = position
         }
     }
 
@@ -229,7 +245,8 @@ class BrowserEntryAdapter(
                     BrowserEntryKind.PREVIEW_IMAGE -> R.drawable.ic_photo
                     BrowserEntryKind.UNSUPPORTED -> R.drawable.ic_file_unsupported
                     BrowserEntryKind.AUDIO -> R.drawable.ic_file_audio
-                    BrowserEntryKind.SEARCH_EMPTY -> R.drawable.ic_folder
+                    BrowserEntryKind.SEARCH_EMPTY,
+                    BrowserEntryKind.SKELETON -> R.drawable.ic_folder
                 }
             )
 
@@ -423,6 +440,7 @@ class BrowserEntryAdapter(
     private companion object ViewTypes {
         const val VIEW_TYPE_ENTRY = 0
         const val VIEW_TYPE_SEARCH_EMPTY = 1
+        const val VIEW_TYPE_SKELETON = 2
     }
 
     private object DiffCallback : DiffUtil.ItemCallback<BrowserEntryUiItem>() {
