@@ -2,37 +2,36 @@ package com.flopster101.siliconplayer.ui.xml.library
 
 import android.content.Context
 import android.graphics.Color
-import android.text.InputType
-import android.view.Gravity
-import android.view.View
+import android.view.LayoutInflater
 import android.view.ViewGroup
-import android.widget.CheckBox
-import android.widget.EditText
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
-import com.flopster101.siliconplayer.BrowserNameSortMode
-import com.flopster101.siliconplayer.NetworkNode
-import com.flopster101.siliconplayer.NetworkNodeType
+import com.flopster101.siliconplayer.DecoderArtworkHint
 import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.NetworkNodeType
 import com.flopster101.siliconplayer.PlaylistTrackEntry
 import com.flopster101.siliconplayer.R
-import com.flopster101.siliconplayer.data.FileItem
-import com.flopster101.siliconplayer.data.FileRepository
+import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
+import com.flopster101.siliconplayer.databinding.DialogAddDirectUrlBinding
+import com.flopster101.siliconplayer.databinding.ItemSourceOptionRowBinding
+import com.flopster101.siliconplayer.databinding.SheetAddTracksSourceBinding
 import com.flopster101.siliconplayer.effectiveTitle
-import com.flopster101.siliconplayer.formatByteCount
+import com.flopster101.siliconplayer.fileMatchesSupportedExtensions
 import com.flopster101.siliconplayer.inferredDisplayTitleForName
 import com.flopster101.siliconplayer.platform.corePreferences
 import com.flopster101.siliconplayer.readNetworkNodes
+import com.flopster101.siliconplayer.resolveDecoderArtworkHintForFileName
 import com.flopster101.siliconplayer.resolveNetworkNodeDisplayTitle
 import com.flopster101.siliconplayer.resolveNetworkNodeOpenInput
+import com.flopster101.siliconplayer.library.LibraryTrackEntity
+import com.flopster101.siliconplayer.ui.xml.dialogs.LibraryTrackPickerXmlSheet
+import com.flopster101.siliconplayer.ui.xml.dialogs.NetworkSourcePickRow
+import com.flopster101.siliconplayer.ui.xml.dialogs.NetworkSourcePickerXmlSheet
+import com.flopster101.siliconplayer.ui.xml.dialogs.StorageFilePickerXmlSheet
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
@@ -50,74 +49,145 @@ internal object LibraryAddTracksXmlDialogs {
         onDirectUrl: () -> Unit,
         onAddCurrentTrack: () -> Unit
     ) {
-        val currentDesc = currentTrack?.let { entry ->
-            val artist = entry.artist?.takeIf { it.isNotBlank() }
-            if (artist != null) "${entry.effectiveTitle} • $artist" else entry.effectiveTitle
-        } ?: "No track currently playing or queued"
-        val labels = arrayOf(
-            "Library — Search indexed tracks, albums, and artists",
-            "Files & Storage — Browse local device storage",
-            "Network & SMB — Browse saved network shares and streams",
-            "Direct URL — Stream or audio link from the web",
-            "Currently playing — $currentDesc"
-        )
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Add tracks — $playlistTitle")
-            .setItems(labels) { _, which ->
-                when (which) {
-                    0 -> onLibrary()
-                    1 -> onStorage()
-                    2 -> onNetwork()
-                    3 -> onDirectUrl()
-                    4 -> if (currentTrack != null) {
-                        onAddCurrentTrack()
-                    } else {
-                        Toast.makeText(context, "No track currently playing or queued", Toast.LENGTH_SHORT).show()
-                    }
-                }
+        val binding = SheetAddTracksSourceBinding.inflate(LayoutInflater.from(context))
+        binding.tvAddSourceSubtitle.text = "Add into $playlistTitle"
+        val sheet = BottomSheetDialog(context)
+
+        val currentDescription = if (currentTrack != null) {
+            val artist = currentTrack.artist?.takeIf { it.isNotBlank() }
+            if (artist != null) "$artist • ${currentTrack.effectiveTitle}" else currentTrack.effectiveTitle
+        } else {
+            "No track currently playing or queued"
+        }
+        val currentIcon = if (currentTrack == null) {
+            R.drawable.ic_music_note
+        } else {
+            val name = currentTrack.source.substringBefore('?').substringAfterLast('/')
+            val hint = runCatching {
+                resolveDecoderArtworkHintForFileName(name, buildDecoderExtensionArtworkHintMap())
+            }.getOrNull()
+            when (hint) {
+                DecoderArtworkHint.TrackedFile -> R.drawable.ic_file_tracked
+                DecoderArtworkHint.GameFile -> R.drawable.ic_file_game
+                else -> R.drawable.ic_file_audio
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+
+        data class Option(
+            val iconRes: Int,
+            val title: String,
+            val description: String,
+            val enabled: Boolean = true,
+            val action: () -> Unit
+        )
+        val options = listOf(
+            Option(
+                iconRes = R.drawable.ic_library_music,
+                title = "Library",
+                description = "Search indexed tracks, albums, and artists",
+                action = onLibrary
+            ),
+            Option(
+                iconRes = R.drawable.ic_folder,
+                title = "Files & Storage",
+                description = "Browse local device storage",
+                action = onStorage
+            ),
+            Option(
+                iconRes = R.drawable.ic_public,
+                title = "Network & SMB",
+                description = "Browse network shares and SMB servers",
+                action = onNetwork
+            ),
+            Option(
+                iconRes = R.drawable.ic_link,
+                title = "Direct URL",
+                description = "Stream or audio link from the web",
+                action = onDirectUrl
+            ),
+            Option(
+                iconRes = currentIcon,
+                title = "Currently playing",
+                description = currentDescription,
+                enabled = currentTrack != null,
+                action = onAddCurrentTrack
+            )
+        )
+
+        val density = context.resources.displayMetrics.density
+        val primary = MaterialColors.getColor(binding.root, androidx.appcompat.R.attr.colorPrimary)
+        val onSurface = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnSurface)
+        val onSurfaceVariant = MaterialColors.getColor(
+            binding.root,
+            com.google.android.material.R.attr.colorOnSurfaceVariant
+        )
+        val primaryAlpha = Color.argb(
+            if (currentTrack != null) 255 else 97,
+            Color.red(primary),
+            Color.green(primary),
+            Color.blue(primary)
+        )
+        val enabledAlpha = if (currentTrack != null) 1f else 0.38f
+        options.forEachIndexed { index, option ->
+            val row = ItemSourceOptionRowBinding.inflate(
+                LayoutInflater.from(context),
+                binding.sourceOptionsContainer,
+                false
+            )
+            row.tvSourceTitle.text = option.title
+            row.tvSourceDescription.text = option.description
+            row.ivSourceIcon.setImageResource(option.iconRes)
+            row.ivSourceIcon.setColorFilter(
+                if (option.enabled) primary else primaryAlpha
+            )
+            row.tvSourceTitle.setTextColor(if (option.enabled) onSurface else withAlpha(onSurface, 0.38f))
+            row.tvSourceDescription.setTextColor(
+                if (option.enabled) onSurfaceVariant else withAlpha(onSurfaceVariant, 0.38f)
+            )
+            row.sourceIconCard.alpha = if (option.enabled) 1f else 0.5f
+            row.root.isEnabled = option.enabled
+            row.root.alpha = if (option.enabled) 1f else 1f
+            row.root.setOnClickListener {
+                if (!option.enabled) return@setOnClickListener
+                sheet.dismiss()
+                option.action()
+            }
+            val lp = row.root.layoutParams as? ViewGroup.MarginLayoutParams
+            if (lp != null && index != options.lastIndex) lp.bottomMargin = (8 * density).toInt()
+            binding.sourceOptionsContainer.addView(row.root)
+        }
+
+        binding.btnAddSourceClose.setOnClickListener { sheet.dismiss() }
+        sheet.setContentView(binding.root)
+        sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        sheet.behavior.skipCollapsed = true
+        sheet.show()
+    }
+
+    private fun withAlpha(color: Int, alpha: Float): Int {
+        val a = (Color.alpha(color) * alpha).toInt().coerceIn(0, 255)
+        return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
 
     fun showDirectUrlEditor(
         context: Context,
         onConfirm: (url: String, title: String?, artist: String?) -> Unit
     ) {
-        val density = context.resources.displayMetrics.density
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((24 * density).toInt(), (8 * density).toInt(), (24 * density).toInt(), 0)
-        }
-        fun addField(hint: String, inputType: Int = InputType.TYPE_CLASS_TEXT): EditText {
-            val edit = EditText(context).apply {
-                this.hint = hint
-                this.inputType = inputType
-                isSingleLine = true
-            }
-            container.addView(edit, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (8 * density).toInt() })
-            return edit
-        }
-        val urlField = addField("Stream or Audio URL", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        val titleField = addField("Title (optional)")
-        val artistField = addField("Artist (optional)")
+        val binding = DialogAddDirectUrlBinding.inflate(LayoutInflater.from(context))
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle("Add direct URL")
-            .setView(container)
+            .setView(binding.root)
             .setPositiveButton("Add", null)
             .setNegativeButton("Cancel", null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val url = urlField.text?.toString()?.trim().orEmpty()
+                val url = binding.etDirectUrl.text?.toString()?.trim().orEmpty()
                 if (url.isEmpty()) {
-                    Toast.makeText(context, "URL cannot be empty", Toast.LENGTH_SHORT).show()
+                    binding.tilDirectUrl.error = "URL cannot be empty"
                 } else {
-                    val title = titleField.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
-                    val artist = artistField.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
+                    val title = binding.etDirectTitle.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
+                    val artist = binding.etDirectArtist.text?.toString()?.trim().takeUnless { it.isNullOrEmpty() }
                     dialog.dismiss()
                     onConfirm(url, title, artist)
                 }
@@ -130,95 +200,28 @@ internal object LibraryAddTracksXmlDialogs {
         context: Context,
         onConfirmFiles: (List<File>) -> Unit
     ) {
-        val density = context.resources.displayMetrics.density
-        val prefs = context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val supportedExtensions = runCatching { NativeBridge.getSupportedExtensions().toSet() }.getOrDefault(emptySet())
-        val repository = FileRepository(
-            supportedExtensions = supportedExtensions,
-            prefs = prefs,
-            sortArchivesBeforeFiles = true,
-            nameSortMode = BrowserNameSortMode.Natural
+        StorageFilePickerXmlSheet.show(
+            context = context,
+            title = "Add from Storage",
+            singleSelect = false,
+            fileFilter = { fileMatchesSupportedExtensions(it, supportedExtensions) },
+            fileIcon = R.drawable.ic_music_note,
+            emptyText = "No folders or supported audio files",
+            onConfirmFiles = onConfirmFiles
         )
-        val root = File(android.os.Environment.getExternalStorageDirectory().absolutePath)
-        var currentDir = root
-        val selectedFiles = LinkedHashMap<String, File>()
+    }
 
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), 0)
-        }
-        val pathView = TextView(context).apply {
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
-            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-        }
-        container.addView(pathView)
-        val recycler = RecyclerView(context).apply {
-            layoutManager = LinearLayoutManager(context)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (380 * density).toInt()
-            )
-        }
-        container.addView(recycler)
-
-        val adapter = StorageAdapter(density)
-        recycler.adapter = adapter
-        fun reload() {
-            pathView.text = currentDir.absolutePath
-            val items = runCatching { repository.getFiles(currentDir) }.getOrDefault(emptyList())
-                .filter { it.kind == FileItem.Kind.Directory || it.kind == FileItem.Kind.AudioFile }
-            val rows: List<StorageRow> = buildList {
-                if (currentDir.absolutePath != root.absolutePath) {
-                    val parent = currentDir.parentFile
-                    if (parent != null) add(StorageRow(FileItem(parent, "..", true, 0L), isParent = true, isSelected = false))
-                }
-                items.forEach { item ->
-                    add(StorageRow(item, isParent = false, isSelected = selectedFiles.containsKey(item.file.absolutePath)))
-                }
-            }
-            adapter.rows = rows
-        }
-        adapter.onRowClick = { row ->
-            if (row.isParent) {
-                currentDir.parentFile?.let { currentDir = it; reload() }
-            } else if (row.item.isDirectory) {
-                currentDir = row.item.file
-                reload()
-            } else {
-                val path = row.item.file.absolutePath
-                if (selectedFiles.containsKey(path)) selectedFiles.remove(path) else selectedFiles[path] = row.item.file
-                reload()
-            }
-        }
-        reload()
-
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Add from Storage")
-            .setView(container)
-            .setPositiveButton("Add (0)", null)
-            .setNegativeButton("Cancel", null)
-            .create()
-        dialog.setOnShowListener {
-            val addButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            fun updateButton() {
-                addButton.isEnabled = selectedFiles.isNotEmpty()
-                addButton.text = if (selectedFiles.isEmpty()) "Add" else "Add (${selectedFiles.size})"
-            }
-            updateButton()
-            val originalClick = adapter.onRowClick
-            adapter.onRowClick = { row ->
-                originalClick(row)
-                updateButton()
-            }
-            addButton.setOnClickListener {
-                val files = selectedFiles.values.toList()
-                dialog.dismiss()
-                onConfirmFiles(files)
-            }
-        }
-        dialog.show()
+    fun showLibraryPicker(
+        context: Context,
+        tracks: List<LibraryTrackEntity>,
+        onConfirm: (List<LibraryTrackEntity>) -> Unit
+    ) {
+        LibraryTrackPickerXmlSheet.show(
+            context = context,
+            tracks = tracks,
+            onConfirm = onConfirm
+        )
     }
 
     fun showNetworkPicker(
@@ -229,26 +232,21 @@ internal object LibraryAddTracksXmlDialogs {
         val nodes = runCatching { readNetworkNodes(prefs) }
             .getOrDefault(emptyList())
             .filter { it.type == NetworkNodeType.RemoteSource }
-        if (nodes.isEmpty()) {
-            MaterialAlertDialogBuilder(context)
-                .setTitle("Add from Network")
-                .setMessage("No saved network sources. Add an SMB server or stream in the Network tab first.")
-                .setPositiveButton("OK", null)
-                .show()
-            return
-        }
-        val labels = nodes.map { node ->
+        val rows = nodes.map { node ->
             val source = resolveNetworkNodeOpenInput(node)?.takeIf { it.isNotBlank() }
                 ?: node.source?.takeIf { it.isNotBlank() }
                 ?: "No URL configured"
-            "${resolveNetworkNodeDisplayTitle(node)}\n$source"
-        }.toTypedArray()
-        val selected = BooleanArray(nodes.size)
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Add from Network")
-            .setMultiChoiceItems(labels, selected) { _, which, checked -> selected[which] = checked }
-            .setPositiveButton("Add") { _, _ ->
-                val entries = nodes.filterIndexed { index, _ -> selected[index] }.mapNotNull { node ->
+            NetworkSourcePickRow(
+                title = resolveNetworkNodeDisplayTitle(node),
+                subtitle = source
+            )
+        }
+        NetworkSourcePickerXmlSheet.show(
+            context = context,
+            rows = rows,
+            onConfirm = { indices ->
+                val entries = indices.mapNotNull { index ->
+                    val node = nodes.getOrNull(index) ?: return@mapNotNull null
                     val source = resolveNetworkNodeOpenInput(node)?.takeIf { it.isNotBlank() }
                         ?: node.source?.takeIf { it.isNotBlank() }
                         ?: return@mapNotNull null
@@ -264,59 +262,6 @@ internal object LibraryAddTracksXmlDialogs {
                 }
                 onConfirmEntries(entries)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-private class StorageRow(val item: FileItem, val isParent: Boolean, val isSelected: Boolean)
-private class StorageAdapter(private val density: Float) : RecyclerView.Adapter<StorageAdapter.VH>() {
-    var rows: List<StorageRow> = emptyList()
-        set(value) { field = value; notifyDataSetChanged() }
-    var onRowClick: (StorageRow) -> Unit = {}
-    inner class VH(val root: LinearLayout) : RecyclerView.ViewHolder(root) {
-        val check = CheckBox(root.context)
-        val icon = ImageView(root.context)
-        val title = TextView(root.context)
-        val subtitle = TextView(root.context)
-        init {
-            root.orientation = LinearLayout.HORIZONTAL
-            root.gravity = Gravity.CENTER_VERTICAL
-            root.setPadding((4 * density).toInt(), (8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt())
-            val iconLp = LinearLayout.LayoutParams((24 * density).toInt(), (24 * density).toInt())
-            root.addView(icon, iconLp)
-            val textColumn = LinearLayout(root.context).apply { orientation = LinearLayout.VERTICAL }
-            textColumn.addView(title)
-            textColumn.addView(subtitle)
-            root.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = (12 * density).toInt()
-            })
-            root.addView(check)
-        }
-    }
-    override fun getItemCount(): Int = rows.size
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val root = LinearLayout(parent.context)
-        root.layoutParams = RecyclerView.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        return VH(root)
     }
-    override fun onBindViewHolder(holder: VH, position: Int) {
-        val row = rows[position]
-        val item = row.item
-        holder.title.text = if (row.isParent) ".." else item.name
-        holder.subtitle.text = when {
-            row.isParent -> "Parent folder"
-            item.isDirectory -> "Folder"
-            else -> formatByteCount(item.size)
-        }
-        holder.icon.setImageResource(
-            if (item.isDirectory || row.isParent) R.drawable.ic_folder else R.drawable.ic_file_audio
-        )
-        holder.check.isVisible = !item.isDirectory && !row.isParent
-        holder.check.isChecked = row.isSelected
-        holder.root.setOnClickListener { onRowClick(row) }
-    }
-}
-
-
 }

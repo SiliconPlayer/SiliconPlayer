@@ -256,15 +256,24 @@ object SiliconPopupMenu {
         popup.width = desiredWidth
         popup.height = popupHeight
 
+        // Scale from the anchor edge so the menu visibly grows out of the
+        // button instead of expanding around its own center.
+        val anchorCenterX = anchorLoc[0] + anchor.width / 2f
+        card.pivotX = (anchorCenterX - x).coerceIn(0f, desiredWidth.toFloat())
+        card.pivotY = if (flipUp) popupHeight.toFloat() else 0f
+        val startOffset = dp(8, density).toFloat() * (if (flipUp) 1f else -1f)
         card.alpha = 0f
-        card.scaleX = 0.94f
-        card.scaleY = 0.94f
+        card.scaleX = 0.82f
+        card.scaleY = 0.82f
+        card.translationY = startOffset
         popup.showAtLocation(anchor.rootView, Gravity.NO_GRAVITY, x, y)
         card.animate()
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(150L)
+            .translationY(0f)
+            .setDuration(170L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
             .start()
         return popup
     }

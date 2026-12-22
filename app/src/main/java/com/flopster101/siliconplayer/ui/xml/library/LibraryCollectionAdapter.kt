@@ -112,7 +112,9 @@ internal sealed class LibraryListRow {
         val title: String,
         val body: String,
         val progress: String? = null,
-        val centered: Boolean = false
+        val centered: Boolean = false,
+        val plain: Boolean = false,
+        val actionLabel: String? = null
     ) : LibraryListRow()
 
     data class SearchSection(
@@ -178,7 +180,8 @@ internal class LibraryCollectionAdapter(
     private val onSortClick: ((View) -> Unit)? = null,
     private val onAlbumLayoutToggle: ((Boolean) -> Unit)? = null,
     private val onBreadcrumbClick: ((String?) -> Unit)? = null,
-    private val heroCallbacks: PlaylistHeroCallbacks? = null
+    private val heroCallbacks: PlaylistHeroCallbacks? = null,
+    private val onEmptyAction: (() -> Unit)? = null
 ) : ListAdapter<LibraryListRow, RecyclerView.ViewHolder>(Diff) {
 
     var onStartDrag: ((RecyclerView.ViewHolder) -> Boolean)? = null
@@ -207,7 +210,10 @@ internal class LibraryCollectionAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
         return when (viewType) {
-            VIEW_TYPE_EMPTY -> EmptyVH(ItemLibraryEmptyStateBinding.inflate(inflater, parent, false))
+            VIEW_TYPE_EMPTY -> EmptyVH(
+                ItemLibraryEmptyStateBinding.inflate(inflater, parent, false),
+                onEmptyAction
+            )
             VIEW_TYPE_SEARCH_SECTION -> SearchSectionVH(ItemLibrarySearchSectionBinding.inflate(inflater, parent, false))
             VIEW_TYPE_FOLDER_BREADCRUMB -> FolderBreadcrumbVH(
                 ItemLibraryFolderBreadcrumbBinding.inflate(inflater, parent, false)
@@ -257,9 +263,11 @@ internal class LibraryCollectionAdapter(
         }
     }
 
-    private class EmptyVH(private val binding: ItemLibraryEmptyStateBinding) :
-        RecyclerView.ViewHolder(binding.root) {
-        fun bind(row: LibraryListRow.Empty) = bindLibraryEmptyState(binding, row)
+    private class EmptyVH(
+        private val binding: ItemLibraryEmptyStateBinding,
+        private val onAction: (() -> Unit)?
+    ) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(row: LibraryListRow.Empty) = bindLibraryEmptyState(binding, row, onAction)
     }
 
     private class SearchSectionVH(private val binding: ItemLibrarySearchSectionBinding) :
@@ -738,15 +746,38 @@ internal class LibraryCollectionAdapter(
     }
 }
 
-internal fun bindLibraryEmptyState(binding: ItemLibraryEmptyStateBinding, row: LibraryListRow.Empty) {
+internal fun bindLibraryEmptyState(
+    binding: ItemLibraryEmptyStateBinding,
+    row: LibraryListRow.Empty,
+    onAction: (() -> Unit)? = null
+) {
     val context = binding.root.context
     val density = context.resources.displayMetrics.density
     binding.emptyTitle.text = row.title
     binding.emptyBody.text = row.body
     binding.emptyProgress.text = row.progress
     binding.emptyProgress.isVisible = row.progress != null
-    binding.root.setCardBackgroundColor(if (row.centered) android.graphics.Color.TRANSPARENT else
+    val transparent = row.centered || row.plain
+    binding.root.setCardBackgroundColor(if (transparent) android.graphics.Color.TRANSPARENT else
         MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurfaceContainer))
+    val showAction = !row.actionLabel.isNullOrBlank()
+    binding.emptyAction.isVisible = showAction
+    if (showAction) {
+        binding.emptyAction.text = row.actionLabel
+        binding.emptyAction.setOnClickListener { onAction?.invoke() }
+    } else {
+        binding.emptyAction.setOnClickListener(null)
+    }
+    if (row.plain) {
+        val padH = (6 * density).toInt()
+        val padV = (2 * density).toInt()
+        binding.emptyContent.setPadding(padH, padV, padH, padV)
+    }
+    val rootLp = binding.root.layoutParams as? ViewGroup.MarginLayoutParams
+    if (rootLp != null) {
+        rootLp.topMargin = ((if (row.plain) 0 else 10) * density).toInt()
+        binding.root.layoutParams = rootLp
+    }
     binding.emptyTitle.setTextAppearance(if (row.centered) R.style.TextAppearance_SiliconPlayer_TitleLarge
         else R.style.TextAppearance_SiliconPlayer_TitleSmall)
     binding.emptyBody.setTextAppearance(if (row.centered) R.style.TextAppearance_SiliconPlayer_BodyMedium

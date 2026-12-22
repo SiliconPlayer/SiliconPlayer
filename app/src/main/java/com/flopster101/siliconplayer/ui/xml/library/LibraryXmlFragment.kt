@@ -1,9 +1,13 @@
 package com.flopster101.siliconplayer.ui.xml.library
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -47,12 +51,17 @@ import com.flopster101.siliconplayer.moveFavoriteTrack
 import com.flopster101.siliconplayer.movePlaylistFolder
 import com.flopster101.siliconplayer.movePlaylistToFolder
 import com.flopster101.siliconplayer.moveStoredPlaylist
+import com.flopster101.siliconplayer.duplicateStoredPlaylist
 import com.flopster101.siliconplayer.getDescendantFolderIds
 import com.flopster101.siliconplayer.updateStoredPlaylistEntry
 import com.flopster101.siliconplayer.PlaylistMetadataRefresher
 import com.flopster101.siliconplayer.platform.androidArtworkCacheSupport
 import com.flopster101.siliconplayer.platform.DefaultTrackProbeSupport
 import com.flopster101.siliconplayer.platform.parsePlaylistDocumentFromUri
+import com.flopster101.siliconplayer.parsePlaylistDocument
+import com.flopster101.siliconplayer.isSupportedPlaylistFile
+import com.flopster101.siliconplayer.ui.xml.dialogs.FilePickerChoiceXmlSheet
+import com.flopster101.siliconplayer.ui.xml.dialogs.StorageFilePickerXmlSheet
 import com.flopster101.siliconplayer.ui.screens.formatPlaylistInfoDuration
 import com.flopster101.siliconplayer.databinding.ItemLibraryEmptyStateBinding
 import com.flopster101.siliconplayer.library.LibrarySyncState
@@ -70,6 +79,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.color.MaterialColors
 import androidx.viewpager2.widget.ViewPager2
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.AppPreferenceKeys
@@ -84,6 +94,7 @@ import com.flopster101.siliconplayer.PlaylistTrackEntry
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.StoredPlaylist
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
+import com.flopster101.siliconplayer.databinding.DialogNameInputBinding
 import com.flopster101.siliconplayer.databinding.FragmentLibraryBinding
 import com.flopster101.siliconplayer.effectiveTitle
 import com.flopster101.siliconplayer.inferredDisplayTitleForName
@@ -151,6 +162,8 @@ internal class LibraryXmlFragment : Fragment() {
 
     var callbacks: Callbacks? = null
     private var bottomInsetPx: Int = 0
+    private var fabMenuExpanded: Boolean = false
+    private var fabMenuAnimator: AnimatorSet? = null
     private var pagerAdapter: LibraryTabsPagerAdapter? = null
     private var detailAdapter: LibraryCollectionAdapter? = null
     private var mediator: TabLayoutMediator? = null
@@ -219,10 +232,38 @@ internal class LibraryXmlFragment : Fragment() {
             callbacks?.onRefreshRequested()
         }
         binding.btnLibrarySettings.setOnClickListener { callbacks?.onSettingsRequested() }
+        binding.fabScrim.setOnClickListener { setFabMenuExpanded(false) }
         binding.fabNewPlaylist.setOnClickListener {
-            showCreateChooserDialog()
-            callbacks?.onCreatePlaylistRequested()
+            setFabMenuExpanded(!fabMenuExpanded)
         }
+        val importAction = View.OnClickListener {
+            setFabMenuExpanded(false)
+            showImportPlaylistPickerChoice()
+        }
+        binding.fabActionImport.setOnClickListener(importAction)
+        binding.fabActionImportButton.setOnClickListener(importAction)
+        val folderAction = View.OnClickListener {
+            setFabMenuExpanded(false)
+            showNameInputDialog(
+                title = "New folder",
+                initial = "",
+                placeholder = uniqueTitle("New folder", playlistState.folders.map { it.title }),
+                confirmText = "Create"
+            ) { name -> createFolder(name) }
+        }
+        binding.fabActionFolder.setOnClickListener(folderAction)
+        binding.fabActionFolderButton.setOnClickListener(folderAction)
+        val createAction = View.OnClickListener {
+            setFabMenuExpanded(false)
+            showNameInputDialog(
+                title = "Name your playlist",
+                initial = "",
+                placeholder = uniqueTitle("My Playlist", playlistState.playlists.map { it.title }),
+                confirmText = "Create"
+            ) { name -> createPlaylist(name) }
+        }
+        binding.fabActionCreate.setOnClickListener(createAction)
+        binding.fabActionCreateButton.setOnClickListener(createAction)
 
         pagerAdapter = LibraryTabsPagerAdapter(
             artworkScope = viewLifecycleOwner.lifecycleScope,
@@ -269,6 +310,7 @@ internal class LibraryXmlFragment : Fragment() {
             onClick = { item -> handleEntryClick(item) },
             onMoreClick = { item, anchor -> handleMoreClick(item, anchor) },
             onSortClick = { anchor -> showTrackSortMenu(anchor) },
+            onEmptyAction = { showAddTracksDialog() },
             heroCallbacks = object : PlaylistHeroCallbacks {
                 override fun onHeroPlay() = playActivePlaylist(shuffle = false)
                 override fun onHeroShuffle() = playActivePlaylist(shuffle = true)
@@ -382,6 +424,8 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        fabMenuAnimator?.cancel()
+        fabMenuAnimator = null
         mediator?.detach()
         mediator = null
         pagerAdapter = null
@@ -432,6 +476,10 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     fun handleBack(): Boolean {
+        if (fabMenuExpanded) {
+            setFabMenuExpanded(false)
+            return true
+        }
         if (isSearchActive) {
             setSearchMode(false)
             return true
@@ -540,9 +588,9 @@ internal class LibraryXmlFragment : Fragment() {
     fun applyBottomInset(bottomPx: Int) {
         bottomInsetPx = bottomPx
         if (_binding != null) {
-            binding.fabNewPlaylist.translationY = -bottomPx.toFloat()
+            binding.fabMenuContainer.translationY = -bottomPx.toFloat()
             val density = resources.displayMetrics.density
-            binding.rvLibraryDetail.setPadding((16 * density).toInt(), (8 * density).toInt(), (16 * density).toInt(), bottomPx + (16 * density).toInt())
+            binding.rvLibraryDetail.setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), bottomPx + (16 * density).toInt())
         }
         pagerAdapter?.updateBottomInset(bottomPx)
     }
@@ -565,10 +613,134 @@ internal class LibraryXmlFragment : Fragment() {
     private fun updateFabVisibility() {
         if (_binding == null) return
         if (isSearchActive || activeDetail != null) {
-            binding.fabNewPlaylist.isVisible = false
+            setFabMenuExpanded(false, animate = false)
+            binding.fabMenuContainer.isVisible = false
             return
         }
-        binding.fabNewPlaylist.isVisible = binding.libraryViewPager.currentItem == 0
+        val show = binding.libraryViewPager.currentItem == 0
+        if (!show) setFabMenuExpanded(false, animate = false)
+        binding.fabMenuContainer.isVisible = show
+    }
+
+    private fun setFabMenuExpanded(expanded: Boolean, animate: Boolean = true) {
+        if (_binding == null) return
+        if (fabMenuExpanded == expanded && animate) return
+        fabMenuExpanded = expanded
+        fabMenuAnimator?.cancel()
+        val context = context ?: return
+        val density = resources.displayMetrics.density
+        val rows = listOf(
+            Triple(binding.fabActionCreate, binding.fabActionCreateButton, 0L),
+            Triple(binding.fabActionFolder, binding.fabActionFolderButton, 35L),
+            Triple(binding.fabActionImport, binding.fabActionImportButton, 70L)
+        )
+        val primaryContainer = MaterialColors.getColor(
+            binding.fabNewPlaylist,
+            com.google.android.material.R.attr.colorPrimaryContainer
+        )
+        val onPrimaryContainer = MaterialColors.getColor(
+            binding.fabNewPlaylist,
+            com.google.android.material.R.attr.colorOnPrimaryContainer
+        )
+        val secondaryContainer = MaterialColors.getColor(
+            binding.fabNewPlaylist,
+            com.google.android.material.R.attr.colorSecondaryContainer
+        )
+        val onSecondaryContainer = MaterialColors.getColor(
+            binding.fabNewPlaylist,
+            com.google.android.material.R.attr.colorOnSecondaryContainer
+        )
+        binding.fabNewPlaylist.backgroundTintList =
+            ColorStateList.valueOf(if (expanded) secondaryContainer else primaryContainer)
+        binding.ivFabNewPlaylistIcon.imageTintList =
+            ColorStateList.valueOf(if (expanded) onSecondaryContainer else onPrimaryContainer)
+        binding.fabNewPlaylist.contentDescription = if (expanded) "Close" else "Add playlist"
+        binding.fabScrim.isVisible = expanded
+
+        if (!animate) {
+            rows.forEach { (row, button, _) ->
+                row.isVisible = expanded
+                row.alpha = if (expanded) 1f else 0f
+                row.translationY = 0f
+                button.scaleX = 1f
+                button.scaleY = 1f
+            }
+            binding.ivFabNewPlaylistIcon.rotation = if (expanded) 45f else 0f
+            return
+        }
+
+        val set = AnimatorSet()
+        val animators = mutableListOf<android.animation.Animator>()
+        if (expanded) {
+            rows.forEach { (row, button, delay) ->
+                row.isVisible = true
+                row.alpha = 0f
+                row.translationY = 24f * density
+                button.scaleX = 0.35f
+                button.scaleY = 0.35f
+                val duration = when (delay) {
+                    0L -> 180L
+                    35L -> 220L
+                    else -> 260L
+                }
+                animators += ObjectAnimator.ofFloat(row, View.ALPHA, 0f, 1f).apply {
+                    this.duration = duration
+                    startDelay = delay
+                }
+                animators += ObjectAnimator.ofFloat(row, View.TRANSLATION_Y, 24f * density, 0f).apply {
+                    this.duration = duration
+                    startDelay = delay
+                }
+                animators += ObjectAnimator.ofFloat(button, View.SCALE_X, 0.35f, 1f).apply {
+                    this.duration = duration
+                    startDelay = delay
+                }
+                animators += ObjectAnimator.ofFloat(button, View.SCALE_Y, 0.35f, 1f).apply {
+                    this.duration = duration
+                    startDelay = delay
+                }
+            }
+        } else {
+            rows.forEach { (row, button, _) ->
+                val duration = when (button.id) {
+                    R.id.fabActionCreateButton -> 120L
+                    R.id.fabActionFolderButton -> 100L
+                    else -> 80L
+                }
+                animators += ObjectAnimator.ofFloat(row, View.ALPHA, row.alpha, 0f).apply {
+                    this.duration = duration
+                }
+                animators += ObjectAnimator.ofFloat(row, View.TRANSLATION_Y, row.translationY, 24f * density).apply {
+                    this.duration = duration
+                }
+                animators += ObjectAnimator.ofFloat(button, View.SCALE_X, button.scaleX, 0.35f).apply {
+                    this.duration = duration
+                }
+                animators += ObjectAnimator.ofFloat(button, View.SCALE_Y, button.scaleY, 0.35f).apply {
+                    this.duration = duration
+                }
+            }
+        }
+        animators += ObjectAnimator.ofFloat(
+            binding.ivFabNewPlaylistIcon,
+            View.ROTATION,
+            binding.ivFabNewPlaylistIcon.rotation,
+            if (expanded) 45f else 0f
+        ).apply {
+            duration = if (expanded) 180L else 120L
+        }
+        set.playTogether(animators)
+        set.interpolator = FastOutSlowInInterpolator()
+        set.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (fabMenuAnimator !== set) return
+                fabMenuAnimator = null
+                if (_binding == null || fabMenuExpanded) return
+                rows.forEach { (row, _, _) -> row.isVisible = false }
+            }
+        })
+        fabMenuAnimator = set
+        set.start()
     }
 
     private fun rebuildUi(animateAlbumLayoutSwap: Boolean = false) {
@@ -911,12 +1083,14 @@ internal class LibraryXmlFragment : Fragment() {
                         isEditMode = isPlaylistEditMode,
                         selectedCount = selectedEntryIds.size,
                         entryCount = entries.size,
-                        showAdd = !favorites,
+                        showAdd = true,
                         canPlay = entries.isNotEmpty()
                     ))
                     if (entries.isEmpty()) add(LibraryListRow.Empty(
                         "detail-empty", "Nothing here yet",
-                        if (favorites) "Your favorites will show up here." else "This playlist has no tracks."
+                        if (favorites) "Your favorites will show up here." else "This playlist has no tracks.",
+                        plain = true,
+                        actionLabel = "Add tracks"
                     ))
                     else entries.forEach { add(buildPlaylistTrackRow(it, ctx)) }
                 }
@@ -1166,21 +1340,34 @@ internal class LibraryXmlFragment : Fragment() {
             LibraryEntryKind.Favorites -> {
                 val favorites = favoritesAsStoredPlaylist(playlistState.favorites)
                 SiliconPopupMenu.show(anchor, listOf(
-                    SiliconPopupMenu.Entry.Action("Refresh metadata", iconRes = R.drawable.ic_refresh) {
-                        refreshPlaylistMetadata(FAVORITES_PLAYLIST_ID)
+                    SiliconPopupMenu.Entry.Action(
+                        if (isPlaylistPinnedToHome(FAVORITES_PLAYLIST_ID)) "Unpin from home" else "Pin to home",
+                        iconRes = R.drawable.ic_push_pin
+                    ) {
+                        pinPlaylistToHome(FAVORITES_PLAYLIST_ID, "Favorites")
                     },
-                    SiliconPopupMenu.Entry.Action("Duplicate playlist", iconRes = R.drawable.ic_content_copy) {
-                        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists +
-                            StoredPlaylist(title = "Favorites (Copy)", entries = favorites.entries)))
+                    SiliconPopupMenu.Entry.Action("Duplicate", iconRes = R.drawable.ic_content_copy) {
+                        val defaultTitle = uniqueTitle("Favorites (Copy)", playlistState.playlists.map { it.title })
+                        showNameInputDialog(
+                            title = "Duplicate playlist",
+                            initial = defaultTitle,
+                            placeholder = defaultTitle,
+                            confirmText = "Duplicate"
+                        ) { newTitle ->
+                            val copy = StoredPlaylist(title = newTitle, entries = favorites.entries)
+                            persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
+                            enterDetailWithAnimation(DetailScreen.Playlist(copy.id, copy.title))
+                        }
                     },
-                    SiliconPopupMenu.Entry.Action("Export to file…", iconRes = R.drawable.ic_save) {
+                    SiliconPopupMenu.Entry.Action("Export to file\u2026", iconRes = R.drawable.ic_save) {
                         showPlaylistExport(favorites)
                     },
-                    SiliconPopupMenu.Entry.Action("Share playlist…", iconRes = R.drawable.ic_share) {
+                    SiliconPopupMenu.Entry.Action("Export audio", iconRes = R.drawable.ic_file_download, enabled = false) {},
+                    SiliconPopupMenu.Entry.Action("Share playlist\u2026", iconRes = R.drawable.ic_share) {
                         sharePlaylist(requireContext(), favorites)
                     },
-                    SiliconPopupMenu.Entry.Action("Pin to home", iconRes = R.drawable.ic_push_pin) {
-                        pinPlaylistToHome(FAVORITES_PLAYLIST_ID, "Favorites")
+                    SiliconPopupMenu.Entry.Action("Refresh metadata", iconRes = R.drawable.ic_refresh) {
+                        refreshPlaylistMetadata(FAVORITES_PLAYLIST_ID)
                     }
                 ))
             }
@@ -1216,7 +1403,10 @@ internal class LibraryXmlFragment : Fragment() {
                         label = if (pl?.isPinned == true) "Unpin from top" else "Pin to top",
                         iconRes = R.drawable.ic_push_pin
                     ) { togglePinPlaylist(item.id) })
-                    add(SiliconPopupMenu.Entry.Action("Pin to home", iconRes = R.drawable.ic_push_pin) {
+                    add(SiliconPopupMenu.Entry.Action(
+                        if (isPlaylistPinnedToHome(item.id)) "Unpin from home" else "Pin to home",
+                        iconRes = R.drawable.ic_push_pin
+                    ) {
                         pinPlaylistToHome(item.id, item.title)
                     })
                     add(SiliconPopupMenu.Entry.Action("Rename", iconRes = R.drawable.ic_edit) {
@@ -1224,11 +1414,6 @@ internal class LibraryXmlFragment : Fragment() {
                     })
                     add(SiliconPopupMenu.Entry.Action("Duplicate", iconRes = R.drawable.ic_content_copy) {
                         duplicatePlaylist(item.id)
-                    })
-                    add(SiliconPopupMenu.Entry.Action("Move to folder\u2026", iconRes = R.drawable.ic_folder) {
-                        showMoveToFolderDialog(item.title, emptySet()) { target ->
-                            persistPlaylistState(movePlaylistToFolder(playlistState, item.id, target))
-                        }
                     })
                     add(SiliconPopupMenu.Entry.Action("Export to file\u2026", iconRes = R.drawable.ic_save) {
                         pl?.let(::showPlaylistExport)
@@ -1239,6 +1424,11 @@ internal class LibraryXmlFragment : Fragment() {
                     })
                     add(SiliconPopupMenu.Entry.Action("Refresh metadata", iconRes = R.drawable.ic_refresh) {
                         refreshPlaylistMetadata(item.id)
+                    })
+                    add(SiliconPopupMenu.Entry.Action("Move to folder\u2026", iconRes = R.drawable.ic_folder) {
+                        showMoveToFolderDialog(item.title, emptySet()) { target ->
+                            persistPlaylistState(movePlaylistToFolder(playlistState, item.id, target))
+                        }
                     })
                     if (sortMode == PlaylistSortMode.Custom && pl != null) {
                         val scoped = playlistState.playlists.filter {
@@ -1340,9 +1530,19 @@ internal class LibraryXmlFragment : Fragment() {
             .setTitle("Add to playlist")
             .setItems(labels.toTypedArray()) { _, which ->
                 if (which == playlists.size) {
-                    showNameInputDialog("New playlist", "") { name ->
-                        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists +
-                            StoredPlaylist(title = name, entries = entries, folderId = selectedPlaylistFolderId)))
+                    showNameInputDialog(
+                        title = "Name your playlist",
+                        initial = "",
+                        placeholder = uniqueTitle("My Playlist", playlistState.playlists.map { it.title }),
+                        confirmText = "Create"
+                    ) { name ->
+                        val created = StoredPlaylist(
+                            title = name,
+                            entries = entries,
+                            folderId = selectedPlaylistFolderId
+                        )
+                        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + created))
+                        enterDetailWithAnimation(DetailScreen.Playlist(created.id, created.title))
                     }
                 } else persistPlaylistState(appendStoredPlaylistEntries(playlistState, playlists[which].id, entries))
             }
@@ -1351,13 +1551,21 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     private fun showAddTracksDialog() {
-        val playlist = activeDetail as? DetailScreen.Playlist ?: return
+        val detail = activeDetail
+        val isFavorites = detail is DetailScreen.Favorites
+        val playlist = detail as? DetailScreen.Playlist
+        if (!isFavorites && playlist == null) return
+        val title = if (isFavorites) "Favorites" else playlist?.title ?: "Playlist"
         val ctx = requireContext()
         LibraryAddTracksXmlDialogs.showSourceChooser(
             context = ctx,
-            playlistTitle = playlist.title,
+            playlistTitle = title,
             currentTrack = callbacks?.currentTrackEntry(),
-            onLibrary = { showAddFromLibraryDialog(playlist) },
+            onLibrary = {
+                LibraryAddTracksXmlDialogs.showLibraryPicker(ctx, allTracks) { tracks ->
+                    appendEntriesToActivePlaylist(tracks.map { it.toPlaylistEntry() })
+                }
+            },
             onStorage = {
                 LibraryAddTracksXmlDialogs.showStoragePicker(ctx) { files ->
                     val entries = files.map { file ->
@@ -1396,37 +1604,27 @@ internal class LibraryXmlFragment : Fragment() {
         )
     }
 
-    private fun showAddFromLibraryDialog(playlist: DetailScreen.Playlist) {
-        if (allTracks.isEmpty()) {
-            MaterialAlertDialogBuilder(requireContext()).setTitle("Add from Library")
-                .setMessage("No tracks indexed yet. Refresh the library to add tracks.")
-                .setPositiveButton("Refresh") { _, _ -> LibraryRepository.requestScan(requireContext()) }
-                .setNegativeButton("Cancel", null).show()
-            return
-        }
-        val selected = BooleanArray(allTracks.size)
-        val tracks = allTracks
-        MaterialAlertDialogBuilder(requireContext()).setTitle("Add from Library")
-            .setMultiChoiceItems(tracks.map { it.title.ifBlank { it.path.substringAfterLast('/') } }.toTypedArray(), selected) { _, which, checked ->
-                selected[which] = checked
-            }
-            .setPositiveButton("Add") { _, _ ->
-                val entries = tracks.filterIndexed { index, _ -> selected[index] }.map { it.toPlaylistEntry() }
-                appendEntriesToActivePlaylist(entries)
-            }
-            .setNegativeButton("Cancel", null).show()
-    }
-
     private fun appendEntriesToActivePlaylist(entries: List<PlaylistTrackEntry>) {
-        val playlist = activeDetail as? DetailScreen.Playlist ?: return
         if (entries.isEmpty()) return
         val normalized = entries.map {
             it.copy(id = UUID.randomUUID().toString(), addedAtMs = System.currentTimeMillis())
         }
-        persistPlaylistState(appendStoredPlaylistEntries(playlistState, playlist.playlistId, normalized))
-        val message = if (normalized.size == 1) "Added track to playlist" else "Added ${normalized.size} tracks to playlist"
-        Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+        val detail = activeDetail
+        when (detail) {
+            DetailScreen.Favorites -> {
+                persistPlaylistState(upsertFavoriteTracks(playlistState, normalized))
+                val message = if (normalized.size == 1) "Added track to favorites" else "Added ${normalized.size} tracks to favorites"
+                Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+            }
+            is DetailScreen.Playlist -> {
+                persistPlaylistState(appendStoredPlaylistEntries(playlistState, detail.playlistId, normalized))
+                val message = if (normalized.size == 1) "Added track to playlist" else "Added ${normalized.size} tracks to playlist"
+                Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+            }
+            else -> Unit
+        }
     }
+
 
     private fun refreshPlaylistMetadata(playlistId: String) {
         val ctx = context ?: return
@@ -1514,15 +1712,17 @@ internal class LibraryXmlFragment : Fragment() {
         disallowedFolderIds: Set<String>,
         onSelect: (String?) -> Unit
     ) {
-        val options = mutableListOf<Pair<String, String?>>("All Playlists" to null)
+        val options = mutableListOf<Pair<String, String?>>("Root (No folder)" to null)
         playlistState.folders
             .filterNot { it.id in disallowedFolderIds }
             .forEach { folder ->
-                val path = resolveFolderPath(playlistState.folders, folder.id).joinToString(" / ") { it.title }
-                options += path to folder.id
+                val path = resolveFolderPath(playlistState.folders, folder.id)
+                val prefix = if (path.size > 1) "— ".repeat(path.size - 1) else ""
+                options += "$prefix${folder.title}" to folder.id
             }
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Move \"$itemTitle\" to folder")
+            .setTitle("Move to folder")
+            .setMessage("Select destination for \"$itemTitle\":")
             .setItems(options.map { it.first }.toTypedArray()) { _, which ->
                 onSelect(options[which].second)
             }
@@ -1555,8 +1755,12 @@ internal class LibraryXmlFragment : Fragment() {
                     ) { togglePinPlaylist(pl.id) }
                 )
             }
-            add(SiliconPopupMenu.Entry.Action("Pin to home", iconRes = R.drawable.ic_push_pin) {
-                pinPlaylistToHome(playlistId ?: FAVORITES_PLAYLIST_ID, title)
+            val homeId = playlistId ?: FAVORITES_PLAYLIST_ID
+            add(SiliconPopupMenu.Entry.Action(
+                if (isPlaylistPinnedToHome(homeId)) "Unpin from home" else "Pin to home",
+                iconRes = R.drawable.ic_push_pin
+            ) {
+                pinPlaylistToHome(homeId, title)
             })
             if (!isFavorites && pl != null) {
                 add(SiliconPopupMenu.Entry.Action("Rename playlist", iconRes = R.drawable.ic_edit) {
@@ -1574,9 +1778,17 @@ internal class LibraryXmlFragment : Fragment() {
             })
             add(SiliconPopupMenu.Entry.Action("Duplicate playlist", iconRes = R.drawable.ic_content_copy) {
                 if (isFavorites) {
-                    val copy = StoredPlaylist(title = "Favorites (Copy)", entries = entries)
-                    persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
-                    Toast.makeText(requireContext(), "Duplicated to \"${copy.title}\"", Toast.LENGTH_SHORT).show()
+                    val defaultTitle = uniqueTitle("Favorites (Copy)", playlistState.playlists.map { it.title })
+                    showNameInputDialog(
+                        title = "Duplicate playlist",
+                        initial = defaultTitle,
+                        placeholder = defaultTitle,
+                        confirmText = "Duplicate"
+                    ) { newTitle ->
+                        val copy = StoredPlaylist(title = newTitle, entries = entries)
+                        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
+                        enterDetailWithAnimation(DetailScreen.Playlist(copy.id, copy.title))
+                    }
                 } else if (playlistId != null) {
                     duplicatePlaylist(playlistId)
                 }
@@ -1782,14 +1994,25 @@ internal class LibraryXmlFragment : Fragment() {
 
     private fun duplicatePlaylist(playlistId: String) {
         val src = playlistState.playlists.firstOrNull { it.id == playlistId } ?: return
-        val copy = StoredPlaylist(
-            title = "${src.title} (Copy)",
-            folderId = src.folderId,
-            entries = src.entries,
-            customArtworkUri = src.customArtworkUri
-        )
-        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
-        Toast.makeText(requireContext(), "Duplicated playlist", Toast.LENGTH_SHORT).show()
+        val defaultTitle = uniqueTitle("${src.title} (Copy)", playlistState.playlists.map { it.title })
+        showNameInputDialog(
+            title = "Duplicate playlist",
+            initial = defaultTitle,
+            placeholder = defaultTitle,
+            confirmText = "Duplicate"
+        ) { newTitle ->
+            val copy = duplicateStoredPlaylist(src, newTitle)
+            persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
+            enterDetailWithAnimation(DetailScreen.Playlist(copy.id, copy.title))
+        }
+    }
+
+    private fun isPlaylistPinnedToHome(playlistId: String): Boolean {
+        val ctx = context ?: return false
+        val configDir = DomainStoreDirs.configDir ?: ctx.filesDir
+        val path = "playlist://$playlistId"
+        return readPinnedHomeEntries(configDir, maxItems = PINNED_HOME_ENTRIES_LIMIT)
+            .any { samePath(it.path, path) }
     }
 
     private fun pinPlaylistToHome(playlistId: String, title: String) {
@@ -1822,21 +2045,73 @@ internal class LibraryXmlFragment : Fragment() {
         val ctx = context ?: return@registerForActivityResult
         viewLifecycleOwner.lifecycleScope.launch {
             val doc = withContext(Dispatchers.IO) { parsePlaylistDocumentFromUri(ctx, uri) }
-            if (doc == null || doc.entries.isEmpty()) {
-                Toast.makeText(ctx, "No valid tracks found in playlist", Toast.LENGTH_SHORT).show()
-                return@launch
+            finishImportedPlaylist(doc)
+        }
+    }
+
+    private fun showImportPlaylistPickerChoice() {
+        val ctx = context ?: return
+        FilePickerChoiceXmlSheet.show(
+            context = ctx,
+            title = "Import playlist",
+            subtitle = "Choose how to browse for playlist files",
+            systemPickerDescription = "Pick a playlist file (.m3u, .m3u8) using Android's document picker",
+            onSelectSaf = {
+                importPlaylistDocument.launch(arrayOf("audio/x-mpegurl", "text/plain", "*/*"))
+            },
+            onSelectBuiltIn = { showBuiltInPlaylistPicker() }
+        )
+    }
+
+    private fun showBuiltInPlaylistPicker() {
+        val ctx = context ?: return
+        StorageFilePickerXmlSheet.show(
+            context = ctx,
+            title = "Import playlist",
+            singleSelect = true,
+            fileFilter = { isSupportedPlaylistFile(it) },
+            fileIcon = R.drawable.ic_library_music,
+            emptyText = "No folders or playlist files (.m3u, .m3u8)",
+            onConfirmFiles = { files ->
+                val file = files.firstOrNull() ?: return@show
+                val ctxInner = context ?: return@show
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val doc = withContext(Dispatchers.IO) {
+                        parsePlaylistDocument(file, allowUnresolvedFiles = true)
+                    }
+                    finishImportedPlaylist(doc)
+                }
             }
-            showNameInputDialog("Import playlist", doc.title) { name ->
-                val playlist = StoredPlaylist(
-                    title = name,
-                    format = doc.format,
-                    sourceIdHint = doc.sourceIdHint,
-                    entries = doc.entries,
-                    folderId = selectedPlaylistFolderId
-                )
-                persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + playlist))
-                Toast.makeText(ctx, "Imported \"${playlist.title}\"", Toast.LENGTH_SHORT).show()
-            }
+        )
+    }
+
+    private fun finishImportedPlaylist(doc: com.flopster101.siliconplayer.ParsedPlaylistDocument?) {
+        val ctx = context ?: return
+        if (doc == null || doc.entries.isEmpty()) {
+            Toast.makeText(ctx, "No valid tracks found in playlist", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val defaultTitle = uniqueTitle(doc.title.ifBlank { "My Playlist" }, playlistState.playlists.map { it.title })
+        showNameInputDialog(
+            title = "Name your playlist",
+            initial = doc.title,
+            placeholder = defaultTitle,
+            confirmText = "Create"
+        ) { name ->
+            val playlist = StoredPlaylist(
+                title = name,
+                format = doc.format,
+                sourceIdHint = doc.sourceIdHint,
+                entries = doc.entries,
+                folderId = selectedPlaylistFolderId
+            )
+            persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + playlist))
+            enterDetailWithAnimation(DetailScreen.Playlist(playlist.id, playlist.title))
+            Toast.makeText(
+                ctx,
+                "Imported ${doc.entries.size} tracks into ${playlist.title}",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -1901,9 +2176,19 @@ internal class LibraryXmlFragment : Fragment() {
             .setTitle("Create")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> showNameInputDialog("New playlist", "") { name -> createPlaylist(name) }
-                    1 -> showNameInputDialog("New folder", "") { name -> createFolder(name) }
-                    else -> importPlaylistDocument.launch(arrayOf("audio/x-mpegurl", "text/plain", "*/*"))
+                    0 -> showNameInputDialog(
+                        title = "Name your playlist",
+                        initial = "",
+                        placeholder = uniqueTitle("My Playlist", playlistState.playlists.map { it.title }),
+                        confirmText = "Create"
+                    ) { name -> createPlaylist(name) }
+                    1 -> showNameInputDialog(
+                        title = "New folder",
+                        initial = "",
+                        placeholder = uniqueTitle("New folder", playlistState.folders.map { it.title }),
+                        confirmText = "Create"
+                    ) { name -> createFolder(name) }
+                    else -> showImportPlaylistPickerChoice()
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -1911,7 +2196,13 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     private fun showRenameDialog(item: LibraryEntryUiItem) {
-        showNameInputDialog("Rename", item.title) { newName ->
+        val isFolder = item.kind == LibraryEntryKind.Folder
+        showNameInputDialog(
+            title = if (isFolder) "Rename folder" else "Rename playlist",
+            initial = item.title,
+            placeholder = item.title,
+            confirmText = "Rename"
+        ) { newName ->
             val updated = when (item.kind) {
                 LibraryEntryKind.Folder -> renamePlaylistFolder(playlistState, item.id, newName)
                 LibraryEntryKind.Playlist -> renameStoredPlaylist(playlistState, item.id, newName)
@@ -1936,18 +2227,21 @@ internal class LibraryXmlFragment : Fragment() {
             return
         }
         if (item.kind != LibraryEntryKind.Playlist) return
-        MaterialAlertDialogBuilder(requireContext()).setTitle("Delete ${item.title}?")
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Delete playlist?")
+            .setMessage("Are you sure you want to delete \"${item.title}\"? This cannot be undone.")
             .setPositiveButton("Delete") { _, _ ->
                 if ((activeDetail as? DetailScreen.Playlist)?.playlistId == item.id) activeDetail = null
                 persistPlaylistState(removeStoredPlaylist(playlistState, item.id))
-            }.setNegativeButton("Cancel", null).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun createPlaylist(title: String) {
-        val next = playlistState.copy(
-            playlists = playlistState.playlists + StoredPlaylist(title = title, folderId = selectedPlaylistFolderId)
-        )
-        persistPlaylistState(next)
+        val playlist = StoredPlaylist(title = title, folderId = selectedPlaylistFolderId)
+        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + playlist))
+        enterDetailWithAnimation(DetailScreen.Playlist(playlist.id, playlist.title))
     }
 
     private fun createFolder(title: String) {
@@ -1964,32 +2258,51 @@ internal class LibraryXmlFragment : Fragment() {
         }
     }
 
-    private fun showNameInputDialog(title: String, initial: String, onConfirm: (String) -> Unit) {
+    private fun uniqueTitle(base: String, existing: Collection<String>): String {
+        val taken = existing.toSet()
+        var candidate = base
+        var suffix = 2
+        while (candidate in taken) {
+            candidate = "$base $suffix"
+            suffix += 1
+        }
+        return candidate
+    }
+
+    private fun showNameInputDialog(
+        title: String,
+        initial: String,
+        placeholder: String = "Name",
+        confirmText: String = "Save",
+        onConfirm: (String) -> Unit
+    ) {
         val ctx = requireContext()
-        val density = resources.displayMetrics.density
-        val container = FrameLayout(ctx).apply {
-            setPadding((24 * density).toInt(), (12 * density).toInt(), (24 * density).toInt(), 0)
-        }
-        val edit = EditText(ctx).apply {
-            setText(initial)
-            setSelection(initial.length)
-            hint = "Name"
-            isSingleLine = true
-        }
-        container.addView(edit)
-        MaterialAlertDialogBuilder(ctx)
+        val binding = DialogNameInputBinding.inflate(LayoutInflater.from(ctx))
+        binding.etNameInput.setText(initial)
+        binding.etNameInput.setSelection(initial.length)
+        binding.etNameInput.hint = placeholder
+        val dialog = MaterialAlertDialogBuilder(ctx)
             .setTitle(title)
-            .setView(container)
-            .setPositiveButton("Save") { _, _ ->
-                val value = edit.text?.toString()?.trim().orEmpty()
+            .setView(binding.root)
+            .setPositiveButton(confirmText, null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = binding.etNameInput.text?.toString()?.trim().orEmpty()
                 if (value.isNotEmpty()) {
+                    dialog.dismiss()
                     onConfirm(value)
+                } else if (placeholder.isNotBlank() && placeholder != "Name") {
+                    dialog.dismiss()
+                    onConfirm(placeholder)
                 } else {
                     Toast.makeText(ctx, "Name cannot be empty", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+        dialog.show()
+        binding.etNameInput.requestFocus()
     }
 
     private fun formatCount(count: Int, singular: String, plural: String): String =

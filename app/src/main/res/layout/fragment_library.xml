@@ -221,14 +221,188 @@
         </FrameLayout>
     </FrameLayout>
 
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fabNewPlaylist"
+    <View
+        android:id="@+id/fabScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/fabMenuContainer"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_margin="16dp"
-        android:contentDescription="New playlist or folder"
-        android:src="@drawable/ic_add"
-        app:backgroundTint="?attr/colorPrimaryContainer"
-        app:tint="?attr/colorOnPrimaryContainer" />
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="end"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/fabActionImport"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvFabActionImport"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_fab_action_label"
+                android:elevation="3dp"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="Import playlist"
+                android:textAppearance="?attr/textAppearanceLabelLarge"
+                android:includeFontPadding="false"
+                android:textColor="?attr/colorOnSurface" />
+
+            <Space
+                android:layout_width="12dp"
+                android:layout_height="0dp" />
+
+            <FrameLayout
+                android:layout_width="56dp"
+                android:layout_height="40dp">
+
+                <com.google.android.material.floatingactionbutton.FloatingActionButton
+                    android:id="@+id/fabActionImportButton"
+                    style="@style/Widget.Material3.FloatingActionButton.Small.Secondary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:contentDescription="Import playlist"
+                    android:src="@drawable/ic_file_open"
+                    app:backgroundTint="?attr/colorSecondaryContainer"
+                    app:tint="?attr/colorOnSecondaryContainer" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/fabActionFolder"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvFabActionFolder"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_fab_action_label"
+                android:elevation="3dp"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="New folder"
+                android:textAppearance="?attr/textAppearanceLabelLarge"
+                android:includeFontPadding="false"
+                android:textColor="?attr/colorOnSurface" />
+
+            <Space
+                android:layout_width="12dp"
+                android:layout_height="0dp" />
+
+            <FrameLayout
+                android:layout_width="56dp"
+                android:layout_height="40dp">
+
+                <com.google.android.material.floatingactionbutton.FloatingActionButton
+                    android:id="@+id/fabActionFolderButton"
+                    style="@style/Widget.Material3.FloatingActionButton.Small.Secondary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:contentDescription="New folder"
+                    android:src="@drawable/ic_create_new_folder"
+                    app:backgroundTint="?attr/colorSecondaryContainer"
+                    app:tint="?attr/colorOnSecondaryContainer" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/fabActionCreate"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvFabActionCreate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_fab_action_label"
+                android:elevation="3dp"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="Create playlist"
+                android:textAppearance="?attr/textAppearanceLabelLarge"
+                android:includeFontPadding="false"
+                android:textColor="?attr/colorOnSurface" />
+
+            <Space
+                android:layout_width="12dp"
+                android:layout_height="0dp" />
+
+            <FrameLayout
+                android:layout_width="56dp"
+                android:layout_height="40dp">
+
+                <com.google.android.material.floatingactionbutton.FloatingActionButton
+                    android:id="@+id/fabActionCreateButton"
+                    style="@style/Widget.Material3.FloatingActionButton.Small.Secondary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:contentDescription="Create playlist"
+                    android:src="@drawable/ic_add"
+                    app:backgroundTint="?attr/colorSecondaryContainer"
+                    app:tint="?attr/colorOnSecondaryContainer" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end">
+
+            <com.google.android.material.floatingactionbutton.FloatingActionButton
+                android:id="@+id/fabNewPlaylist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="Add playlist"
+                app:backgroundTint="?attr/colorPrimaryContainer" />
+
+            <ImageView
+                android:id="@+id/ivFabNewPlaylistIcon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:clickable="false"
+                android:contentDescription="@null"
+                android:elevation="8dp"
+                android:focusable="false"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_add"
+                app:tint="?attr/colorOnPrimaryContainer" />
+        </FrameLayout>
+    </LinearLayout>
 </androidx.coordinatorlayout.widget.CoordinatorLayout>
