@@ -7,6 +7,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -15,6 +17,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.view.doOnLayout
 import androidx.core.view.children
@@ -73,7 +76,9 @@ import androidx.core.content.FileProvider
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
+import androidx.interpolator.view.animation.FastOutLinearInInterpolator
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -195,6 +200,7 @@ internal class LibraryXmlFragment : Fragment() {
     )
     private var extensionArtworkHints: Map<String, DecoderArtworkHint> = emptyMap()
     private val interpolator = FastOutSlowInInterpolator()
+    private var albumSwapOverlay: ImageView? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -272,8 +278,7 @@ internal class LibraryXmlFragment : Fragment() {
             onSortClick = { anchor -> showSortMenu(anchor) },
             onAlbumLayoutToggle = { isGrid ->
                 if (albumsGridMode != isGrid) {
-                    albumsGridMode = isGrid
-                    rebuildUi(animateAlbumLayoutSwap = true)
+                    animateAlbumLayoutSwap(isGrid)
                 }
             },
             onBreadcrumbClick = { targetFolderId ->
@@ -425,6 +430,8 @@ internal class LibraryXmlFragment : Fragment() {
     override fun onDestroyView() {
         fabMenuAnimator?.cancel()
         fabMenuAnimator = null
+        albumSwapOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        albumSwapOverlay = null
         mediator?.detach()
         mediator = null
         pagerAdapter = null
@@ -742,7 +749,68 @@ internal class LibraryXmlFragment : Fragment() {
         set.start()
     }
 
-    private fun rebuildUi(animateAlbumLayoutSwap: Boolean = false) {
+    private fun animateAlbumLayoutSwap(isGrid: Boolean) {
+        val ctx = context ?: return
+        albumSwapOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        albumSwapOverlay = null
+
+        val pager = binding.libraryViewPager
+        pager.animate().cancel()
+        val parent = pager.parent as? FrameLayout
+        val snapshot = captureAlbumPageSnapshot(pager)
+        val overlay = if (snapshot != null && parent != null) {
+            ImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                setImageBitmap(snapshot)
+            }
+        } else {
+            null
+        }
+        if (overlay != null && parent != null) {
+            parent.addView(
+                overlay,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            albumSwapOverlay = overlay
+        }
+
+        albumsGridMode = isGrid
+        pager.alpha = if (overlay != null) 0f else 1f
+        rebuildUi()
+
+        if (overlay != null && parent != null) {
+            overlay.animate()
+                .alpha(0f)
+                .setDuration(120L)
+                .setInterpolator(FastOutLinearInInterpolator())
+                .withEndAction {
+                    (overlay.parent as? ViewGroup)?.removeView(overlay)
+                    if (albumSwapOverlay === overlay) albumSwapOverlay = null
+                }
+                .start()
+            pager.animate()
+                .alpha(1f)
+                .setDuration(160L)
+                .setInterpolator(LinearOutSlowInInterpolator())
+                .start()
+        } else if (pager.alpha != 1f) {
+            pager.alpha = 1f
+        }
+    }
+
+    private fun captureAlbumPageSnapshot(view: View): Bitmap? {
+        if (view.width <= 0 || view.height <= 0) return null
+        return runCatching {
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            bitmap
+        }.getOrNull()
+    }
+
+    private fun rebuildUi() {
         if (_binding == null) return
         updateScanBanner()
 
@@ -801,10 +869,6 @@ internal class LibraryXmlFragment : Fragment() {
         val artistRows = buildArtistRows(collections.artists, q)
         val trackRows = buildTrackRows(allTracks, q)
 
-        if (animateAlbumLayoutSwap) {
-            binding.libraryViewPager.alpha = 0f
-            binding.libraryViewPager.animate().alpha(1f).setDuration(160L).start()
-        }
         pagerAdapter?.updateData(playlistRows, albumRows, artistRows, trackRows, albumsGridMode, bottomInsetPx, syncState)
     }
 
