@@ -19,6 +19,8 @@ import com.flopster101.siliconplayer.BrowserNameSortMode
 import com.flopster101.siliconplayer.FilePreviewKind
 import com.flopster101.siliconplayer.data.FileItem
 import com.flopster101.siliconplayer.data.FileRepository
+import com.flopster101.siliconplayer.data.ensureArchiveMounted
+import com.flopster101.siliconplayer.data.readZipEntrySizesForDirectory
 import com.flopster101.siliconplayer.ui.screens.browserPreviewKindForName
 import com.flopster101.siliconplayer.ui.screens.buildFolderSummary
 import com.flopster101.siliconplayer.ui.screens.matchesBrowserSearchQuery
@@ -85,6 +87,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
+private data class XmlArchiveMountInfo(
+    val mountRootPath: String,
+    val archiveFile: File,
+    val returnTargetPath: String
+)
+
 class MainXmlShellHost(
     private val activity: AppCompatActivity,
     private val playerCallbacks: PlayerViewController.Callbacks? = null,
@@ -107,6 +115,7 @@ class MainXmlShellHost(
     private var currentBrowserListingDir: String? = null
     private var currentBrowserListing: List<FileItem> = emptyList()
     private var browserLoadingDirPath: String? = null
+    private val xmlArchiveMounts = HashMap<String, XmlArchiveMountInfo>()
     private var activeTrackPath: String? = null
     private var activeTrackTitle: String = ""
     private var activeTrackArtist: String = ""
@@ -411,7 +420,7 @@ class MainXmlShellHost(
                                 transition = BrowserTransitionDirection.NONE,
                                 forceAppearAnimation = false
                             )
-                        } else if (browserLoadingDirPath != dir.absolutePath) {
+                        } else if (browserLoadingDirPath == null) {
                             loadDirectoryIntoBrowser(
                                 dir,
                                 restoreScroll = false,
@@ -442,24 +451,14 @@ class MainXmlShellHost(
 
                     override fun onOpenOrPlay(item: BrowserEntryUiItem) {
                         if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) {
-                            val root = Environment.getExternalStorageDirectory()
-                            if (currentBrowserDir.absolutePath == root.absolutePath) {
-                                (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
-                                    as? FileBrowserXmlFragment)?.showStorageLocations()
-                            } else {
-                                val parent = currentBrowserDir.parentFile
-                                if (parent != null) {
-                                    currentBrowserDir = parent
-                                    loadDirectoryIntoBrowser(
-                                        parent,
-                                        restoreScroll = true,
-                                        transition = BrowserTransitionDirection.BACKWARD
-                                    )
-                                }
-                            }
+                            if (!navigateBrowserUp()) selectDestination(MainView.Home)
                             return
                         }
                         val file = File(item.key)
+                        if (item.kind == BrowserEntryKind.ARCHIVE) {
+                            openArchiveInBrowser(file)
+                            return
+                        }
                         if (file.isDirectory) {
                             currentBrowserDir = file
                             loadDirectoryIntoBrowser(
@@ -924,6 +923,28 @@ class MainXmlShellHost(
     }
 
     private fun navigateBrowserUp(): Boolean {
+        val archiveMount = findXmlArchiveMount(currentBrowserDir)
+        if (archiveMount != null) {
+            val currentMountPath = normalizedMountPath(currentBrowserDir)
+            if (currentMountPath != archiveMount.mountRootPath) {
+                val parent = currentBrowserDir.parentFile ?: return false
+                currentBrowserDir = parent
+                loadDirectoryIntoBrowser(parent, restoreScroll = true, transition = BrowserTransitionDirection.BACKWARD)
+                return true
+            }
+            val returnDir = File(archiveMount.returnTargetPath)
+            currentBrowserDir = if (returnDir.exists() && returnDir.isDirectory) {
+                returnDir
+            } else {
+                Environment.getExternalStorageDirectory()
+            }
+            loadDirectoryIntoBrowser(
+                currentBrowserDir,
+                restoreScroll = true,
+                transition = BrowserTransitionDirection.BACKWARD
+            )
+            return true
+        }
         val root = Environment.getExternalStorageDirectory()
         if (currentBrowserDir.absolutePath == root.absolutePath) {
             val fragment = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
@@ -940,6 +961,116 @@ class MainXmlShellHost(
         return true
     }
 
+    private data class BrowserDisplayInfo(
+        val title: String,
+        val displayPath: String,
+        val storageLabelOverride: String?,
+        val pathIconRes: Int?
+    )
+
+    private fun normalizedMountPath(dir: File): String =
+        runCatching { dir.canonicalPath }
+            .getOrElse { dir.absolutePath }
+            .replace('\\', '/')
+            .trimEnd('/')
+            .ifBlank { "/" }
+
+    private fun findXmlArchiveMount(dir: File): XmlArchiveMountInfo? {
+        val path = normalizedMountPath(dir)
+        return xmlArchiveMounts.values
+            .filter { path == it.mountRootPath || path.startsWith("${it.mountRootPath}/") }
+            .maxByOrNull { it.mountRootPath.length }
+    }
+
+    private fun archiveDisplayPath(mount: XmlArchiveMountInfo, dir: File): String {
+        val path = normalizedMountPath(dir)
+        val relative = if (path == mount.mountRootPath) {
+            ""
+        } else {
+            path.removePrefix("${mount.mountRootPath}/")
+        }
+        return if (relative.isBlank()) {
+            mount.archiveFile.absolutePath
+        } else {
+            "${mount.archiveFile.absolutePath}/$relative"
+        }
+    }
+
+    private fun archiveStorageLabel(archiveFile: File): String {
+        val internalRoot = Environment.getExternalStorageDirectory().absolutePath
+        return when {
+            archiveFile.absolutePath.startsWith(internalRoot) -> "Internal storage"
+            archiveFile.parentFile?.absolutePath == "/" -> "Root"
+            else -> archiveFile.parentFile?.name ?: "Storage"
+        }
+    }
+
+    private fun browserDisplayInfo(dir: File): BrowserDisplayInfo {
+        val archiveMount = findXmlArchiveMount(dir)
+        return if (archiveMount != null) {
+            BrowserDisplayInfo(
+                title = archiveMount.archiveFile.name,
+                displayPath = archiveDisplayPath(archiveMount, dir),
+                storageLabelOverride = archiveStorageLabel(archiveMount.archiveFile),
+                pathIconRes = R.drawable.ic_folder_zip
+            )
+        } else {
+            BrowserDisplayInfo(
+                title = dir.name.ifBlank { "Storage" },
+                displayPath = dir.absolutePath,
+                storageLabelOverride = null,
+                pathIconRes = null
+            )
+        }
+    }
+
+    private fun openArchiveInBrowser(archiveFile: File) {
+        val fragment = browserFragment() ?: return
+        if (!fragment.isAdded || fragment.view == null) return
+        val generation = ++browserLoadGeneration
+        browserLoadingDirPath = archiveFile.absolutePath
+        val parentDir = currentBrowserDir
+        val cacheDir = activity.cacheDir
+        fragment.beginDirectoryLoad(
+            pathKey = archiveFile.absolutePath,
+            title = archiveFile.name,
+            breadcrumbs = buildBreadcrumbs(parentDir),
+            showLoadingView = true,
+            exitSelection = true,
+            displayPath = archiveFile.absolutePath,
+            storageLabelOverride = archiveStorageLabel(archiveFile),
+            pathIconRes = R.drawable.ic_folder_zip
+        )
+        ioExecutor.execute {
+            val mountDir = runCatching { ensureArchiveMounted(cacheDir, archiveFile) }.getOrNull()
+            mainHandler.post {
+                if (browserLoadGeneration != generation) return@post
+                if (mountDir == null) {
+                    browserLoadingDirPath = null
+                    Toast.makeText(activity, "Unable to open archive", Toast.LENGTH_SHORT).show()
+                    loadDirectoryIntoBrowser(
+                        parentDir,
+                        restoreScroll = true,
+                        transition = BrowserTransitionDirection.NONE
+                    )
+                    return@post
+                }
+                val mountRoot = normalizedMountPath(mountDir)
+                xmlArchiveMounts[mountRoot] = XmlArchiveMountInfo(
+                    mountRootPath = mountRoot,
+                    archiveFile = archiveFile,
+                    returnTargetPath = parentDir.absolutePath
+                )
+                currentBrowserDir = mountDir
+                loadDirectoryIntoBrowser(
+                    mountDir,
+                    restoreScroll = false,
+                    transition = BrowserTransitionDirection.FORWARD
+                )
+            }
+        }
+    }
+
     private fun browserFragment(): FileBrowserXmlFragment? =
         activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser)) as? FileBrowserXmlFragment
 
@@ -954,7 +1085,10 @@ class MainXmlShellHost(
         val fragment = browserFragment() ?: return
         if (!fragment.isAdded || fragment.view == null) return
 
-        recordRecentFolder(dir)
+        val archiveMount = findXmlArchiveMount(dir)
+        if (archiveMount == null) {
+            recordRecentFolder(dir)
+        }
 
         val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val supportedExts = runCatching {
@@ -969,12 +1103,18 @@ class MainXmlShellHost(
         )
         val generation = ++browserLoadGeneration
         browserLoadingDirPath = dir.absolutePath
+        val cacheDir = activity.cacheDir
+        val archiveMountForLoad = archiveMount
+        val displayInfo = browserDisplayInfo(dir)
         fragment.beginDirectoryLoad(
             pathKey = dir.absolutePath,
-            title = dir.name.ifBlank { "Storage" },
+            title = displayInfo.title,
             breadcrumbs = buildBreadcrumbs(dir),
             showLoadingView = showLoadingView,
-            exitSelection = exitSelection
+            exitSelection = exitSelection,
+            displayPath = displayInfo.displayPath,
+            storageLabelOverride = displayInfo.storageLabelOverride,
+            pathIconRes = displayInfo.pathIconRes
         )
 
         ioExecutor.execute {
@@ -984,7 +1124,33 @@ class MainXmlShellHost(
                 sortArchivesBeforeFiles = sortArchivesBeforeFiles,
                 nameSortMode = nameSortMode
             )
-            val allFiles = runCatching { repository.getFiles(dir) }.getOrElse { emptyList() }
+            val listedFiles = runCatching { repository.getFiles(dir) }.getOrElse { emptyList() }
+            val allFiles = if (archiveMountForLoad == null) {
+                listedFiles
+            } else {
+                val normalizedDir = normalizedMountPath(dir)
+                val relativeDirectory = if (normalizedDir == archiveMountForLoad.mountRootPath) {
+                    ""
+                } else {
+                    normalizedDir.removePrefix("${archiveMountForLoad.mountRootPath}/").trim('/')
+                }
+                val zipSizes = readZipEntrySizesForDirectory(
+                    cacheDir = cacheDir,
+                    archivePath = archiveMountForLoad.archiveFile.absolutePath,
+                    relativeDirectory = relativeDirectory
+                )
+                if (zipSizes.isEmpty()) {
+                    listedFiles
+                } else {
+                    listedFiles.map { item ->
+                        if (!item.isDirectory) {
+                            zipSizes[item.name]?.let { resolvedSize -> item.copy(size = resolvedSize) } ?: item
+                        } else {
+                            item
+                        }
+                    }
+                }
+            }
             mainHandler.post {
                 if (browserLoadGeneration != generation) return@post
                 val currentFragment = browserFragment() ?: return@post
@@ -1095,15 +1261,19 @@ class MainXmlShellHost(
         }
 
         val crumbs = buildBreadcrumbs(dir)
+        val displayInfo = browserDisplayInfo(dir)
         fragment.submitDirectory(
             pathKey = dir.absolutePath,
-            title = dir.name.ifBlank { "Storage" },
+            title = displayInfo.title,
             breadcrumbs = crumbs,
             entries = items,
             restoreScroll = restoreScroll,
             transition = transition,
             forceAppearAnimation = forceAppearAnimation,
-            showFileIconChipBackground = showChip
+            showFileIconChipBackground = showChip,
+            displayPath = displayInfo.displayPath,
+            storageLabelOverride = displayInfo.storageLabelOverride,
+            pathIconRes = displayInfo.pathIconRes
         )
 
         val missingSummaries = filtered

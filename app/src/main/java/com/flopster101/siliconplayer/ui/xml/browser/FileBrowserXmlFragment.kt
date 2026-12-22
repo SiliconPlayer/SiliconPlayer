@@ -69,6 +69,7 @@ class FileBrowserXmlFragment : Fragment() {
     private val scrollPositions = HashMap<String, Pair<Int, Int>>()
     private val interpolator = FastOutSlowInInterpolator()
     private var isSelectionMode: Boolean = false
+    private var currentDisplayPath: String = ""
     private val selectedKeys = LinkedHashSet<String>()
     private var selectionAnchorKey: String? = null
     private var pendingExportFiles: List<File> = emptyList()
@@ -411,14 +412,15 @@ class FileBrowserXmlFragment : Fragment() {
                 sizeBytes = if (item.kind == BrowserEntryKind.DIRECTORY) null else file.length()
             )
         }
+        val infoPath = currentDisplayPath.ifBlank { currentPathKey }
         val storageLabel = when {
-            currentPathKey.startsWith(Environment.getExternalStorageDirectory().absolutePath) -> "Internal storage"
-            currentPathKey == "/" -> "Root"
+            infoPath.startsWith(Environment.getExternalStorageDirectory().absolutePath) -> "Internal storage"
+            infoPath == "/" -> "Root"
             else -> "Storage"
         }
         val fields = buildBrowserInfoFields(
             entries = entries,
-            path = currentPathKey,
+            path = infoPath,
             storageOrHostLabel = "Storage",
             storageOrHost = storageLabel
         )
@@ -588,14 +590,17 @@ class FileBrowserXmlFragment : Fragment() {
         title: String,
         breadcrumbs: List<Pair<String, String>>,
         showLoadingView: Boolean = true,
-        exitSelection: Boolean = true
+        exitSelection: Boolean = true,
+        displayPath: String = pathKey,
+        storageLabelOverride: String? = null,
+        pathIconRes: Int? = null
     ) {
         if (_binding == null) return
         hideStorageLocations()
         if (exitSelection) exitSelectionMode()
         saveCurrentScrollPosition()
         currentPathKey = pathKey
-        updatePathHeader(pathKey, title)
+        updatePathHeader(pathKey, title, displayPath, storageLabelOverride, pathIconRes)
         renderBreadcrumbs(breadcrumbs)
         adapter.submitList(null)
         binding.rvBrowserEntries.visibility = View.GONE
@@ -608,16 +613,25 @@ class FileBrowserXmlFragment : Fragment() {
         }
     }
 
-    private fun updatePathHeader(pathKey: String, title: String) {
+    private fun updatePathHeader(
+        pathKey: String,
+        title: String,
+        displayPath: String = pathKey,
+        storageLabelOverride: String? = null,
+        pathIconRes: Int? = null
+    ) {
         val internalRoot = Environment.getExternalStorageDirectory().absolutePath
         val isInternal = pathKey.startsWith(internalRoot)
-        binding.tvStorageLabel.text = when {
+        currentDisplayPath = displayPath
+        binding.tvStorageLabel.text = storageLabelOverride ?: when {
             isInternal -> "Internal storage"
             pathKey == "/" -> "Root"
             else -> title
         }
-        binding.ivPathIcon.setImageResource(if (isInternal) R.drawable.ic_smartphone else R.drawable.ic_tag_hash)
-        binding.tvCurrentPath.text = pathKey
+        binding.ivPathIcon.setImageResource(
+            pathIconRes ?: if (isInternal) R.drawable.ic_smartphone else R.drawable.ic_tag_hash
+        )
+        binding.tvCurrentPath.text = displayPath
     }
 
     fun submitDirectory(
@@ -628,13 +642,16 @@ class FileBrowserXmlFragment : Fragment() {
         restoreScroll: Boolean,
         transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE,
         forceAppearAnimation: Boolean = false,
-        showFileIconChipBackground: Boolean = true
+        showFileIconChipBackground: Boolean = true,
+        displayPath: String = pathKey,
+        storageLabelOverride: String? = null,
+        pathIconRes: Int? = null
     ) {
         if (_binding == null) return
         hideStorageLocations()
         currentPathKey = pathKey
         adapter.showFileIconChipBackground = showFileIconChipBackground
-        updatePathHeader(pathKey, title)
+        updatePathHeader(pathKey, title, displayPath, storageLabelOverride, pathIconRes)
         renderBreadcrumbs(breadcrumbs)
 
         val shouldAnimateRows = transition != BrowserTransitionDirection.NONE || forceAppearAnimation
