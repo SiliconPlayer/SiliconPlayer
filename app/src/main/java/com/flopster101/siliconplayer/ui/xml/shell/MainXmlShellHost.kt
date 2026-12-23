@@ -257,6 +257,11 @@ class MainXmlShellHost(
     private var visiblePlayableFiles: List<File> = emptyList()
     private var visiblePlayableDirPath: String? = null
     private var playableContextGeneration: Int = 0
+    private var swipePrevTrackKey: String? = null
+    private var swipeNextTrackKey: String? = null
+    private var swipePrevArtwork: Bitmap? = null
+    private var swipeNextArtwork: Bitmap? = null
+    private var swipeArtworkGeneration: Int = 0
     private var browserLoadingDirPath: String? = null
     private val xmlArchiveMounts = HashMap<String, XmlArchiveMountInfo>()
     private var activeTrackPath: String? = null
@@ -2886,6 +2891,62 @@ class MainXmlShellHost(
         playStoredPlaylist(playlist, shuffle = false)
     }
 
+    private fun swipeAdjacentFileKey(offset: Int): String? {
+        val anchorPath = activeTrackPath ?: return null
+        if (isRemoteQueuePlaybackSource(activeTrackSourceId ?: anchorPath)) return null
+        val anchorFile = File(anchorPath)
+        if (visiblePlayableDirPath != anchorFile.parentFile?.absolutePath ||
+            visiblePlayableFiles.isEmpty()
+        ) {
+            return null
+        }
+        val index = visiblePlayableFiles.indexOfFirst { samePath(it.absolutePath, anchorPath) }
+        if (index < 0) return null
+        val target = resolveAdjacentIndex(index, offset, visiblePlayableFiles.size, wrap = false)
+            ?: return null
+        return visiblePlayableFiles.getOrNull(target)?.absolutePath
+    }
+
+    private fun scheduleSwipeArtworkLoads(prevKey: String?, nextKey: String?) {
+        if (prevKey == swipePrevTrackKey && nextKey == swipeNextTrackKey) return
+        swipePrevTrackKey = prevKey
+        swipeNextTrackKey = nextKey
+        swipePrevArtwork = null
+        swipeNextArtwork = null
+        if (prevKey == null && nextKey == null) return
+        val generation = ++swipeArtworkGeneration
+        val prevFile = prevKey?.let(::File)
+        val nextFile = nextKey?.let(::File)
+        playerIoExecutor.execute {
+            val prev = prevFile?.let { file ->
+                runCatching {
+                    loadArtworkBitmapForSource(
+                        context = activity,
+                        displayFile = file,
+                        sourceId = file.absolutePath,
+                        requestUrl = null
+                    )
+                }.getOrNull()
+            }
+            val next = nextFile?.let { file ->
+                runCatching {
+                    loadArtworkBitmapForSource(
+                        context = activity,
+                        displayFile = file,
+                        sourceId = file.absolutePath,
+                        requestUrl = null
+                    )
+                }.getOrNull()
+            }
+            mainHandler.post {
+                if (swipeArtworkGeneration != generation) return@post
+                swipePrevArtwork = prev
+                swipeNextArtwork = next
+                if (hasTrackLoaded) pushPlaybackUiState(lastKnownPlaying)
+            }
+        }
+    }
+
     private fun directNavigationAvailable(offset: Int): Boolean {
         val playlist = activePlaylist
         if (playlist != null && !activePlaylistEntryId.isNullOrBlank() && playlist.entries.isNotEmpty()) {
@@ -3328,6 +3389,9 @@ class MainXmlShellHost(
         } else if (hasTrackLoaded) {
             binding.miniPlayerOverlayContainer.isVisible = !isPlayerExpanded
         }
+        val swipePrevKey = swipeAdjacentFileKey(-1)
+        val swipeNextKey = swipeAdjacentFileKey(1)
+        scheduleSwipeArtworkLoads(swipePrevKey, swipeNextKey)
         updateVisualizer(isPlaying, placeholderIcon, file)
         renderFullscreenVisualization(
             isPlaying = isPlaying,
@@ -3369,7 +3433,12 @@ class MainXmlShellHost(
             artwork = activeTrackArtwork,
             placeholderIconRes = placeholderIcon,
             visualizerActive = visualizerActiveFlag,
-            artworkCornerRadiusDp = artworkCornerRadiusDp
+            artworkCornerRadiusDp = artworkCornerRadiusDp,
+            swipePrevArtwork = swipePrevArtwork,
+            swipeNextArtwork = swipeNextArtwork,
+            canSwipePrevious = swipePrevKey != null,
+            canSwipeNext = swipeNextKey != null,
+            swipeTrackKey = activeTrackSourceId ?: activeTrackPath
         )
         if (playerState != lastPublishedPlayerState) {
             lastPublishedPlayerState = playerState
@@ -3995,6 +4064,12 @@ class MainXmlShellHost(
         override fun onNext(forceTrack: Boolean) = handleNextTrack(forceTrack)
         override fun onCycleRepeat() = handleCycleRepeat()
         override fun onEnterFullscreen() = setVisualizationFullscreen(true)
+        override fun onSwipePreviousTrack() {
+            if (hasTrackLoaded) playAdjacentQueueEntry(-1, wrap = false)
+        }
+        override fun onSwipeNextTrack() {
+            if (hasTrackLoaded) playAdjacentQueueEntry(1, wrap = false)
+        }
     }
 
     private fun tagFor(view: MainView): String = "xml_shell_${view.name.lowercase()}"

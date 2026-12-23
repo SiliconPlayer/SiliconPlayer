@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.isVisible
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.RepeatMode
 import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
@@ -46,6 +47,8 @@ class PlayerViewController(
         fun onNext(forceTrack: Boolean)
         fun onCycleRepeat()
         fun onEnterFullscreen()
+        fun onSwipePreviousTrack()
+        fun onSwipeNextTrack()
     }
 
     data class UiState(
@@ -80,7 +83,12 @@ class PlayerViewController(
         val artwork: Bitmap? = null,
         val placeholderIconRes: Int = R.drawable.ic_placeholder_music_note,
         val visualizerActive: Boolean = false,
-        val artworkCornerRadiusDp: Int = 16
+        val artworkCornerRadiusDp: Int = 16,
+        val swipePrevArtwork: Bitmap? = null,
+        val swipeNextArtwork: Bitmap? = null,
+        val canSwipePrevious: Boolean = false,
+        val canSwipeNext: Boolean = false,
+        val swipeTrackKey: String? = null
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -113,6 +121,12 @@ class PlayerViewController(
     private var dragTranslation = 0f
     private var fullscreenAffordanceVisible = false
     private val hideFullscreenAffordanceRunnable = Runnable { setFullscreenAffordance(false) }
+    private var swipeOffsetPx = 0f
+    private var pendingSwipeOffsetPx = 0f
+    private var swipeHoriz = false
+    private var swipeTracking = false
+    private var swipeAnimating = false
+    private var swipeTrackKey: String? = null
 
     val visualizerSurfaceSlot: FrameLayout
         get() = binding.playerVisualizerSurfaceSlot
@@ -193,6 +207,7 @@ class PlayerViewController(
             binding.playerTitleCluster.paddingBottom
         )
 
+        configureSwipePreview(state)
         if (!state.visualizerActive) {
             setFullscreenAffordance(false)
         }
@@ -523,6 +538,9 @@ class PlayerViewController(
                     tapDownX = event.rawX
                     tapDownY = event.rawY
                     tapMoved = false
+                    swipeHoriz = false
+                    swipeTracking = false
+                    pendingSwipeOffsetPx = 0f
                     tapCandidate = currentState.visualizerActive &&
                         isInArtworkCard(event.rawX, event.rawY)
                     draggingDown = false
@@ -530,11 +548,32 @@ class PlayerViewController(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - tapDownX
                     val dy = event.rawY - dragStartY
-                    if (kotlin.math.abs(event.rawX - tapDownX) > slop ||
-                        kotlin.math.abs(dy) > slop
-                    ) {
+                    if (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) {
                         tapMoved = true
+                    }
+                    if (!swipeTracking && !swipeAnimating &&
+                        (currentState.canSwipePrevious || currentState.canSwipeNext) &&
+                        kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy) &&
+                        isInArtworkCard(tapDownX, tapDownY)
+                    ) {
+                        swipeTracking = true
+                        swipeHoriz = true
+                    }
+                    if (swipeTracking) {
+                        val cardWidth = binding.playerArtworkCard.width.coerceAtLeast(1)
+                        val pageOffset = cardWidth * 1.32f
+                        val minOffset = if (currentState.canSwipeNext) -pageOffset else 0f
+                        val maxOffset = if (currentState.canSwipePrevious) pageOffset else 0f
+                        val clamped = if (currentState.canSwipePrevious || currentState.canSwipeNext) {
+                            ((event.rawX - tapDownX)).coerceIn(minOffset, maxOffset)
+                        } else 0f
+                        swipeOffsetPx = clamped
+                        binding.playerArtworkSwipePrevCard?.translationX = swipeOffsetPx - pageOffset
+                        binding.playerArtworkSwipeNextCard?.translationX = swipeOffsetPx + pageOffset
+                        binding.playerArtworkCard.translationX = swipeOffsetPx
+                        return@setOnTouchListener true
                     }
                     if (!draggingDown && dy > slop) {
                         draggingDown = true
@@ -546,6 +585,48 @@ class PlayerViewController(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (swipeHoriz) {
+                        swipeTracking = false
+                        swipeHoriz = false
+                        val cardWidth = binding.playerArtworkCard.width.coerceAtLeast(1)
+                        val pageOffset = cardWidth * 1.32f
+                        val threshold = cardWidth * 0.24f
+                        val commitDirection = when {
+                            swipeOffsetPx <= -threshold && currentState.canSwipeNext -> 1
+                            swipeOffsetPx >= threshold && currentState.canSwipePrevious -> -1
+                            else -> 0
+                        }
+                        swipeAnimating = true
+                        val target = when (commitDirection) {
+                            1 -> -pageOffset
+                            -1 -> pageOffset
+                            else -> 0f
+                        }
+                        val duration = if (commitDirection == 0) 210L else 240L
+                        binding.playerArtworkCard.animate().cancel()
+                        val animator = android.animation.ValueAnimator.ofFloat(swipeOffsetPx, target)
+                        animator.duration = duration
+                        animator.addUpdateListener { anim ->
+                            swipeOffsetPx = anim.animatedValue as Float
+                            binding.playerArtworkSwipePrevCard?.translationX = swipeOffsetPx - pageOffset
+                            binding.playerArtworkSwipeNextCard?.translationX = swipeOffsetPx + pageOffset
+                            binding.playerArtworkCard.translationX = swipeOffsetPx
+                        }
+                        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+                            override fun onAnimationEnd(animation: android.animation.Animator) {
+                                if (commitDirection == -1) callbacks.onSwipePreviousTrack()
+                                if (commitDirection == 1) callbacks.onSwipeNextTrack()
+                                swipeOffsetPx = 0f
+                                pendingSwipeOffsetPx = 0f
+                                binding.playerArtworkSwipePrevCard?.translationX = -pageOffset
+                                binding.playerArtworkSwipeNextCard?.translationX = pageOffset
+                                binding.playerArtworkCard.translationX = 0f
+                                swipeAnimating = false
+                            }
+                        })
+                        animator.start()
+                        return@setOnTouchListener true
+                    }
                     if (event.actionMasked == MotionEvent.ACTION_UP &&
                         !draggingDown && tapCandidate && !tapMoved &&
                         currentState.visualizerActive
@@ -589,6 +670,54 @@ class PlayerViewController(
                 }
                 else -> true
             }
+        }
+    }
+
+    private fun configureSwipePreview(state: UiState) {
+        val prevCard = binding.playerArtworkSwipePrevCard
+        val nextCard = binding.playerArtworkSwipeNextCard
+        val prevImage = binding.playerArtworkSwipePrevImage
+        val nextImage = binding.playerArtworkSwipeNextImage
+        if (prevCard == null || nextCard == null) return
+        val density = binding.root.resources.displayMetrics.density
+        val radiusPx = state.artworkCornerRadiusDp.coerceIn(0, 48) * density
+        prevCard.radius = radiusPx
+        nextCard.radius = radiusPx
+        if (swipeTrackKey != state.swipeTrackKey && !swipeAnimating) {
+            swipeTrackKey = state.swipeTrackKey
+            swipeOffsetPx = 0f
+            pendingSwipeOffsetPx = 0f
+            binding.playerArtworkCard.translationX = 0f
+        }
+        prevCard.isVisible = state.canSwipePrevious
+        nextCard.isVisible = state.canSwipeNext
+        if (state.canSwipePrevious) {
+            val artwork = state.swipePrevArtwork
+            if (artwork != null) {
+                prevImage.setImageBitmap(artwork)
+                prevImage.imageTintList = null
+            } else {
+                prevImage.setImageResource(state.placeholderIconRes)
+                prevImage.imageTintList = android.content.res.ColorStateList.valueOf(primaryColor)
+            }
+        }
+        if (state.canSwipeNext) {
+            val artwork = state.swipeNextArtwork
+            if (artwork != null) {
+                nextImage.setImageBitmap(artwork)
+                nextImage.imageTintList = null
+            } else {
+                nextImage.setImageResource(state.placeholderIconRes)
+                nextImage.imageTintList = android.content.res.ColorStateList.valueOf(primaryColor)
+            }
+        }
+        val cardWidth = binding.playerArtworkCard.width.takeIf { it > 0 }
+            ?: binding.playerArtworkCard.layoutParams?.width ?: 0
+        if (cardWidth > 0) {
+            val pageOffset = cardWidth.toFloat() * 1.32f
+            prevCard.translationX = swipeOffsetPx - pageOffset
+            nextCard.translationX = swipeOffsetPx + pageOffset
+            binding.playerArtworkCard.translationX = swipeOffsetPx
         }
     }
 
