@@ -141,7 +141,12 @@ import com.flopster101.siliconplayer.ensureRecentArtworkThumbnailCached
 import com.flopster101.siliconplayer.formatByteCount
 import com.flopster101.siliconplayer.inferredDisplayTitleForName
 import com.flopster101.siliconplayer.inferredPrimaryExtensionForName
+import com.flopster101.siliconplayer.isSupportedPlaylistFile
 import com.flopster101.siliconplayer.isSupportedPlaylistFileName
+import com.flopster101.siliconplayer.buildImportedPlaylist
+import com.flopster101.siliconplayer.parsePlaylistFileDocument
+import com.flopster101.siliconplayer.resolveAdjacentIndex
+import com.flopster101.siliconplayer.isRemoteQueuePlaybackSource
 import com.flopster101.siliconplayer.parseHttpSourceSpecFromInput
 import com.flopster101.siliconplayer.parseSmbSourceSpecFromInput
 import com.flopster101.siliconplayer.placeholderArtworkDrawableResIdForFile
@@ -248,6 +253,9 @@ class MainXmlShellHost(
     private var browserLoadGeneration: Int = 0
     private var currentBrowserListingDir: String? = null
     private var currentBrowserListing: List<FileItem> = emptyList()
+    private var visiblePlayableFiles: List<File> = emptyList()
+    private var visiblePlayableDirPath: String? = null
+    private var playableContextGeneration: Int = 0
     private var browserLoadingDirPath: String? = null
     private val xmlArchiveMounts = HashMap<String, XmlArchiveMountInfo>()
     private var activeTrackPath: String? = null
@@ -305,6 +313,7 @@ class MainXmlShellHost(
     private var activeRepeatMode: RepeatMode = RepeatMode.None
     private var persistRepeatMode: Boolean = true
     private var previousRestartsAfterThreshold: Boolean = true
+    private var playlistWrapNavigation: Boolean = true
     private var artworkCornerRadiusDp: Int = AppDefaults.Player.artworkCornerRadiusDp
     private var showAudioOutputRouteChip: Boolean = AppDefaults.Player.showAudioOutputRouteChip
     private var filenameDisplayMode: FilenameDisplayMode = AppDefaults.Player.filenameDisplayMode
@@ -349,10 +358,10 @@ class MainXmlShellHost(
                     if (nearEnd) {
                         when (activeRepeatMode.endAction()) {
                             PlaybackEndAction.Advance -> {
-                                if (!playAdjacentQueueEntry(1)) syncLivePlaybackUi()
+                                if (!playAdjacentQueueEntry(1, wrap = false)) syncLivePlaybackUi()
                             }
                             PlaybackEndAction.AdvanceWrap -> {
-                                if (!playAdjacentQueueEntry(1)) syncLivePlaybackUi()
+                                if (!playAdjacentQueueEntry(1, wrap = true)) syncLivePlaybackUi()
                             }
                             PlaybackEndAction.Restart -> {
                                 runCatching { main?.seekTo(0.0) }
@@ -1954,6 +1963,61 @@ class MainXmlShellHost(
     private fun browserFragment(): FileBrowserXmlFragment? =
         activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser)) as? FileBrowserXmlFragment
 
+    private fun schedulePlayableContextForAnchor(path: String) {
+        val anchor = File(path)
+        val parent = anchor.parentFile ?: return
+        if (visiblePlayableDirPath == parent.absolutePath &&
+            visiblePlayableFiles.any { samePath(it.absolutePath, anchor.absolutePath) }
+        ) {
+            return
+        }
+        if (isRemoteQueuePlaybackSource(path)) return
+        if (!parent.exists() || !parent.isDirectory) return
+        val generation = ++playableContextGeneration
+        ioExecutor.execute {
+            val repository = createLocalRepository()
+            val files = runCatching {
+                repository.getFiles(parent)
+                    .asSequence()
+                    .filter { item ->
+                        !item.isDirectory &&
+                            (repository.isPlayableFile(item) || isSupportedPlaylistFile(item.file))
+                    }
+                    .map { item -> item.file }
+                    .toList()
+            }.getOrElse { emptyList() }
+            mainHandler.post {
+                if (playableContextGeneration != generation) return@post
+                visiblePlayableDirPath = parent.absolutePath
+                visiblePlayableFiles = files
+                if (hasTrackLoaded) syncLivePlaybackUi()
+            }
+        }
+    }
+
+    private fun createLocalRepository(): FileRepository {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val supportedExts = runCatching {
+            (activity as? MainActivity)?.getSupportedExtensions()
+                ?.map { it.lowercase(Locale.ROOT) }
+                ?.toSet()
+                .orEmpty()
+        }.getOrDefault(emptySet())
+        val sortArchivesBeforeFiles = prefs.getBoolean(
+            AppPreferenceKeys.BROWSER_SORT_ARCHIVES_BEFORE_FILES,
+            true
+        )
+        val nameSortMode = BrowserNameSortMode.fromStorage(
+            prefs.getString(AppPreferenceKeys.BROWSER_NAME_SORT_MODE, null)
+        )
+        return FileRepository(
+            supportedExtensions = supportedExts,
+            prefs = prefs,
+            sortArchivesBeforeFiles = sortArchivesBeforeFiles,
+            nameSortMode = nameSortMode
+        )
+    }
+
     private fun loadDirectoryIntoBrowser(
         dir: File,
         restoreScroll: Boolean,
@@ -2012,6 +2076,11 @@ class MainXmlShellHost(
                 nameSortMode = nameSortMode
             )
             val listedFiles = runCatching { repository.getFiles(dir) }.getOrElse { emptyList() }
+            val playableFiles = listedFiles
+                .asSequence()
+                .filter { item -> repository.isPlayableFile(item) }
+                .map { item -> item.file }
+                .toList()
             val allFiles = if (archiveMountForLoad == null) {
                 listedFiles
             } else {
@@ -2045,6 +2114,8 @@ class MainXmlShellHost(
                 browserLoadingDirPath = null
                 currentBrowserListingDir = dir.absolutePath
                 currentBrowserListing = allFiles
+                visiblePlayableFiles = playableFiles
+                visiblePlayableDirPath = dir.absolutePath
                 submitBrowserListing(
                     dir = dir,
                     allFiles = allFiles,
@@ -2212,6 +2283,10 @@ class MainXmlShellHost(
         persistRepeatMode = prefs.getBoolean(AppPreferenceKeys.PERSIST_REPEAT_MODE, true)
         previousRestartsAfterThreshold = prefs.getBoolean(
             AppPreferenceKeys.PREVIOUS_RESTART_AFTER_THRESHOLD,
+            true
+        )
+        playlistWrapNavigation = prefs.getBoolean(
+            AppPreferenceKeys.PLAYLIST_WRAP_NAVIGATION,
             true
         )
         artworkCornerRadiusDp = prefs.getInt(
@@ -2566,6 +2641,7 @@ class MainXmlShellHost(
             pushPlaybackUiState(isPlaying = true)
             persistActivePlaylistSession()
             persistResumeCheckpoint(force = true)
+            schedulePlayableContextForAnchor(path)
             recordRecentPlayedFile(path, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
             (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
         }.onFailure { err ->
@@ -2638,37 +2714,149 @@ class MainXmlShellHost(
         )
     }
 
-    private fun playAdjacentQueueEntry(offset: Int, wrap: Boolean = true): Boolean {
-        val playlist = activePlaylist ?: return false
-        val currentId = activePlaylistEntryId ?: return false
-        val entries = playlist.entries
-        if (entries.isEmpty()) return false
-        val session = playbackSession
-        val targetIndex = session?.adjacent(currentId, offset, wrap = wrap)?.first
-            ?: run {
-                val currentIndex = entries.indexOfFirst { it.id == currentId }
-                if (currentIndex < 0) return false
-                val raw = currentIndex + offset
-                val resolved = if (wrap) {
-                    ((raw % entries.size) + entries.size) % entries.size
-                } else {
-                    raw
+    private fun playAdjacentQueueEntry(offset: Int, wrap: Boolean? = null): Boolean {
+        val playlist = activePlaylist
+        val currentId = activePlaylistEntryId
+        if (playlist != null && !currentId.isNullOrBlank() && playlist.entries.isNotEmpty()) {
+            val shouldWrap = wrap ?: playlistWrapNavigation
+            val session = playbackSession
+            val navigation = session?.adjacent(currentId, offset, wrap = shouldWrap)
+            val targetIndex = navigation?.first
+                ?: run {
+                    val currentIndex = playlist.entries.indexOfFirst { it.id == currentId }
+                    resolveAdjacentIndex(currentIndex, offset, playlist.entries.size, shouldWrap)
+                        ?: return false
                 }
-                if (resolved !in entries.indices) return false
-                resolved
+            val target = playlist.entries.getOrNull(targetIndex) ?: return false
+            if (navigation?.wrapped == true) {
+                Toast.makeText(
+                    activity,
+                    if (offset < 0) "Wrapped to last track" else "Wrapped to first track",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
-        val target = entries.getOrNull(targetIndex) ?: return false
-        activePlaylistEntryId = target.id
-        runCatching {
-            session?.activate(
-                playlist,
-                shuffle = activePlaylistShuffleActive,
-                entryId = target.id,
-                reorder = false
+            activePlaylistEntryId = target.id
+            runCatching {
+                session?.activate(
+                    playlist,
+                    shuffle = activePlaylistShuffleActive,
+                    entryId = target.id,
+                    reorder = false
+                )
+            }
+            playQueueEntry(target)
+            return true
+        }
+        return playAdjacentLocalFile(offset, wrap ?: playlistWrapNavigation)
+    }
+
+    private fun playAdjacentLocalFile(offset: Int, wrap: Boolean): Boolean {
+        val anchorPath = activeTrackPath ?: return false
+        val sourceId = activeTrackSourceId ?: anchorPath
+        if (isRemoteQueuePlaybackSource(sourceId)) return false
+        val anchorFile = File(anchorPath)
+        val parentDirectory = anchorFile.parentFile
+        val repository = createLocalRepository()
+        val candidates = if (
+            visiblePlayableDirPath == anchorFile.parentFile?.absolutePath &&
+            visiblePlayableFiles.isNotEmpty() &&
+            visiblePlayableFiles.any { samePath(it.absolutePath, anchorPath) }
+        ) {
+            visiblePlayableFiles
+        } else if (parentDirectory != null && parentDirectory.exists() && parentDirectory.isDirectory) {
+            runCatching {
+                repository.getFiles(parentDirectory)
+                    .asSequence()
+                    .filter { item ->
+                        !item.isDirectory &&
+                            (repository.isPlayableFile(item) || isSupportedPlaylistFile(item.file))
+                    }
+                    .map { item -> item.file }
+                    .toList()
+            }.getOrElse { emptyList() }
+        } else {
+            listOf(anchorFile)
+        }
+        val filtered = candidates.filter { file ->
+            samePath(file.absolutePath, anchorPath) ||
+                (activePlaylist?.entries.orEmpty().none { entry ->
+                    val local = resolvePlaylistEntryLocalFile(entry.source)
+                    local != null && samePath(local.absolutePath, file.absolutePath)
+                })
+        }
+        if (filtered.isEmpty()) return false
+        val currentIndex = filtered.indexOfFirst { samePath(it.absolutePath, anchorPath) }
+        if (currentIndex !in filtered.indices) return false
+        val targetIndex = resolveAdjacentIndex(currentIndex, offset, filtered.size, wrap) ?: return false
+        if (wrap && currentIndex + offset !in filtered.indices && filtered.size > 1) {
+            Toast.makeText(
+                activity,
+                if (offset < 0) "Wrapped to last track" else "Wrapped to first track",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        val targetFile = filtered.getOrNull(targetIndex) ?: return false
+        if (isSupportedPlaylistFile(targetFile)) {
+            openLocalPlaylistFile(targetFile)
+        } else {
+            loadAndPlayTrack(
+                path = targetFile.absolutePath,
+                title = targetFile.nameWithoutExtension,
+                artist = null
             )
         }
-        playQueueEntry(target)
         return true
+    }
+
+    private fun openLocalPlaylistFile(file: File) {
+        val document = parsePlaylistFileDocument(file, file.absolutePath) ?: return
+        if (document.entries.isEmpty()) {
+            Toast.makeText(activity, "Unable to open playlist", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val playlist = buildImportedPlaylist(document)
+        playStoredPlaylist(playlist, shuffle = false)
+    }
+
+    private fun directNavigationAvailable(offset: Int): Boolean {
+        val playlist = activePlaylist
+        if (playlist != null && !activePlaylistEntryId.isNullOrBlank() && playlist.entries.isNotEmpty()) {
+            return canNavigatePlaylist(playlist, offset)
+        }
+        val anchorPath = activeTrackPath ?: return false
+        val sourceId = activeTrackSourceId ?: anchorPath
+        if (isRemoteQueuePlaybackSource(sourceId)) return false
+        val anchorFile = File(anchorPath)
+        if (visiblePlayableDirPath != anchorFile.parentFile?.absolutePath ||
+            visiblePlayableFiles.isEmpty()
+        ) {
+            return false
+        }
+        val candidates = visiblePlayableFiles
+        val filtered = candidates.filter { file ->
+            samePath(file.absolutePath, anchorPath) ||
+                (activePlaylist?.entries.orEmpty().none { entry ->
+                    val local = resolvePlaylistEntryLocalFile(entry.source)
+                    local != null && samePath(local.absolutePath, file.absolutePath)
+                })
+        }
+        val currentIndex = filtered.indexOfFirst { samePath(it.absolutePath, anchorPath) }
+        return if (playlistWrapNavigation) {
+            currentIndex >= 0 && filtered.size > 1
+        } else {
+            if (offset < 0) currentIndex > 0 else currentIndex in 0 until (filtered.size - 1)
+        }
+    }
+
+    private fun canNavigatePlaylist(playlist: StoredPlaylist, offset: Int): Boolean {
+        val entries = playlist.entries
+        val currentIndex = entries.indexOfFirst { it.id == activePlaylistEntryId }
+        if (currentIndex < 0) return false
+        return if (playlistWrapNavigation) {
+            entries.size > 1
+        } else {
+            if (offset < 0) currentIndex > 0 else currentIndex < entries.size - 1
+        }
     }
 
     private fun currentPlaylistMetadataEntry(): PlaylistTrackEntry? {
@@ -2684,15 +2872,14 @@ class MainXmlShellHost(
         val pinnedSubtune = isPlaylistSubtunePinned(currentPlaylistMetadataEntry())
         val transportCount = pinnedTransportSubtuneCount(activeTrackSubtuneCount, pinnedSubtune)
         val transportIndex = pinnedTransportSubtuneIndex(activeTrackCurrentSubtuneIndex, pinnedSubtune)
-        val queueNavigation = activePlaylist?.entries?.size?.let { it > 1 } == true
         return SubtuneTransportState(
             hasTrack = hasTrackLoaded && activeTrackPath != null,
             currentSubtuneIndex = transportIndex,
             subtuneCount = transportCount,
             canPreviousSubtune = transportIndex > 0,
             canNextSubtune = transportIndex < transportCount - 1,
-            canPreviousTrack = activeTrackPath != null,
-            canNextTrack = queueNavigation,
+            canPreviousTrack = directNavigationAvailable(-1),
+            canNextTrack = directNavigationAvailable(1),
             previousRestartsAfterThreshold = previousRestartsAfterThreshold
         )
     }
@@ -3208,10 +3395,10 @@ class MainXmlShellHost(
     private fun handlePreviousTrack(forceTrack: Boolean) {
         if (!hasTrackLoaded) return
         val transport = computeTransportState()
-        val queueNavigation = activePlaylist?.entries?.size?.let { it > 1 } == true
+        val hasPreviousTrack = directNavigationAvailable(-1)
         if (transport.useSubtuneTransport) {
             if (forceTrack) {
-                if (queueNavigation) playAdjacentQueueEntry(-1)
+                playAdjacentQueueEntry(-1)
                 return
             }
             when {
@@ -3226,7 +3413,7 @@ class MainXmlShellHost(
                 previousRestartsAfterThreshold = previousRestartsAfterThreshold,
                 hasTrackLoaded = true,
                 positionSeconds = activeTrackPosition,
-                hasPreviousTrack = queueNavigation
+                hasPreviousTrack = hasPreviousTrack
             )
             when (action) {
                 PreviousTrackAction.RestartCurrent -> restartCurrentTrack()
@@ -3253,7 +3440,9 @@ class MainXmlShellHost(
                 return
             }
         }
-        playAdjacentQueueEntry(1)
+        if (!playAdjacentQueueEntry(1)) {
+            syncLivePlaybackUi()
+        }
     }
 
     private fun selectSubtune(index: Int) {
