@@ -45,6 +45,7 @@ class PlayerViewController(
         fun onPlayPause()
         fun onNext(forceTrack: Boolean)
         fun onCycleRepeat()
+        fun onEnterFullscreen()
     }
 
     data class UiState(
@@ -104,8 +105,14 @@ class PlayerViewController(
     )
 
     private var dragStartY = 0f
+    private var tapDownX = 0f
+    private var tapDownY = 0f
+    private var tapCandidate = false
+    private var tapMoved = false
     private var draggingDown = false
     private var dragTranslation = 0f
+    private var fullscreenAffordanceVisible = false
+    private val hideFullscreenAffordanceRunnable = Runnable { setFullscreenAffordance(false) }
 
     val visualizerSurfaceSlot: FrameLayout
         get() = binding.playerVisualizerSurfaceSlot
@@ -144,6 +151,10 @@ class PlayerViewController(
             true
         }
         binding.playerBtnRepeat.setOnClickListener { callbacks.onCycleRepeat() }
+        binding.playerBtnFullscreen.setOnClickListener {
+            setFullscreenAffordance(false)
+            callbacks.onEnterFullscreen()
+        }
 
         applyArtworkBackground()
         wireSeekSlider()
@@ -182,6 +193,9 @@ class PlayerViewController(
             binding.playerTitleCluster.paddingBottom
         )
 
+        if (!state.visualizerActive) {
+            setFullscreenAffordance(false)
+        }
         binding.playerBtnFavorite.visibility = if (state.showFavorite) View.VISIBLE else View.GONE
         binding.playerBtnFavorite.setImageResource(
             if (state.isFavorited) R.drawable.ic_star_filled else R.drawable.ic_star_outline
@@ -286,6 +300,41 @@ class PlayerViewController(
         binding.playerRoot.translationY = 0f
         draggingDown = false
         dragTranslation = 0f
+        setFullscreenAffordance(false)
+    }
+
+    fun release() {
+        mainHandler.removeCallbacksAndMessages(null)
+        binding.playerBtnFullscreen.animate().cancel()
+    }
+
+    private fun setFullscreenAffordance(visible: Boolean) {
+        mainHandler.removeCallbacks(hideFullscreenAffordanceRunnable)
+        val view = binding.playerBtnFullscreen
+        if (fullscreenAffordanceVisible == visible && (view.visibility == View.VISIBLE) == visible) {
+            if (visible) mainHandler.postDelayed(hideFullscreenAffordanceRunnable, 2500L)
+            return
+        }
+        fullscreenAffordanceVisible = visible
+        view.animate().cancel()
+        if (visible) {
+            view.alpha = 0f
+            view.visibility = View.VISIBLE
+            view.animate().alpha(1f).setDuration(160L).start()
+            mainHandler.postDelayed(hideFullscreenAffordanceRunnable, 2500L)
+        } else {
+            view.animate().alpha(0f).setDuration(140L).withEndAction {
+                if (!fullscreenAffordanceVisible) view.visibility = View.GONE
+            }.start()
+        }
+    }
+
+    private fun isInArtworkCard(rawX: Float, rawY: Float): Boolean {
+        val card = binding.playerArtworkCard
+        val loc = IntArray(2)
+        card.getLocationOnScreen(loc)
+        return rawX >= loc[0] && rawX <= loc[0] + card.width &&
+            rawY >= loc[1] && rawY <= loc[1] + card.height
     }
 
     private fun resolveTechLine(lines: List<String>): String {
@@ -471,12 +520,22 @@ class PlayerViewController(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     dragStartY = event.rawY
+                    tapDownX = event.rawX
+                    tapDownY = event.rawY
+                    tapMoved = false
+                    tapCandidate = currentState.visualizerActive &&
+                        isInArtworkCard(event.rawX, event.rawY)
                     draggingDown = false
                     dragTranslation = 0f
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = event.rawY - dragStartY
+                    if (kotlin.math.abs(event.rawX - tapDownX) > slop ||
+                        kotlin.math.abs(dy) > slop
+                    ) {
+                        tapMoved = true
+                    }
                     if (!draggingDown && dy > slop) {
                         draggingDown = true
                     }
@@ -487,6 +546,21 @@ class PlayerViewController(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (event.actionMasked == MotionEvent.ACTION_UP &&
+                        !draggingDown && tapCandidate && !tapMoved &&
+                        currentState.visualizerActive
+                    ) {
+                        val card = binding.playerArtworkCard
+                        val loc = IntArray(2)
+                        card.getLocationOnScreen(loc)
+                        val fraction = if (card.width > 0) {
+                            (event.rawX - loc[0]) / card.width
+                        } else 0.5f
+                        if (fraction in 0.35f..0.65f) {
+                            setFullscreenAffordance(true)
+                        }
+                    }
+                    tapCandidate = false
                     if (draggingDown) {
                         val rootHeight = v.height.coerceAtLeast(1)
                         if (dragTranslation >= decisionThreshold) {

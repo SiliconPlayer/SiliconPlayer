@@ -175,8 +175,30 @@
                         android:id="@+id/player_visualizer_surface_slot"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent" />
+
                 </FrameLayout>
             </com.google.android.material.card.MaterialCardView>
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/player_btn_fullscreen"
+                style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="Enter fullscreen"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:visibility="gone"
+                app:backgroundTint="#73000000"
+                app:cornerRadius="20dp"
+                app:icon="@drawable/ic_fullscreen"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="22dp"
+                app:iconTint="@android:color/white"
+                app:layout_constraintBottom_toBottomOf="@id/player_artwork_card"
+                app:layout_constraintEnd_toEndOf="@id/player_artwork_card"
+                app:layout_constraintStart_toStartOf="@id/player_artwork_card"
+                app:layout_constraintTop_toTopOf="@id/player_artwork_card" />
+
         </androidx.constraintlayout.widget.ConstraintLayout>
     </FrameLayout>
 

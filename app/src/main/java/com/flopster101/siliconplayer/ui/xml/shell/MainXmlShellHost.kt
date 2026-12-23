@@ -18,6 +18,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.view.LayoutInflater
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -125,9 +126,16 @@ import com.flopster101.siliconplayer.RecentPathEntry
 import com.flopster101.siliconplayer.StoredPlaylist
 import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.VisualizationMode
+import com.flopster101.siliconplayer.isVisualizationModeSelectable
+import com.flopster101.siliconplayer.parseEnabledVisualizationModes
+import com.flopster101.siliconplayer.selectableVisualizationModes
+import com.flopster101.siliconplayer.ui.screens.FullscreenTickerPrefs
+import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
+import com.flopster101.siliconplayer.ui.xml.visualization.FullscreenVisualizationXmlController
 import com.flopster101.siliconplayer.ui.xml.visualization.VisualizerXmlRenderer
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
 import com.flopster101.siliconplayer.databinding.ActivityMainShellBinding
+import com.flopster101.siliconplayer.databinding.ViewFullscreenVisualizationBinding
 import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
 import com.flopster101.siliconplayer.ensureRecentArtworkThumbnailCached
 import com.flopster101.siliconplayer.formatByteCount
@@ -288,6 +296,11 @@ class MainXmlShellHost(
     private var activePlaylistShuffleActive: Boolean = false
     private var visualizerRenderer: VisualizerXmlRenderer? = null
     private var visualizerActiveFlag: Boolean = false
+    private var fullscreenVisualizationBinding: ViewFullscreenVisualizationBinding? = null
+    private var fullscreenVisualizationController: FullscreenVisualizationXmlController? = null
+    private var fullscreenVisualizerRenderer: VisualizerXmlRenderer? = null
+    private var isVisualizationFullscreen: Boolean = false
+    private var visualizerHostPaused: Boolean = false
     private var preferredRepeatMode: RepeatMode = RepeatMode.None
     private var activeRepeatMode: RepeatMode = RepeatMode.None
     private var persistRepeatMode: Boolean = true
@@ -376,6 +389,10 @@ class MainXmlShellHost(
 
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
+            if (isVisualizationFullscreen) {
+                setVisualizationFullscreen(false)
+                return
+            }
             if (isPlayerExpanded) {
                 setPlayerExpanded(false)
                 return
@@ -445,7 +462,9 @@ class MainXmlShellHost(
     }
 
     fun onPause() {
+        visualizerHostPaused = true
         visualizerRenderer?.setLifecyclePaused(true)
+        fullscreenVisualizerRenderer?.setLifecyclePaused(true)
         if (hasTrackLoaded) {
             persistResumeCheckpoint(force = true)
             persistActivePlaylistSession()
@@ -456,7 +475,9 @@ class MainXmlShellHost(
         refreshStoragePermissionGate()
         loadPlayerPreferences()
         refreshAudioRoute()
+        visualizerHostPaused = false
         visualizerRenderer?.setLifecyclePaused(false)
+        fullscreenVisualizerRenderer?.setLifecyclePaused(false)
         if (hasTrackLoaded) {
             syncLivePlaybackUi()
         } else if (isPlayerExpanded) {
@@ -581,6 +602,7 @@ class MainXmlShellHost(
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
+        if (::playerController.isInitialized) playerController.release()
         expandedPlayerBinding = newBinding
         playerController = PlayerViewController(
             binding = newBinding,
@@ -600,6 +622,112 @@ class MainXmlShellHost(
             slot = expandedPlayerBinding.playerVisualizerSurfaceSlot
         )
         visualizerActiveFlag = false
+    }
+
+    private fun ensureFullscreenVisualization(): FullscreenVisualizationXmlController {
+        fullscreenVisualizationController?.let { return it }
+        val inflater = LayoutInflater.from(activity)
+        val fb = ViewFullscreenVisualizationBinding.inflate(inflater, binding.mainShellRoot, false)
+        fb.surfaceHost.removeAllViews()
+        fb.root.isVisible = false
+        binding.mainShellRoot.addView(
+            fb.root,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        val controller = FullscreenVisualizationXmlController(
+            activity = activity,
+            binding = fb,
+            callbacks = fullscreenVisualizationCallbacks()
+        )
+        fullscreenVisualizationBinding = fb
+        fullscreenVisualizationController = controller
+        fullscreenVisualizerRenderer = VisualizerXmlRenderer(activity, fb.surfaceHost).also {
+            if (visualizerHostPaused) it.setLifecyclePaused(true)
+        }
+        return controller
+    }
+
+    private fun setVisualizationFullscreen(fullscreen: Boolean) {
+        if (fullscreen == isVisualizationFullscreen) return
+        if (fullscreen && (!isPlayerExpanded || !hasTrackLoaded)) return
+        isVisualizationFullscreen = fullscreen
+        if (fullscreen) ensureFullscreenVisualization()
+        pushPlaybackUiState(lastKnownPlaying)
+    }
+
+    private fun fullscreenVisualizationCallbacks() = object : FullscreenVisualizationXmlController.Callbacks {
+        override fun onExitFullscreen() = setVisualizationFullscreen(false)
+
+        override fun onPlay() {
+            if (!lastKnownPlaying) togglePlayPause()
+        }
+
+        override fun onPause() {
+            if (lastKnownPlaying) togglePlayPause()
+        }
+
+        override fun onPreviousTrack() = handlePreviousTrack(false)
+
+        override fun onNextTrack() = handleNextTrack(false)
+
+        override fun onPreviousSubtune() = selectSubtune(activeTrackCurrentSubtuneIndex - 1)
+
+        override fun onNextSubtune() = selectSubtune(activeTrackCurrentSubtuneIndex + 1)
+
+        override fun onSeek(positionSeconds: Double) = seekToSeconds(positionSeconds)
+
+        override fun onStopAndClear() {
+            setVisualizationFullscreen(false)
+            stopAndClearPlayback()
+        }
+
+        override fun onCycleRepeatMode() = handleCycleRepeat()
+
+        override fun onCycleVisualizationMode() {
+            val prefs = audioPrefs()
+            val enabled = parseEnabledVisualizationModes(
+                prefs.getString(AppPreferenceKeys.VISUALIZATION_ENABLED_MODES, null)
+            )
+            val modes = listOf(VisualizationMode.Off) + selectableVisualizationModes.filter { mode ->
+                isVisualizationModeSelectable(mode, enabled, activeTrackDecoder)
+            }
+            val idx = modes.indexOf(currentVisualizationMode()).takeIf { it >= 0 } ?: 0
+            onFullscreenSelectVisualizationMode(modes[(idx + 1) % modes.size])
+        }
+
+        override fun onSelectVisualizationMode(mode: VisualizationMode) =
+            onFullscreenSelectVisualizationMode(mode)
+
+        override fun onVisualizerAction() {
+            when (currentVisualizationMode()) {
+                VisualizationMode.ProjectM -> runCatching {
+                    SiliconVisNativeBridge.nativeProjectMNextPreset(true)
+                }
+                VisualizationMode.ChannelScope -> {
+                    val prefs = audioPrefs()
+                    val key = AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_ENABLED
+                    prefs.edit()
+                        .putBoolean(
+                            key,
+                            !prefs.getBoolean(key, AppDefaults.Visualization.ChannelScope.textEnabled)
+                        )
+                        .apply()
+                    pushPlaybackUiState(lastKnownPlaying)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun onFullscreenSelectVisualizationMode(mode: VisualizationMode) {
+        audioPrefs().edit()
+            .putString(AppPreferenceKeys.VISUALIZATION_MODE, mode.storageValue)
+            .putString(AppPreferenceKeys.VISUALIZATION_REQUESTED_MODE, mode.storageValue)
+            .apply()
+        pushPlaybackUiState(lastKnownPlaying)
     }
 
     private fun currentVisualizationMode(): VisualizationMode {
@@ -624,33 +752,75 @@ class MainXmlShellHost(
         placeholderIconRes: Int,
         file: File?
     ) {
-        val renderer = visualizerRenderer ?: return
         val mode = currentVisualizationMode()
-        if (mode == VisualizationMode.Off || !hasTrackLoaded || file == null) {
+        val fallback = currentVisualizationFallbackMode()
+        val active = mode != VisualizationMode.Off && hasTrackLoaded && file != null
+        val input = VisualizerXmlRenderer.Input(
+            mode = if (active) mode else VisualizationMode.Off,
+            decoderName = activeTrackDecoder,
+            isPlaying = active && isPlaying && !pendingSeekUi,
+            trackKey = if (active) activeTrackSourceId ?: activeTrackPath else null,
+            artwork = if (active) activeTrackArtwork else null,
+            placeholderIconRes = placeholderIconRes,
+            fallbackMode = fallback
+        )
+        val offInput = input.copy(
+            mode = VisualizationMode.Off,
+            isPlaying = false,
+            trackKey = null,
+            artwork = null
+        )
+        if (isVisualizationFullscreen) {
             visualizerActiveFlag = false
-            renderer.update(
-                VisualizerXmlRenderer.Input(
-                    mode = VisualizationMode.Off,
-                    decoderName = activeTrackDecoder,
-                    isPlaying = false,
-                    trackKey = null,
-                    artwork = null,
-                    placeholderIconRes = placeholderIconRes,
-                    fallbackMode = currentVisualizationFallbackMode()
-                )
-            )
-            return
+            visualizerRenderer?.update(offInput)
+            fullscreenVisualizerRenderer?.update(input)
+        } else {
+            visualizerActiveFlag = active
+            visualizerRenderer?.update(input)
+            fullscreenVisualizerRenderer?.update(offInput)
         }
-        visualizerActiveFlag = true
-        renderer.update(
-            VisualizerXmlRenderer.Input(
-                mode = mode,
-                decoderName = activeTrackDecoder,
-                isPlaying = isPlaying && !pendingSeekUi,
-                trackKey = activeTrackSourceId ?: activeTrackPath,
-                artwork = activeTrackArtwork,
-                placeholderIconRes = placeholderIconRes,
-                fallbackMode = currentVisualizationFallbackMode()
+    }
+
+    private fun renderFullscreenVisualization(
+        isPlaying: Boolean,
+        displayTitle: String,
+        artistAlbum: String,
+        transport: SubtuneTransportState,
+        reliableDuration: Boolean,
+        canSeek: Boolean,
+        formatLabel: String
+    ) {
+        val controller = fullscreenVisualizationController ?: return
+        val prefs = audioPrefs()
+        val mode = currentVisualizationMode()
+        val enabled = parseEnabledVisualizationModes(
+            prefs.getString(AppPreferenceKeys.VISUALIZATION_ENABLED_MODES, null)
+        )
+        val availableModes = listOf(VisualizationMode.Off) + selectableVisualizationModes.filter { m ->
+            isVisualizationModeSelectable(m, enabled, activeTrackDecoder)
+        }
+        val tickerPrefs = FullscreenTickerPrefs.from(prefs)
+        controller.render(
+            FullscreenVisualizationXmlController.UiState(
+                isFullscreen = isVisualizationFullscreen,
+                displayTitle = displayTitle,
+                displayArtistAlbum = artistAlbum,
+                isPlaying = isPlaying,
+                canPrevious = transport.previousEnabled,
+                canNext = transport.nextEnabled,
+                hasSubtuneBefore = transport.hasSubtuneBefore,
+                hasSubtuneAfter = transport.hasSubtuneAfter,
+                positionSeconds = activeTrackPosition,
+                durationSeconds = activeTrackDuration,
+                hasReliableDuration = reliableDuration,
+                canSeek = canSeek,
+                repeatMode = activeRepeatMode,
+                visualizationMode = mode,
+                availableModes = availableModes,
+                tickerEnabled = tickerPrefs.isEnabledFor(mode),
+                tickerDurationSeconds = tickerPrefs.durationSeconds,
+                tickerTrackKey = activeTrackSourceId ?: activeTrackPath,
+                tickerFormatLabel = formatLabel.takeIf { it.isNotBlank() }
             )
         )
     }
@@ -664,6 +834,11 @@ class MainXmlShellHost(
         mainHandler.removeCallbacks(playbackTicker)
         visualizerRenderer?.release()
         visualizerRenderer = null
+        if (::playerController.isInitialized) playerController.release()
+        fullscreenVisualizationController?.release()
+        fullscreenVisualizationController = null
+        fullscreenVisualizerRenderer?.release()
+        fullscreenVisualizerRenderer = null
         unregisterAudioRouteObserver()
         ioExecutor.shutdownNow()
         playerIoExecutor.shutdownNow()
@@ -683,6 +858,9 @@ class MainXmlShellHost(
     }
 
     fun setPlayerExpanded(expanded: Boolean, animated: Boolean = true) {
+        if (!expanded && isVisualizationFullscreen) {
+            setVisualizationFullscreen(false)
+        }
         if (expanded) {
             playerController.resetTransientState()
         }
@@ -2896,6 +3074,15 @@ class MainXmlShellHost(
             binding.miniPlayerOverlayContainer.isVisible = !isPlayerExpanded
         }
         updateVisualizer(isPlaying, placeholderIcon, file)
+        renderFullscreenVisualization(
+            isPlaying = isPlaying,
+            displayTitle = displayTitle,
+            artistAlbum = artistAlbum,
+            transport = transport,
+            reliableDuration = reliableDuration,
+            canSeek = canSeek,
+            formatLabel = extensionLabel
+        )
         val playerState = PlayerViewController.UiState(
             title = displayTitle,
             artistAlbum = artistAlbum,
@@ -3550,6 +3737,7 @@ class MainXmlShellHost(
         override fun onPlayPause() = togglePlayPause()
         override fun onNext(forceTrack: Boolean) = handleNextTrack(forceTrack)
         override fun onCycleRepeat() = handleCycleRepeat()
+        override fun onEnterFullscreen() = setVisualizationFullscreen(true)
     }
 
     private fun tagFor(view: MainView): String = "xml_shell_${view.name.lowercase()}"
