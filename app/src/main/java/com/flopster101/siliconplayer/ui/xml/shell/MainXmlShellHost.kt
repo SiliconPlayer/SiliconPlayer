@@ -18,6 +18,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -832,6 +833,73 @@ class MainXmlShellHost(
                 tickerFormatLabel = formatLabel.takeIf { it.isNotBlank() }
             )
         )
+    }
+
+    private var spaceDownConsumed: Boolean = false
+
+    fun handleKeyEvent(event: KeyEvent): Boolean {
+        val focused = activity.currentFocus
+        if (focused != null && focused.onCheckIsTextEditor()) return false
+        val isDown = event.action == KeyEvent.ACTION_DOWN
+        if (!isDown && event.action != KeyEvent.ACTION_UP) return false
+        if (event.keyCode == KeyEvent.KEYCODE_SPACE) {
+            if (isDown) {
+                val hasTrack = hasTrackLoaded
+                spaceDownConsumed = hasTrack
+                if (spaceDownConsumed) togglePlayPause()
+                return spaceDownConsumed
+            }
+            val consumed = spaceDownConsumed
+            spaceDownConsumed = false
+            return consumed
+        }
+        if (!isDown) return false
+        val inPlayer = isVisualizationFullscreen || isPlayerExpanded
+        if (!inPlayer) return false
+        val transport = computeTransportState()
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (event.isCtrlPressed && transport.canPreviousSubtune) {
+                    selectSubtune(activeTrackCurrentSubtuneIndex - 1)
+                    true
+                } else false
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (event.isCtrlPressed && transport.canNextSubtune) {
+                    selectSubtune(activeTrackCurrentSubtuneIndex + 1)
+                    true
+                } else false
+            }
+            KeyEvent.KEYCODE_PAGE_UP -> {
+                if (hasTrackLoaded && transport.previousEnabled) {
+                    handlePreviousTrack(forceTrack = false)
+                    true
+                } else false
+            }
+            KeyEvent.KEYCODE_PAGE_DOWN -> {
+                if (hasTrackLoaded && transport.nextEnabled) {
+                    handleNextTrack(forceTrack = false)
+                    true
+                } else false
+            }
+            KeyEvent.KEYCODE_MOVE_HOME -> {
+                if (canSeekPlayback(activeTrackPlaybackCapabilities) && activeTrackDuration > 0.0) {
+                    seekToSeconds(0.0)
+                    true
+                } else false
+            }
+            KeyEvent.KEYCODE_R -> {
+                if (supportsLiveRepeatMode(activeTrackPlaybackCapabilities)) {
+                    handleCycleRepeat()
+                    true
+                } else false
+            }
+            KeyEvent.KEYCODE_DEL -> {
+                stopAndClearPlayback()
+                true
+            }
+            else -> false
+        }
     }
 
     fun onSaveInstanceState(outState: Bundle) {
