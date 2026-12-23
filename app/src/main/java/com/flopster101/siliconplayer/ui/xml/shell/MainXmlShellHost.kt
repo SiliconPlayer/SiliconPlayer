@@ -147,7 +147,32 @@ import com.flopster101.siliconplayer.ui.xml.browser.BrowserTransitionDirection
 import com.flopster101.siliconplayer.ui.xml.browser.FileBrowserXmlFragment
 import com.flopster101.siliconplayer.ui.xml.browser.NetworkBrowserXmlFragment
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlDialog
-import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlState
+import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlSession
+import com.flopster101.siliconplayer.VolumeDatabase
+import com.flopster101.siliconplayer.PlaylistLibraryState
+import com.flopster101.siliconplayer.platform.AndroidAppPreferences
+import com.flopster101.siliconplayer.readPluginVolumeForDecoder
+import com.flopster101.siliconplayer.writePluginVolumeForDecoder
+import com.flopster101.siliconplayer.audio.EffectChainScopeTarget
+import com.flopster101.siliconplayer.audio.applyEffectChainToNative
+import com.flopster101.siliconplayer.audio.applySpatializerConfigToNative
+import com.flopster101.siliconplayer.audio.queryEffectDescriptors
+import com.flopster101.siliconplayer.audio.readBypassAllEffects
+import com.flopster101.siliconplayer.audio.readCoreEffectChain
+import com.flopster101.siliconplayer.audio.readEffectPresets
+import com.flopster101.siliconplayer.audio.readGlobalEffectChain
+import com.flopster101.siliconplayer.audio.readPlaylistEffectChain
+import com.flopster101.siliconplayer.audio.readSongEffectChain
+import com.flopster101.siliconplayer.audio.readSpatializerConfig
+import com.flopster101.siliconplayer.audio.resolveEffectiveEffectChain
+import com.flopster101.siliconplayer.audio.resolveEffectiveEffectChainForPrefs
+import com.flopster101.siliconplayer.audio.shouldShowSpatializerNode
+import com.flopster101.siliconplayer.audio.writeBypassAllEffects
+import com.flopster101.siliconplayer.audio.writeCoreEffectChain
+import com.flopster101.siliconplayer.audio.writeEffectPresets
+import com.flopster101.siliconplayer.audio.writeGlobalEffectChain
+import com.flopster101.siliconplayer.audio.writePlaylistEffectChain
+import com.flopster101.siliconplayer.audio.writeSongEffectChain
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioOutputDetailsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlayerSelectorsXmlDialogs
@@ -165,7 +190,6 @@ import com.flopster101.siliconplayer.export.AudioExportSampleFormat
 import com.flopster101.siliconplayer.export.AudioExportUiRequest
 import com.flopster101.siliconplayer.export.AndroidAudioExportService
 import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelControlsXmlDialog
-import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelToggleState
 import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlayWithCoreOption
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlayWithXmlDialog
@@ -270,6 +294,11 @@ class MainXmlShellHost(
     private var filenameDisplayMode: FilenameDisplayMode = AppDefaults.Player.filenameDisplayMode
     private var filenameOnlyWhenTitleMissing: Boolean = false
     private var playbackSession: CorePlaybackSession? = null
+    private var masterVolumeDb: Float = 0f
+    private var pluginVolumeDb: Float = 0f
+    private var songVolumeDb: Float = 0f
+    private var ignoreCoreVolumeForSong: Boolean = false
+    private val volumeDatabase by lazy { VolumeDatabase.getInstance(activity) }
     private val playerIoExecutor = Executors.newSingleThreadExecutor()
     private var currentAudioRoute: AudioOutputRouteInfo =
         AudioOutputRouteInfo(AudioOutputRouteType.Speaker, "Speaker")
@@ -399,6 +428,7 @@ class MainXmlShellHost(
         setupStoragePermissionGate()
 
         loadPlayerPreferences()
+        applyStartupAudioEffects()
         currentAudioRoute = runCatching { resolveCurrentAudioOutputRoute(activity) }
             .getOrDefault(AudioOutputRouteInfo(AudioOutputRouteType.Speaker, "Speaker"))
         registerAudioRouteObserver()
@@ -1046,7 +1076,7 @@ class MainXmlShellHost(
                     }
 
                     override fun onOpenAudioEffects() {
-                        AudioEffectsXmlDialog.show(activity, AudioEffectsXmlState(), onStateChanged = {})
+                        showAudioEffectsDialog()
                     }
 
                     override fun onThemePreferencesChanged(
@@ -2048,6 +2078,7 @@ class MainXmlShellHost(
         activePlaylist = null
         activePlaylistEntryId = null
         activePlaylistShuffleActive = false
+        applyAudioEffectsForCurrentTrack()
         technicalInfoGeneration += 1
         artworkGeneration += 1
         lastPublishedMiniState = null
@@ -2108,6 +2139,7 @@ class MainXmlShellHost(
         activeTrackCurrentSubtuneIndex = 0
         hasTrackLoaded = true
         nativeTrackActive = false
+        applyAudioEffectsForCurrentTrack()
         refreshFavoriteState()
         refreshArtworkForCurrentTrack()
         scheduleTechnicalInfoRefresh()
@@ -2277,6 +2309,7 @@ class MainXmlShellHost(
             nativeTrackActive = true
             lastSnapshotPollAtMs = SystemClock.uptimeMillis()
             hasTrackLoaded = true
+            applyAudioEffectsForCurrentTrack()
             applyResolvedRepeatModeForCurrentTrack()
             refreshFavoriteState()
             scheduleTechnicalInfoRefresh()
@@ -2444,9 +2477,11 @@ class MainXmlShellHost(
             refreshFavoriteState()
         }
         val decoderBefore = activeTrackDecoder
+        val channelCountBefore = activeTrackChannelCount
         snapshot.decoderName?.trim()?.takeIf { it.isNotEmpty() }?.let { activeTrackDecoder = it }
-        if (decoderBefore != activeTrackDecoder) {
+        if (decoderBefore != activeTrackDecoder || channelCountBefore != activeTrackChannelCount) {
             scheduleTechnicalInfoRefresh()
+            applyAudioEffectsForCurrentTrack()
         }
         val repeatCapabilitiesBefore = activeTrackRepeatCapabilities
         activeTrackRepeatCapabilities = snapshot.repeatModeCapabilitiesFlags
@@ -3053,56 +3088,175 @@ class MainXmlShellHost(
         }
     }
 
-    private fun showChannelControlsDialog() {
-        val masterChannels = listOf(
-            ChannelToggleState(
-                id = "0",
-                label = "Left",
-                muted = runCatching { NativeBridge.getMasterChannelMute(0) }.getOrDefault(false)
-            ),
-            ChannelToggleState(
-                id = "1",
-                label = "Right",
-                muted = runCatching { NativeBridge.getMasterChannelMute(1) }.getOrDefault(false)
-            )
+    private fun audioPrefs(): AndroidAppPreferences =
+        AndroidAppPreferences(
+            activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         )
-        val names = runCatching { NativeBridge.getDecoderToggleChannelNames().toList() }
-            .getOrDefault(emptyList())
-        val availability = runCatching { NativeBridge.getDecoderToggleChannelAvailability() }
-            .getOrDefault(BooleanArray(0))
-        val coreChannels = names.mapIndexedNotNull { index, name ->
-            if (availability.getOrElse(index) { true }) {
-                ChannelToggleState(
-                    id = index.toString(),
-                    label = name,
-                    muted = runCatching { NativeBridge.getDecoderToggleChannelMuted(index) }
-                        .getOrDefault(false)
-                )
+
+    private fun applyStartupAudioEffects() {
+        runCatching {
+            val appPrefs = audioPrefs()
+            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            masterVolumeDb = prefs.getFloat(AppPreferenceKeys.AUDIO_MASTER_VOLUME_DB, 0f)
+            pluginVolumeDb = 0f
+            songVolumeDb = 0f
+            ignoreCoreVolumeForSong = false
+            NativeBridge.setMasterGain(masterVolumeDb)
+            NativeBridge.setPluginGain(0f)
+            applyEffectChainToNative(readGlobalEffectChain(appPrefs))
+            applySpatializerConfigToNative(readSpatializerConfig(appPrefs))
+        }
+    }
+
+    private fun loadAudioEffectsFields() {
+        runCatching {
+            val appPrefs = audioPrefs()
+            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            masterVolumeDb = prefs.getFloat(AppPreferenceKeys.AUDIO_MASTER_VOLUME_DB, 0f)
+            val coreName = activeTrackDecoder?.takeIf { it.isNotBlank() }
+            pluginVolumeDb = readPluginVolumeForDecoder(appPrefs, coreName)
+            val songPath = activeTrackPath
+            if (songPath != null) {
+                songVolumeDb = volumeDatabase.getSongVolume(songPath) ?: 0f
+                ignoreCoreVolumeForSong = volumeDatabase.getSongIgnoreCoreVolume(songPath)
             } else {
-                null
+                songVolumeDb = 0f
+                ignoreCoreVolumeForSong = false
             }
         }
-        ChannelControlsXmlDialog.show(
-            context = activity,
-            masterChannels = masterChannels,
-            coreChannels = coreChannels,
-            onToggleMaster = { id, muted ->
-                val index = id.toIntOrNull() ?: return@show
-                runCatching { NativeBridge.setMasterChannelSolo(index, false) }
-                runCatching { NativeBridge.setMasterChannelMute(index, muted) }
-            },
-            onToggleCore = { id, muted ->
-                val index = id.toIntOrNull() ?: return@show
-                runCatching { NativeBridge.setDecoderToggleChannelMuted(index, muted) }
-            },
-            onUnmuteAll = {
-                for (index in 0..1) {
-                    runCatching { NativeBridge.setMasterChannelSolo(index, false) }
-                    runCatching { NativeBridge.setMasterChannelMute(index, false) }
+    }
+
+    private fun applyAudioEffectsForCurrentTrack() {
+        runCatching {
+            loadAudioEffectsFields()
+            val appPrefs = audioPrefs()
+            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            val playlistState = readPlaylistLibraryState(appPrefs)
+            NativeBridge.setMasterGain(masterVolumeDb)
+            NativeBridge.setPluginGain(if (ignoreCoreVolumeForSong) 0f else pluginVolumeDb)
+            NativeBridge.setSongGain(songVolumeDb)
+            applyEffectChainToNative(
+                resolveEffectiveEffectChainForPrefs(
+                    prefs = appPrefs,
+                    coreName = activeTrackDecoder?.takeIf { it.isNotBlank() },
+                    playlist = activePlaylist,
+                    playlistState = playlistState,
+                    songVolumeStore = volumeDatabase,
+                    songPath = activeTrackPath
+                )
+            )
+        }
+    }
+
+    private fun applyAudioEffectsSessionToNative(session: AudioEffectsXmlSession) {
+        runCatching {
+            NativeBridge.setMasterGain(session.masterVolumeDb)
+            NativeBridge.setPluginGain(
+                if (session.ignoreCoreVolumeForSong) 0f else session.pluginVolumeDb
+            )
+            NativeBridge.setSongGain(session.songVolumeDb)
+            applyEffectChainToNative(
+                resolveEffectiveEffectChain(
+                    global = session.globalChain,
+                    core = if (session.hasActiveCore) session.coreChain else null,
+                    playlist = if (session.hasActivePlaylist) session.playlistChain else null,
+                    song = if (session.hasActiveSong) session.songChain else null,
+                    bypassAll = session.bypassAllEffects
+                )
+            )
+        }
+    }
+
+    private fun persistAudioEffectsSession(session: AudioEffectsXmlSession) {
+        runCatching {
+            val appPrefs = audioPrefs()
+            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            val coreName = activeTrackDecoder?.takeIf { it.isNotBlank() }
+            masterVolumeDb = session.masterVolumeDb
+            pluginVolumeDb = session.pluginVolumeDb
+            songVolumeDb = session.songVolumeDb
+            ignoreCoreVolumeForSong = session.ignoreCoreVolumeForSong
+            appPrefs.edit().apply {
+                putFloat(AppPreferenceKeys.AUDIO_MASTER_VOLUME_DB, session.masterVolumeDb)
+                putString(AppPreferenceKeys.AUDIO_DSP_EDITOR_NAMESPACE, session.selectedScope.storageKey)
+                writeBypassAllEffects(this, session.bypassAllEffects)
+                writeEffectPresets(this, session.presets)
+                writeGlobalEffectChain(this, session.globalChain)
+                if (session.hasActiveCore && coreName != null) {
+                    writeCoreEffectChain(this, coreName, session.coreChain)
                 }
-                runCatching { NativeBridge.clearDecoderToggleChannelMutes() }
+            }.apply()
+            writePluginVolumeForDecoder(appPrefs, coreName, session.pluginVolumeDb)
+            val playlist = activePlaylist
+            if (playlist != null) {
+                val state = readPlaylistLibraryState(appPrefs)
+                val updated = writePlaylistEffectChain(state, playlist.id, session.playlistChain)
+                if (updated != state) writePlaylistLibraryState(prefs, updated)
+                val normalizedJson = session.playlistChain?.toJson()
+                if (playlist.effectChain != normalizedJson) {
+                    activePlaylist = playlist.copy(effectChain = normalizedJson)
+                }
             }
+            activeTrackPath?.let { path ->
+                volumeDatabase.setSongVolume(path, session.songVolumeDb)
+                volumeDatabase.setSongIgnoreCoreVolume(path, session.ignoreCoreVolumeForSong)
+                writeSongEffectChain(volumeDatabase, path, session.songChain)
+            }
+            applyAudioEffectsSessionToNative(session)
+        }
+    }
+
+    private fun showAudioEffectsDialog() {
+        val appPrefs = audioPrefs()
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val coreName = activeTrackDecoder?.takeIf { it.isNotBlank() }
+        val songPath = activeTrackPath
+        val spatializerConfig = runCatching { readSpatializerConfig(appPrefs) }
+            .getOrDefault(com.flopster101.siliconplayer.audio.SpatializerConfig())
+        val playlistState = runCatching { readPlaylistLibraryState(appPrefs) }
+            .getOrDefault(PlaylistLibraryState())
+        val playlistChain = runCatching {
+            readPlaylistEffectChain(playlistState, activePlaylist?.id)
+                ?: readPlaylistEffectChain(activePlaylist)
+        }.getOrNull()
+        val session = AudioEffectsXmlSession(
+            hasActiveCore = coreName != null,
+            hasActivePlaylist = activePlaylist != null,
+            hasActiveSong = songPath != null,
+            currentCoreName = coreName,
+            currentPlaylistName = activePlaylist?.title,
+            currentSongName = songPath?.let { File(it).name },
+            selectedScope = EffectChainScopeTarget.fromStorageKey(
+                prefs.getString(AppPreferenceKeys.AUDIO_DSP_EDITOR_NAMESPACE, "global")
+            ),
+            masterVolumeDb = masterVolumeDb,
+            pluginVolumeDb = pluginVolumeDb,
+            songVolumeDb = songVolumeDb,
+            ignoreCoreVolumeForSong = ignoreCoreVolumeForSong,
+            globalChain = runCatching { readGlobalEffectChain(appPrefs) }
+                .getOrDefault(com.flopster101.siliconplayer.audio.EffectChain.Empty),
+            coreChain = runCatching { readCoreEffectChain(appPrefs, coreName) }.getOrNull(),
+            playlistChain = playlistChain,
+            songChain = runCatching { readSongEffectChain(volumeDatabase, songPath) }.getOrNull(),
+            availableEffects = runCatching { queryEffectDescriptors() }.getOrDefault(emptyList()),
+            bypassAllEffects = runCatching { readBypassAllEffects(appPrefs) }.getOrDefault(false),
+            presets = runCatching { readEffectPresets(appPrefs) }.getOrDefault(emptyList()),
+            showSpatializer = coreName != null && runCatching {
+                shouldShowSpatializerNode(coreName, activeTrackChannelCount, spatializerConfig)
+            }.getOrDefault(false),
+            spatializerConfig = spatializerConfig
         )
+        AudioEffectsXmlDialog.show(
+            context = activity,
+            initial = session,
+            onPreviewChanged = { temp -> applyAudioEffectsSessionToNative(temp) },
+            onConfirm = { temp -> persistAudioEffectsSession(temp) },
+            onCancel = { applyAudioEffectsForCurrentTrack() }
+        )
+    }
+
+    private fun showChannelControlsDialog() {
+        ChannelControlsXmlDialog.show(context = activity)
     }
 
     private fun showAudioOutputDetailsDialog() {
@@ -3229,9 +3383,7 @@ class MainXmlShellHost(
             showAddToPlaylistDialog(path, activeTrackTitle, activeTrackArtist)
         }
 
-        override fun onAudioEffects() {
-            AudioEffectsXmlDialog.show(activity, AudioEffectsXmlState(), onStateChanged = {})
-        }
+        override fun onAudioEffects() = showAudioEffectsDialog()
 
         override fun onChannelControls() = showChannelControlsDialog()
 
@@ -3266,19 +3418,35 @@ class MainXmlShellHost(
 
         override fun onTrackInfo() {
             val main = activity as? MainActivity
-            val sr = main?.let { runCatching { it.getTrackSampleRate() }.getOrDefault(0) } ?: 0
-            val ch = main?.let { runCatching { it.getTrackChannelCount() }.getOrDefault(0) } ?: 0
-            val rows = listOf(
-                "Filename" to (activeTrackPath?.let { File(it).name } ?: "Unknown"),
-                "Title" to activeTrackTitle,
-                "Artist" to activeTrackArtist,
-                "Album" to activeTrackAlbum,
-                "Decoder" to (activeTrackDecoder ?: "Unknown"),
-                "Sample rate" to if (sr > 0) "$sr Hz" else "Unknown",
-                "Channels" to if (ch > 0) "$ch ch" else "Unknown",
-                "Length" to if (activeTrackDuration > 0.0) formatTime(activeTrackDuration) else "Unknown"
+            val sr = activeTrackSampleRateHz.takeIf { it > 0 }
+                ?: main?.let { runCatching { it.getTrackSampleRate() }.getOrDefault(0) } ?: 0
+            val ch = activeTrackChannelCount.takeIf { it > 0 }
+                ?: main?.let { runCatching { it.getTrackChannelCount() }.getOrDefault(0) } ?: 0
+            val source = activeTrackSourceId ?: activeTrackPath
+            val playbackSourceLabel = com.flopster101.siliconplayer.resolvePlaybackSourceLabel(
+                selectedFile = activeTrackPath?.let(::File),
+                sourceId = source
             )
-            TrackInfoXmlDialog.show(activity, listOf(TrackInfoXmlDialog.InfoSection("Track and decoder info", rows)))
+            val playlist = activePlaylist
+            TrackInfoXmlDialog.showTrackInfo(
+                context = activity,
+                file = activeTrackPath?.let(::File),
+                title = activeTrackTitle,
+                artist = activeTrackArtist,
+                decoderName = activeTrackDecoder,
+                playbackSourceLabel = playbackSourceLabel,
+                pathOrUrl = source,
+                playbackSourceId = source,
+                playlistTitle = playlist?.title,
+                playlistFormatLabel = playlist?.format?.label,
+                playlistTrackCount = playlist?.entries?.size ?: 0,
+                playlistPathOrUrl = playlist?.sourceIdHint,
+                sampleRateHz = sr,
+                channelCount = ch,
+                bitDepthLabel = activeTrackBitDepthLabel,
+                durationSeconds = activeTrackDuration,
+                hasReliableDuration = hasReliableDuration(activeTrackPlaybackCapabilities)
+            )
         }
 
         override fun onDecoderSettings() {

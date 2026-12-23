@@ -336,7 +336,7 @@ internal data class TrackInfoLiveMetadata(
 )
 
 //Detects polls that lost the decoder lock and came back entirely blank
-private fun hasDecoderDetails(metadata: TrackInfoLiveMetadata, decoderName: String?): Boolean = when {
+internal fun hasDecoderDetails(metadata: TrackInfoLiveMetadata, decoderName: String?): Boolean = when {
     decoderName.equals(DecoderNames.LIB_OPEN_MPT, ignoreCase = true) ->
         metadata.openMpt.typeLong.isNotBlank() || metadata.openMpt.orderCount > 0
     decoderName.equals(DecoderNames.LIBXMP, ignoreCase = true) ->
@@ -410,7 +410,7 @@ internal fun rememberTrackInfoLiveMetadata(
     return metadata
 }
 
-private fun queryTrackInfoLiveMetadata(decoderName: String?, sourceId: String?): TrackInfoLiveMetadata {
+internal fun queryTrackInfoLiveMetadata(decoderName: String?, sourceId: String?): TrackInfoLiveMetadata {
     val common = TrackInfoLiveMetadata(
         sourceSizeBytes = if (sourceId?.startsWith("smb://", ignoreCase = true) == true) {
             SiliconCoreBridge.smbCachedSourceSize(sourceId)
