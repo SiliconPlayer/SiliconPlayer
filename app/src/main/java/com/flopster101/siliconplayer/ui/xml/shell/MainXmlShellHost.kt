@@ -51,6 +51,7 @@ import com.flopster101.siliconplayer.PINNED_HOME_ENTRIES_LIMIT
 import com.flopster101.siliconplayer.PlaylistTrackEntry
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.RECENT_FILES_LIMIT_DEFAULT
+import com.flopster101.siliconplayer.buildUpdatedRecentPlayedTracks
 import com.flopster101.siliconplayer.RECENT_FOLDERS_LIMIT_DEFAULT
 import com.flopster101.siliconplayer.RecentPathEntry
 import com.flopster101.siliconplayer.StoredPlaylist
@@ -509,6 +510,25 @@ class MainXmlShellHost(
 
                     override fun onToggleFavoriteFile(path: String, title: String?) {
                         toggleFavoriteSource(path, title, artist = null)
+                    }
+
+                    override fun currentPlaybackMetadata(): Pair<String, String>? {
+                        if (!hasTrackLoaded) return null
+                        return activeTrackTitle.trim() to activeTrackArtist.trim()
+                    }
+
+                    override fun onPersistRecentFileMetadata(
+                        path: String,
+                        locationId: String?,
+                        sourceNodeId: Long?,
+                        isPlaylist: Boolean,
+                        title: String,
+                        artist: String
+                    ) {
+                        val main = activity as? MainActivity ?: return
+                        val playing = runCatching { main.isEnginePlaying() }.getOrDefault(false)
+                        if (!playing) return
+                        persistRecentFileMetadata(path, locationId, sourceNodeId, isPlaylist, title, artist)
                     }
 
                     override fun onOpenFileLocation(path: String) {
@@ -1111,6 +1131,49 @@ class MainXmlShellHost(
         )
         val updated = (listOf(entry) + existing.filterNot { it.path == dir.absolutePath }).take(limit)
         writeRecentEntries(configDir, AppPreferenceKeys.RECENT_FOLDERS, updated, maxItems = limit)
+    }
+
+    private fun persistRecentFileMetadata(
+        path: String,
+        locationId: String?,
+        sourceNodeId: Long?,
+        isPlaylist: Boolean,
+        title: String,
+        artist: String
+    ) {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val limit = prefs.getInt(AppPreferenceKeys.RECENT_PLAYED_FILES_LIMIT, RECENT_FILES_LIMIT_DEFAULT).coerceAtLeast(1)
+        val perSubtuneRows = prefs.getBoolean(AppPreferenceKeys.RECENTS_PER_SUBTUNE_ROWS, false)
+        val configDir = DomainStoreDirs.configDir ?: activity.filesDir
+        val current = readRecentEntries(
+            configDir,
+            AppPreferenceKeys.RECENT_PLAYED_FILES,
+            maxItems = limit,
+            perSubtuneRows = perSubtuneRows
+        )
+        val decoderName = runCatching {
+            NativeBridge.getCurrentDecoderName().trim().takeIf { it.isNotEmpty() }
+        }.getOrNull()
+        val updated = buildUpdatedRecentPlayedTracks(
+            current = current,
+            newPath = path,
+            locationId = locationId,
+            sourceNodeId = sourceNodeId,
+            title = title,
+            artist = artist,
+            decoderName = decoderName,
+            isPlaylist = isPlaylist,
+            perSubtuneRows = perSubtuneRows,
+            clearBlankMetadataOnUpdate = true,
+            limit = limit
+        )
+        writeRecentEntries(
+            configDir,
+            AppPreferenceKeys.RECENT_PLAYED_FILES,
+            updated,
+            maxItems = limit,
+            perSubtuneRows = perSubtuneRows
+        )
     }
 
     private fun recordRecentPlayedFile(
@@ -1773,6 +1836,18 @@ class MainXmlShellHost(
             val dur = runCatching { main.getDuration() }.getOrDefault(activeTrackDuration)
             if (dur > 0.0) activeTrackDuration = dur
         }
+        val liveTitle = runCatching { main.getTrackTitle() }.getOrDefault("").trim()
+        val liveArtist = runCatching { main.getTrackArtist() }.getOrDefault("").trim()
+        var metadataChanged = false
+        if (liveTitle.isNotBlank() && liveTitle != activeTrackTitle) {
+            activeTrackTitle = liveTitle
+            metadataChanged = true
+        }
+        if (liveArtist.isNotBlank() && liveArtist != activeTrackArtist) {
+            activeTrackArtist = liveArtist
+            metadataChanged = true
+        }
+        if (metadataChanged) refreshHomeFragment()
         pushPlaybackUiState(isPlaying = playing)
     }
 

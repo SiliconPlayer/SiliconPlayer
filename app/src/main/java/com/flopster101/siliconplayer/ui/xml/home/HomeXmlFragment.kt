@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.TypefaceSpan
@@ -80,11 +81,14 @@ import com.flopster101.siliconplayer.writeRecentEntries
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 import kotlin.math.abs
+
+private const val LIVE_METADATA_SWAP_DELAY_MS = 360L
 
 class HomeXmlFragment : Fragment() {
 
@@ -102,6 +106,15 @@ class HomeXmlFragment : Fragment() {
         fun onAddFileToPlaylist(path: String, title: String?) {}
         fun onExportAudioFile(path: String, title: String?) {}
         fun onToggleFavoriteFile(path: String, title: String?) {}
+        fun currentPlaybackMetadata(): Pair<String, String>? = null
+        fun onPersistRecentFileMetadata(
+            path: String,
+            locationId: String?,
+            sourceNodeId: Long?,
+            isPlaylist: Boolean,
+            title: String,
+            artist: String
+        ) {}
         fun onOpenFileLocation(path: String) {
             val parent = File(path).parentFile
             if (parent != null && parent.isDirectory) onOpenFolder(parent.absolutePath)
@@ -117,6 +130,10 @@ class HomeXmlFragment : Fragment() {
     private var storageDescriptors: List<StorageDescriptor> = emptyList()
     private var networkNodes: List<NetworkNode> = emptyList()
     private var homeAppBarOffset: Int = 0
+    private val liveMetadataSnapshots = mutableMapOf<String, Pair<String, String>>()
+    private val persistedMetadataSnapshots = mutableMapOf<String, Pair<String, String>>()
+    private val liveMetadataStartedAt = mutableMapOf<String, Long>()
+    private var liveMetadataRefreshScheduled: Boolean = false
     private var titleTouchDownX: Float = 0f
     private var titleTouchDownY: Float = 0f
     private var titleTapTracking: Boolean = false
@@ -317,9 +334,14 @@ class HomeXmlFragment : Fragment() {
             legacyPrefs = prefs
         )
 
+        val perSubtuneRows = prefs.getBoolean(AppPreferenceKeys.RECENTS_PER_SUBTUNE_ROWS, false)
+        val validKeys = recentFiles.map { recentFileRowKey(it, perSubtuneRows) }.toSet()
+        liveMetadataSnapshots.keys.retainAll(validKeys)
+        liveMetadataStartedAt.keys.retainAll(validKeys)
+
         renderPinnedSection(pinned)
         renderRecentFoldersSection(recentFolders)
-        renderRecentFilesSection(recentFiles, prefs.getBoolean(AppPreferenceKeys.RECENTS_PER_SUBTUNE_ROWS, false))
+        renderRecentFilesSection(recentFiles, perSubtuneRows)
     }
 
     private fun renderPinnedSection(entries: List<HomePinnedEntry>) {
@@ -408,9 +430,19 @@ class HomeXmlFragment : Fragment() {
         }
     }
 
+    private fun recentFileRowKey(entry: RecentPathEntry, perSubtune: Boolean): String {
+        val rowKey = "${entry.locationId.orEmpty()}|${entry.path}"
+        return if (perSubtune) "$rowKey|${entry.subtuneIndex ?: 0}" else rowKey
+    }
+
     private fun renderRecentFilesSection(entries: List<RecentPathEntry>, perSubtune: Boolean) {
         binding.sectionRecentFiles.isVisible = entries.isNotEmpty()
         val ctx = binding.root.context
+        val playback = host?.currentPlaybackMetadata()
+        val liveTitle = playback?.first.orEmpty().trim()
+        val liveArtist = playback?.second.orEmpty().trim()
+        val liveMetadataReady = liveTitle.isNotBlank() || liveArtist.isNotBlank()
+        val now = SystemClock.uptimeMillis()
         populateColumns(binding.containerRecentFileColumns, entries) { parent, rowIndex, entry ->
             val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, parent, false)
             bindDivider(row, rowIndex > 0, ctx)
@@ -419,10 +451,55 @@ class HomeXmlFragment : Fragment() {
             val storage = storagePresentationFor(ctx, entry)
             val subtuneIndex = if (perSubtune) entry.subtuneIndex ?: 0 else null
             val isCurrent = host?.isCurrentTrack(entry.path, subtuneIndex) == true
+            val rowKey = recentFileRowKey(entry, perSubtune)
+            val useLiveMetadata = isCurrent && !entry.isPlaylist
+            if (useLiveMetadata && liveMetadataReady) {
+                liveMetadataSnapshots[rowKey] = liveTitle to liveArtist
+            }
+            if (useLiveMetadata) {
+                val startedAt = liveMetadataStartedAt.getOrPut(rowKey) { now }
+                if (liveMetadataReady) {
+                    val elapsed = now - startedAt
+                    if (elapsed >= LIVE_METADATA_SWAP_DELAY_MS) {
+                        val signature = liveTitle to liveArtist
+                        if (persistedMetadataSnapshots[rowKey] != signature) {
+                            persistedMetadataSnapshots[rowKey] = signature
+                            host?.onPersistRecentFileMetadata(
+                                path = entry.path,
+                                locationId = entry.locationId,
+                                sourceNodeId = entry.sourceNodeId,
+                                isPlaylist = entry.isPlaylist,
+                                title = liveTitle,
+                                artist = liveArtist
+                            )
+                        }
+                    } else if (!liveMetadataRefreshScheduled) {
+                        liveMetadataRefreshScheduled = true
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            delay(LIVE_METADATA_SWAP_DELAY_MS - elapsed)
+                            liveMetadataRefreshScheduled = false
+                            if (_binding != null && isAdded) reloadFromStorage()
+                        }
+                    }
+                }
+            } else {
+                liveMetadataStartedAt.remove(rowKey)
+            }
+            val snapshot = liveMetadataSnapshots[rowKey]
+            val displayTitle = if (useLiveMetadata && liveMetadataReady) {
+                liveTitle
+            } else {
+                snapshot?.first ?: entry.title.orEmpty()
+            }
+            val displayArtist = if (useLiveMetadata && liveMetadataReady) {
+                liveArtist
+            } else {
+                snapshot?.second ?: entry.artist.orEmpty()
+            }
             val model = buildTrackRowModel(
                 entry = entry,
-                cachedTitle = entry.title,
-                cachedArtist = entry.artist,
+                cachedTitle = displayTitle,
+                cachedArtist = displayArtist,
                 decoderName = entry.decoderName,
                 storage = storage,
                 subtuneIndex = subtuneIndex,
