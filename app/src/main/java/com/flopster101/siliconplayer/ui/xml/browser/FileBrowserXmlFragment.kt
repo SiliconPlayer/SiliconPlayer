@@ -716,6 +716,24 @@ class FileBrowserXmlFragment : Fragment() {
         host?.onRefresh()
     }
 
+    fun resetSearchState() {
+        if (_binding == null || !isSearchExpanded) return
+        searchAnimator?.cancel()
+        isSearchExpanded = false
+        val container = binding.searchContainer
+        container.visibility = View.GONE
+        container.alpha = 1f
+        container.translationY = 0f
+        container.layoutParams = container.layoutParams.apply {
+            height = ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        if (!binding.etSearch.text.isNullOrEmpty()) {
+            binding.etSearch.setText("")
+        }
+        binding.etSearch.clearFocus()
+        host?.onSearchQueryChanged("")
+    }
+
     private fun setSearchExpanded(expand: Boolean) {
         if (_binding == null || isSearchExpanded == expand) return
         isSearchExpanded = expand

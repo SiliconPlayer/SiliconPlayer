@@ -9,6 +9,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -398,6 +399,11 @@ class MainXmlShellHost(
 
     internal fun selectDestination(view: MainView, animated: Boolean = true) {
         val previousView = activeView
+        if (previousView != view) {
+            clearFocusAndDismissIme()
+            if (previousView == MainView.Browser) browserFragment()?.resetSearchState()
+            if (previousView == MainView.Playlists) libraryFragment()?.resetSearchState()
+        }
         if (view == MainView.Settings && previousView != MainView.Settings) {
             previousNonSettingsView = previousView
         }
@@ -451,6 +457,17 @@ class MainXmlShellHost(
         } else {
             tx.commitNowAllowingStateLoss()
             postNavigate()
+        }
+    }
+
+    private fun clearFocusAndDismissIme() {
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        activity.currentFocus?.let { focused ->
+            imm?.hideSoftInputFromWindow(focused.windowToken, 0)
+            focused.clearFocus()
+        }
+        activity.window?.decorView?.let { decor ->
+            imm?.hideSoftInputFromWindow(decor.windowToken, 0)
         }
     }
 

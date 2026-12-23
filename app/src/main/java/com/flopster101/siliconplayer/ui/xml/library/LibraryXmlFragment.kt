@@ -563,6 +563,11 @@ internal class LibraryXmlFragment : Fragment() {
         rebuildUi()
     }
 
+    fun resetSearchState() {
+        if (_binding == null || !isSearchActive) return
+        setSearchMode(false)
+    }
+
     fun handleBack(): Boolean {
         if (fabMenuExpanded) {
             setFabMenuExpanded(false)
