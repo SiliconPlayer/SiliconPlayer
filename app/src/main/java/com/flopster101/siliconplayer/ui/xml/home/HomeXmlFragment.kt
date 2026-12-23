@@ -6,14 +6,18 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Paint
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.TypefaceSpan
 import android.util.LruCache
+import android.util.TypedValue
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -80,6 +84,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
+import kotlin.math.abs
 
 class HomeXmlFragment : Fragment() {
 
@@ -87,6 +92,7 @@ class HomeXmlFragment : Fragment() {
         fun isCurrentTrack(path: String, subtuneIndex: Int? = null): Boolean
         fun onOpenUrlOrPath()
         fun onOpenSettings()
+        fun onOpenPlayerSurface() {}
         fun onOpenFiles()
         fun onOpenLibrary()
         fun onOpenNetwork()
@@ -110,6 +116,11 @@ class HomeXmlFragment : Fragment() {
     private var favoriteSources: Set<String> = emptySet()
     private var storageDescriptors: List<StorageDescriptor> = emptyList()
     private var networkNodes: List<NetworkNode> = emptyList()
+    private var homeAppBarOffset: Int = 0
+    private var titleTouchDownX: Float = 0f
+    private var titleTouchDownY: Float = 0f
+    private var titleTapTracking: Boolean = false
+    private var titleTouchDownView: Int = 0
 
     private val thumbCache = object : LruCache<String, Bitmap>(4 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -127,6 +138,7 @@ class HomeXmlFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         SiliconTypeface.applyToolbarWeights(binding.homeCollapsingToolbar, 700)
+        setupTitleTapToPlayer()
 
         binding.btnOpenUrl.setOnClickListener { host?.onOpenUrlOrPath() }
         binding.btnOpenSettings.setOnClickListener { host?.onOpenSettings() }
@@ -156,6 +168,92 @@ class HomeXmlFragment : Fragment() {
     }
 
 
+
+    private fun setupTitleTapToPlayer() {
+        val ctx = context ?: return
+        val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+        binding.homeAppBar.addOnOffsetChangedListener { _, verticalOffset ->
+            homeAppBarOffset = verticalOffset
+        }
+        val listener = View.OnTouchListener { view, event ->
+            handleTitleTouch(view, event, slop)
+        }
+        binding.homeCollapsingToolbar.setOnTouchListener(listener)
+        binding.homeToolbar.setOnTouchListener(listener)
+    }
+
+    private fun handleTitleTouch(view: View, event: MotionEvent, slop: Int): Boolean {
+        val dx = if (view === binding.homeCollapsingToolbar) 0f else view.left.toFloat()
+        val x = event.x + dx
+        val y = event.y
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                titleTouchDownX = event.x
+                titleTouchDownY = event.y
+                titleTouchDownView = view.id
+                titleTapTracking = isInTitleHitArea(x, y)
+                return titleTapTracking
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (titleTapTracking && view.id == titleTouchDownView) {
+                    val moved = abs(event.x - titleTouchDownX) > slop ||
+                        abs(event.y - titleTouchDownY) > slop
+                    if (moved) titleTapTracking = false
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (titleTapTracking && view.id == titleTouchDownView) {
+                    titleTapTracking = false
+                    val moved = abs(event.x - titleTouchDownX) > slop ||
+                        abs(event.y - titleTouchDownY) > slop
+                    if (!moved) host?.onOpenPlayerSurface()
+                    return true
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> titleTapTracking = false
+        }
+        return false
+    }
+
+    private fun isInTitleHitArea(x: Float, y: Float): Boolean {
+        val toolbar = _binding?.homeCollapsingToolbar ?: return false
+        val appBar = _binding?.homeAppBar ?: return false
+        val range = appBar.totalScrollRange
+        if (range <= 0) return false
+        val expanded = homeAppBarOffset == 0
+        val collapsed = homeAppBarOffset <= -range
+        if (!expanded && !collapsed) return false
+        val density = resources.displayMetrics
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                if (expanded) 28f else 22f,
+                density
+            )
+            typeface = SiliconTypeface.resolve(
+                700,
+                if (expanded) "headline-medium" else "title-large",
+                400
+            )
+        }
+        val marginStart = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, density)
+        val padH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, density)
+        val padV = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, density)
+        val textWidth = paint.measureText("Silicon Player")
+        val baseline = if (expanded) {
+            val marginBottom = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 29f, density)
+            toolbar.height - marginBottom
+        } else {
+            val collapsedHeight = (_binding?.homeToolbar?.height ?: 0).toFloat()
+            collapsedHeight / 2f - (paint.descent() + paint.ascent()) / 2f
+        }
+        val rtl = toolbar.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val left = if (rtl) toolbar.width - marginStart - textWidth else marginStart
+        val right = left + textWidth
+        val top = baseline + paint.ascent() - padV
+        val bottom = baseline + paint.descent() + padV
+        return x >= left - padH && x <= right + padH && y >= top && y <= bottom
+    }
 
     override fun onResume() {
         super.onResume()

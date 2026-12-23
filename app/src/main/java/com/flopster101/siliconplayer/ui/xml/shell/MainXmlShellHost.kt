@@ -374,6 +374,7 @@ class MainXmlShellHost(
                     }
 
                     override fun onOpenSettings() = selectDestination(MainView.Settings)
+                    override fun onOpenPlayerSurface() = setPlayerExpanded(true)
                     override fun onOpenFiles() {
                         currentBrowserDir = Environment.getExternalStorageDirectory()
                         selectDestination(MainView.Browser)
