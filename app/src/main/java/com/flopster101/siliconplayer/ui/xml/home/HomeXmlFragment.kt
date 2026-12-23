@@ -136,7 +136,6 @@ class HomeXmlFragment : Fragment() {
     private var favoriteSources: Set<String> = emptySet()
     private var storageDescriptors: List<StorageDescriptor> = emptyList()
     private var networkNodes: List<NetworkNode> = emptyList()
-    private var homeAppBarOffset: Int = 0
     private val liveMetadataSnapshots = mutableMapOf<String, Pair<String, String>>()
     private val persistedMetadataSnapshots = mutableMapOf<String, Pair<String, String>>()
     private val liveMetadataStartedAt = mutableMapOf<String, Long>()
@@ -201,9 +200,6 @@ class HomeXmlFragment : Fragment() {
     private fun setupTitleTapToPlayer() {
         val ctx = context ?: return
         val slop = ViewConfiguration.get(ctx).scaledTouchSlop
-        binding.homeAppBar.addOnOffsetChangedListener { _, verticalOffset ->
-            homeAppBarOffset = verticalOffset
-        }
         val listener = View.OnTouchListener { view, event ->
             handleTitleTouch(view, event, slop)
         }
@@ -247,40 +243,39 @@ class HomeXmlFragment : Fragment() {
     private fun isInTitleHitArea(x: Float, y: Float): Boolean {
         val toolbar = _binding?.homeCollapsingToolbar ?: return false
         val appBar = _binding?.homeAppBar ?: return false
-        val range = appBar.totalScrollRange
-        if (range <= 0) return false
-        val expanded = homeAppBarOffset == 0
-        val collapsed = homeAppBarOffset <= -range
-        if (!expanded && !collapsed) return false
+        if (appBar.totalScrollRange <= 0) return false
         val density = resources.displayMetrics
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP,
-                if (expanded) 28f else 22f,
-                density
-            )
-            typeface = SiliconTypeface.resolve(
-                700,
-                if (expanded) "headline-medium" else "title-large",
-                400
-            )
+        fun paintFor(sizeSp: Float, role: String): Paint {
+            return Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, density)
+                typeface = SiliconTypeface.resolve(700, role, 400)
+            }
         }
+        val expandedPaint = paintFor(28f, "headline-medium")
+        val collapsedPaint = paintFor(22f, "title-large")
         val marginStart = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, density)
         val padH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, density)
         val padV = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, density)
-        val textWidth = paint.measureText("Silicon Player")
-        val baseline = if (expanded) {
-            val marginBottom = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 29f, density)
-            toolbar.height - marginBottom
-        } else {
-            val collapsedHeight = (_binding?.homeToolbar?.height ?: 0).toFloat()
-            collapsedHeight / 2f - (paint.descent() + paint.ascent()) / 2f
-        }
+        val textWidth = maxOf(
+            expandedPaint.measureText("Silicon Player"),
+            collapsedPaint.measureText("Silicon Player")
+        )
         val rtl = toolbar.layoutDirection == View.LAYOUT_DIRECTION_RTL
         val left = if (rtl) toolbar.width - marginStart - textWidth else marginStart
         val right = left + textWidth
-        val top = baseline + paint.ascent() - padV
-        val bottom = baseline + paint.descent() + padV
+        val expandedBaseline = toolbar.height -
+            TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 29f, density)
+        val collapsedHeight = (_binding?.homeToolbar?.height ?: 0).toFloat()
+        val collapsedBaseline = collapsedHeight / 2f -
+            (collapsedPaint.descent() + collapsedPaint.ascent()) / 2f
+        val top = minOf(
+            expandedBaseline + expandedPaint.ascent(),
+            collapsedBaseline + collapsedPaint.ascent()
+        ) - padV
+        val bottom = maxOf(
+            expandedBaseline + expandedPaint.descent(),
+            collapsedBaseline + collapsedPaint.descent()
+        ) + padV
         return x >= left - padH && x <= right + padH && y >= top && y <= bottom
     }
 
