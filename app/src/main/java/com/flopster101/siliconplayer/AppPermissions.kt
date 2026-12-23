@@ -232,7 +232,7 @@ internal fun StoragePermissionRequiredScreen(onRequestPermission: () -> Unit) {
     }
 }
 
-private fun checkStoragePermission(context: Context): Boolean {
+internal fun checkStoragePermission(context: Context): Boolean {
     return if (Build.VERSION.SDK_INT >= 30) {
         Environment.isExternalStorageManager() || hasRuntimeStorageReadPermission(context)
     } else {
@@ -240,7 +240,7 @@ private fun checkStoragePermission(context: Context): Boolean {
     }
 }
 
-private fun storageRuntimePermissionsForCurrentApi(): Array<String> {
+internal fun storageRuntimePermissionsForCurrentApi(): Array<String> {
     return if (Build.VERSION.SDK_INT >= 33) {
         arrayOf(android.Manifest.permission.READ_MEDIA_AUDIO)
     } else {
@@ -270,7 +270,7 @@ private fun hasRuntimeStorageReadPermission(context: Context): Boolean {
     }
 }
 
-private fun openAllFilesAccessSettings(context: Context): Boolean {
+internal fun openAllFilesAccessSettings(context: Context): Boolean {
     val packageUri = Uri.parse("package:${context.packageName}")
     val fallbackIntents = listOf(
         Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {

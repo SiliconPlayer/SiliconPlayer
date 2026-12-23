@@ -1,6 +1,9 @@
 package com.flopster101.siliconplayer.ui.xml.shell
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
@@ -10,6 +13,8 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
@@ -33,6 +38,9 @@ import com.flopster101.siliconplayer.ui.screens.browserPreviewKindForName
 import com.flopster101.siliconplayer.ui.screens.buildFolderSummary
 import com.flopster101.siliconplayer.ui.screens.matchesBrowserSearchQuery
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.checkStoragePermission
+import com.flopster101.siliconplayer.openAllFilesAccessSettings
+import com.flopster101.siliconplayer.storageRuntimePermissionsForCurrentApi
 import com.flopster101.siliconplayer.DecoderArtworkHint
 import com.flopster101.siliconplayer.DomainStoreDirs
 import com.flopster101.siliconplayer.HomePinnedEntry
@@ -231,11 +239,111 @@ class MainXmlShellHost(
 
         setupInsets()
         activity.onBackPressedDispatcher.addCallback(activity, backCallback)
+        setupStoragePermissionGate()
 
         restoreSessionPreview()
         selectDestination(activeView, animated = false)
         setPlayerExpanded(isPlayerExpanded, animated = false)
+        refreshStoragePermissionGate()
+        maybeRequestNotificationPermission()
         mainHandler.post(playbackTicker)
+    }
+
+    fun onResume() {
+        refreshStoragePermissionGate()
+    }
+
+    fun onRequestPermissionsResult(requestCode: Int) {
+        if (requestCode == REQUEST_STORAGE_PERMISSION) refreshStoragePermissionGate()
+    }
+
+    private fun maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val granted = ContextCompat.checkSelfPermission(
+            activity,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        runCatching {
+            ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_NOTIFICATION_PERMISSION
+            )
+        }
+    }
+
+    private fun setupStoragePermissionGate() {
+        val isTvDevice = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val isWatchDevice = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+        val showsSettingsFlow = isTvDevice && Build.VERSION.SDK_INT >= 30
+        val bodyText = when {
+            showsSettingsFlow ->
+                "Grant file access so Silicon Player can scan and play your audio library. " +
+                    "On some Android TV versions, this opens App settings instead of a popup."
+            isWatchDevice -> "Grant storage access to scan and play audio files."
+            else -> "Grant file access so Silicon Player can scan and play your audio library."
+        }
+        binding.tvStoragePermissionBody!!.text = bodyText
+        binding.tvStoragePermissionHint!!.isVisible = showsSettingsFlow
+        binding.btnGrantStoragePermission!!.text =
+            if (showsSettingsFlow) "Open permission settings" else "Grant permission"
+        binding.btnGrantStoragePermission!!.setOnClickListener {
+            requestStoragePermissionFromGate()
+        }
+        binding.storagePermissionOverlay!!.post { updateStoragePermissionCardWidth() }
+    }
+
+    private fun updateStoragePermissionCardWidth() {
+        val width = activity.resources.displayMetrics.widthPixels
+        val density = activity.resources.displayMetrics.density
+        val landscape = width > activity.resources.displayMetrics.heightPixels
+        val lp = binding.storagePermissionCard!!.layoutParams
+        lp.width = if (landscape) {
+            ((width * 0.62f).coerceIn(380f * density, 680f * density)).toInt()
+        } else {
+            width - (40f * density).toInt()
+        }
+        binding.storagePermissionCard!!.layoutParams = lp
+        val container = binding.storagePermissionContainer!!
+        container.setPadding(
+            if (landscape) (32f * density).toInt() else (20f * density).toInt(),
+            container.paddingTop,
+            if (landscape) (32f * density).toInt() else (20f * density).toInt(),
+            container.paddingBottom
+        )
+    }
+
+    private fun requestStoragePermissionFromGate() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val launchedSettings = runCatching { openAllFilesAccessSettings(activity) }.getOrDefault(false)
+            if (!launchedSettings) {
+                ActivityCompat.requestPermissions(
+                    activity,
+                    storageRuntimePermissionsForCurrentApi(),
+                    REQUEST_STORAGE_PERMISSION
+                )
+            }
+        } else {
+            ActivityCompat.requestPermissions(
+                activity,
+                storageRuntimePermissionsForCurrentApi(),
+                REQUEST_STORAGE_PERMISSION
+            )
+        }
+    }
+
+    private fun refreshStoragePermissionGate() {
+        val hasPermission = runCatching { checkStoragePermission(activity) }.getOrDefault(true)
+        val overlay = binding.storagePermissionOverlay!!
+        val wasVisible = overlay.isVisible
+        overlay.isVisible = !hasPermission
+        if (wasVisible && hasPermission) {
+            updateStoragePermissionCardWidth()
+            selectDestination(activeView, animated = false)
+        } else if (!hasPermission) {
+            updateStoragePermissionCardWidth()
+        }
     }
 
     fun onSaveInstanceState(outState: Bundle) {
@@ -1903,6 +2011,8 @@ class MainXmlShellHost(
         private const val STATE_ACTIVE_VIEW = "xml_shell_active_view"
         private const val STATE_PLAYER_EXPANDED = "xml_shell_player_expanded"
         private const val TAG_LIBRARY = "xml_shell_library"
+        private const val REQUEST_STORAGE_PERMISSION = 9001
+        private const val REQUEST_NOTIFICATION_PERMISSION = 9002
 
         fun isXmlUiEnabled(context: Context): Boolean {
             return context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)

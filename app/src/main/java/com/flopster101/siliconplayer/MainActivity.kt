@@ -493,6 +493,20 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onResume() {
+        super.onResume()
+        xmlShellHost?.onResume()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        xmlShellHost?.onRequestPermissionsResult(requestCode)
+    }
+
     external fun getStringFromJNI(): String
     external fun startEngine()
     external fun stopEngine()
