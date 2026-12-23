@@ -194,6 +194,7 @@ internal class LibraryXmlFragment : Fragment() {
     private var searchQuery: String = ""
     private var selectedPlaylistFolderId: String? = null
     private var activeDetail: DetailScreen? = null
+    private var pendingPlaylistDetailId: String? = null
     private var isPlaylistEditMode: Boolean = false
     private var playlistsEditMode: Boolean = false
     private var draggingPlaylistId: String? = null
@@ -675,7 +676,37 @@ internal class LibraryXmlFragment : Fragment() {
             allTracks = loaded.collections.tracks
             extensionArtworkHints = loaded.hints
             rebuildUi()
+            if (pendingPlaylistDetailId != null) openPendingPlaylistDetail()
         }
+    }
+
+    fun openPlaylistDetail(playlistId: String) {
+        pendingPlaylistDetailId = playlistId
+        if (_binding == null) return
+        if (isSearchActive) setSearchMode(false)
+        if (playlistId == FAVORITES_PLAYLIST_ID ||
+            playlistState.playlists.any { it.id == playlistId }
+        ) {
+            openPendingPlaylistDetail()
+        } else if (refreshJob?.isActive != true) {
+            refreshData()
+        }
+    }
+
+    private fun openPendingPlaylistDetail() {
+        val id = pendingPlaylistDetailId ?: return
+        if (_binding == null) return
+        if (id == FAVORITES_PLAYLIST_ID) {
+            pendingPlaylistDetailId = null
+            selectedPlaylistFolderId = null
+            enterDetailWithAnimation(DetailScreen.Favorites)
+            return
+        }
+        val playlist = playlistState.playlists.firstOrNull { it.id == id }
+        pendingPlaylistDetailId = null
+        if (playlist == null) return
+        selectedPlaylistFolderId = null
+        enterDetailWithAnimation(DetailScreen.Playlist(playlist.id, playlist.title))
     }
 
     fun applyBottomInset(bottomPx: Int) {

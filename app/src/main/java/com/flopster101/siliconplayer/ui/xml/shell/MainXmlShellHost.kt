@@ -1053,6 +1053,9 @@ class MainXmlShellHost(
         return subtuneIndex == currentIndex
     }
 
+    private fun libraryFragment(): LibraryXmlFragment? =
+        activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment
+
     private fun refreshHomeFragment() {
         val home = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Home)) as? HomeXmlFragment
         if (home != null && home.isAdded && home.view != null) {
@@ -1087,7 +1090,9 @@ class MainXmlShellHost(
             return
         }
         if (path.startsWith("playlist://")) {
+            val playlistId = path.removePrefix("playlist://")
             selectDestination(MainView.Playlists)
+            mainHandler.post { libraryFragment()?.openPlaylistDetail(playlistId) }
             return
         }
         val dir = File(path)
