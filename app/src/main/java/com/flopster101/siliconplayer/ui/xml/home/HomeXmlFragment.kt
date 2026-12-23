@@ -7,18 +7,42 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.TypefaceSpan
 import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.FileProvider
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DomainStoreDirs
+import com.flopster101.siliconplayer.FAVORITES_PLAYLIST_ID
+import com.flopster101.siliconplayer.NetworkNode
+import com.flopster101.siliconplayer.StorageDescriptor
+import com.flopster101.siliconplayer.StoragePresentation
+import com.flopster101.siliconplayer.buildRecentTrackDisplay
+import com.flopster101.siliconplayer.data.isArchiveLogicalFolderPath
+import com.flopster101.siliconplayer.data.parseArchiveLogicalPath
+import com.flopster101.siliconplayer.data.parseArchiveSourceId
+import com.flopster101.siliconplayer.detectStorageDescriptors
+import com.flopster101.siliconplayer.folderTitleForDisplay
+import com.flopster101.siliconplayer.normalizeHttpPath
+import com.flopster101.siliconplayer.normalizeSourceIdentity
+import com.flopster101.siliconplayer.readNetworkNodes
+import com.flopster101.siliconplayer.sourceLeafNameForDisplay
+import com.flopster101.siliconplayer.splitIntoColumns
+import com.flopster101.siliconplayer.storagePresentationForEntry
 import com.flopster101.siliconplayer.HomePinnedEntry
 import com.flopster101.siliconplayer.PINNED_HOME_ENTRIES_LIMIT
 import com.flopster101.siliconplayer.R
@@ -27,8 +51,11 @@ import com.flopster101.siliconplayer.RECENT_FOLDERS_LIMIT_DEFAULT
 import com.flopster101.siliconplayer.RecentPathEntry
 import com.flopster101.siliconplayer.databinding.FragmentHomeBinding
 import com.flopster101.siliconplayer.databinding.ItemHomeGroupedRowBinding
+import com.flopster101.siliconplayer.databinding.ItemHomeQuickActionCardBinding
+import com.flopster101.siliconplayer.databinding.ItemHomeSectionColumnBinding
 import com.flopster101.siliconplayer.ensureRecentArtworkThumbnailCached
 import com.flopster101.siliconplayer.inferredDisplayTitleForName
+import com.flopster101.siliconplayer.inferredPrimaryExtensionForName
 import com.flopster101.siliconplayer.isSupportedPlaylistFileName
 import com.flopster101.siliconplayer.parseHttpSourceSpecFromInput
 import com.flopster101.siliconplayer.parseSmbSourceSpecFromInput
@@ -45,11 +72,13 @@ import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.writePinnedHomeEntries
 import com.flopster101.siliconplayer.writeRecentEntries
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 class HomeXmlFragment : Fragment() {
 
@@ -78,6 +107,8 @@ class HomeXmlFragment : Fragment() {
     var host: Host? = null
     private var bottomPaddingPx: Int = 0
     private var favoriteSources: Set<String> = emptySet()
+    private var storageDescriptors: List<StorageDescriptor> = emptyList()
+    private var networkNodes: List<NetworkNode> = emptyList()
 
     private val thumbCache = object : LruCache<String, Bitmap>(4 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -98,9 +129,7 @@ class HomeXmlFragment : Fragment() {
 
         binding.btnOpenUrl.setOnClickListener { host?.onOpenUrlOrPath() }
         binding.btnOpenSettings.setOnClickListener { host?.onOpenSettings() }
-        binding.cardQuickFiles.setOnClickListener { host?.onOpenFiles() }
-        binding.cardQuickLibrary.setOnClickListener { host?.onOpenLibrary() }
-        binding.cardQuickNetwork.setOnClickListener { host?.onOpenNetwork() }
+        buildQuickActions()
 
         binding.btnPinnedSectionMore.setOnClickListener { anchor ->
             showSectionClearMenu(anchor, "Clear all pinned items?") {
@@ -150,6 +179,8 @@ class HomeXmlFragment : Fragment() {
         favoriteSources = runCatching {
             readPlaylistLibraryState(prefs).favorites.map { it.source }.toSet()
         }.getOrDefault(emptySet())
+        storageDescriptors = runCatching { detectStorageDescriptors(ctx) }.getOrDefault(emptyList())
+        networkNodes = runCatching { readNetworkNodes(prefs) }.getOrDefault(emptyList())
 
         val folderLimit = prefs.getInt(
             AppPreferenceKeys.RECENT_FOLDERS_LIMIT,
@@ -187,100 +218,474 @@ class HomeXmlFragment : Fragment() {
 
     private fun renderPinnedSection(entries: List<HomePinnedEntry>) {
         binding.sectionPinned.isVisible = entries.isNotEmpty()
-        binding.containerPinnedRows.removeAllViews()
-        entries.forEachIndexed { index, entry ->
-            val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, binding.containerPinnedRows, false)
-            row.rowDivider.isVisible = index > 0
+        val ctx = binding.root.context
+        populateColumns(binding.containerPinnedColumns, entries) { parent, rowIndex, entry ->
+            val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, parent, false)
+            bindDivider(row, rowIndex > 0, ctx)
             row.pinBadgeContainer.isVisible = true
 
-            val title = resolvedTitle(entry.path, entry.title, entry.isFolder)
-            val (storageIcon, storageLabel) = resolveStorageBadge(entry.path)
-            val mainIcon = resolveMainIcon(entry.path, entry.isFolder, entry.decoderName)
-
-            row.ivRowIcon.setImageResource(mainIcon)
-            row.tvRowTitle.text = title
-            val titleWeight = when {
-                entry.isFolder -> 500
-                host?.isCurrentTrack(entry.path) == true -> 700
-                else -> 400
-            }
-            SiliconTypeface.applyWeight(row.tvRowTitle, titleWeight, "title-small", 500)
-            row.ivStorageIcon.setImageResource(storageIcon)
-            row.tvRowSubtitle.text = storageLabel
-
-            if (!entry.isFolder) {
+            if (entry.isFolder) {
+                val recentEntry = entry.asRecentPathEntry()
+                val storage = storagePresentationFor(ctx, recentEntry)
+                val title = resolvedRecentFolderTitle(recentEntry)
+                bindFolderRow(
+                    row = row,
+                    ctx = ctx,
+                    iconRes = folderRowIconRes(recentEntry.path, isPinned = true),
+                    title = title,
+                    subtitle = folderRowSubtitle(recentEntry, storage),
+                    storageIconRes = storageIconRes(storage.icon)
+                )
+                row.rowRoot.setOnClickListener { host?.onOpenFolder(entry.path) }
+                row.rowRoot.setOnLongClickListener {
+                    showPinnedEntryMenu(row.btnRowMore, entry, title)
+                    true
+                }
+                row.btnRowMore.setOnClickListener { anchor ->
+                    showPinnedEntryMenu(anchor, entry, title)
+                }
+            } else {
+                val recentEntry = entry.asRecentPathEntry()
+                val storage = storagePresentationFor(ctx, recentEntry)
+                val isPlaying = host?.isCurrentTrack(entry.path) == true
+                val model = buildTrackRowModel(
+                    entry = recentEntry,
+                    cachedTitle = entry.title,
+                    cachedArtist = entry.artist,
+                    decoderName = entry.decoderName,
+                    storage = storage,
+                    subtuneIndex = entry.subtuneIndex,
+                    preferPlaylistIcon = false
+                )
+                bindFileRow(row, ctx, model, isPlaying)
                 bindArtworkAsync(entry.path, entry.artworkThumbnailCacheKey, row.ivRowArtwork, row.ivRowIcon)
-            }
-
-            row.rowRoot.setOnClickListener {
-                if (entry.isFolder) {
-                    host?.onOpenFolder(entry.path)
-                } else {
-                    host?.onPlayFile(entry.path, entry.title, entry.artist)
+                row.rowRoot.setOnClickListener { host?.onPlayFile(entry.path, entry.title, entry.artist) }
+                row.rowRoot.setOnLongClickListener {
+                    showPinnedEntryMenu(row.btnRowMore, entry, model.title)
+                    true
+                }
+                row.btnRowMore.setOnClickListener { anchor ->
+                    showPinnedEntryMenu(anchor, entry, model.title)
                 }
             }
-            row.btnRowMore.setOnClickListener { anchor ->
-                showPinnedEntryMenu(anchor, entry, title)
-            }
-            binding.containerPinnedRows.addView(row.root)
+            parent.addView(row.root)
         }
     }
 
     private fun renderRecentFoldersSection(entries: List<RecentPathEntry>) {
         binding.sectionRecentFolders.isVisible = entries.isNotEmpty()
-        binding.containerRecentFolderRows.removeAllViews()
-        entries.forEachIndexed { index, entry ->
-            val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, binding.containerRecentFolderRows, false)
-            row.rowDivider.isVisible = index > 0
+        val ctx = binding.root.context
+        populateColumns(binding.containerRecentFolderColumns, entries) { parent, rowIndex, entry ->
+            val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, parent, false)
+            bindDivider(row, rowIndex > 0, ctx)
             row.pinBadgeContainer.isVisible = false
 
-            val title = resolvedTitle(entry.path, entry.title, isFolder = true)
-            val (storageIcon, storageLabel) = resolveStorageBadge(entry.path)
-            val mainIcon = resolveMainIcon(entry.path, isFolder = true, decoderName = null)
-
-            row.ivRowIcon.setImageResource(mainIcon)
-            row.tvRowTitle.text = title
-            SiliconTypeface.applyWeight(row.tvRowTitle, 500, "title-small", 500)
-            row.ivStorageIcon.setImageResource(storageIcon)
-            row.tvRowSubtitle.text = storageLabel
-
+            val storage = storagePresentationFor(ctx, entry)
+            val title = resolvedRecentFolderTitle(entry)
+            bindFolderRow(
+                row = row,
+                ctx = ctx,
+                iconRes = folderRowIconRes(entry.path, isPinned = false),
+                title = title,
+                subtitle = folderRowSubtitle(entry, storage),
+                storageIconRes = storageIconRes(storage.icon)
+            )
             row.rowRoot.setOnClickListener { host?.onOpenFolder(entry.path) }
+            row.rowRoot.setOnLongClickListener {
+                showRecentFolderMenu(row.btnRowMore, entry, title)
+                true
+            }
             row.btnRowMore.setOnClickListener { anchor ->
                 showRecentFolderMenu(anchor, entry, title)
             }
-            binding.containerRecentFolderRows.addView(row.root)
+            parent.addView(row.root)
         }
     }
 
     private fun renderRecentFilesSection(entries: List<RecentPathEntry>, perSubtune: Boolean) {
         binding.sectionRecentFiles.isVisible = entries.isNotEmpty()
-        binding.containerRecentFileRows.removeAllViews()
-        entries.forEachIndexed { index, entry ->
-            val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, binding.containerRecentFileRows, false)
-            row.rowDivider.isVisible = index > 0
+        val ctx = binding.root.context
+        populateColumns(binding.containerRecentFileColumns, entries) { parent, rowIndex, entry ->
+            val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, parent, false)
+            bindDivider(row, rowIndex > 0, ctx)
             row.pinBadgeContainer.isVisible = false
 
-            val title = resolvedTitle(entry.path, entry.title, isFolder = false)
-            val (storageIcon, storageLabel) = resolveStorageBadge(entry.path)
-            val subtitle = entry.artist?.takeIf { it.isNotBlank() }?.let { "$it • $storageLabel" } ?: storageLabel
-            val mainIcon = resolveMainIcon(entry.path, isFolder = false, decoderName = entry.decoderName)
-
-            row.ivRowIcon.setImageResource(mainIcon)
-            row.tvRowTitle.text = title
+            val storage = storagePresentationFor(ctx, entry)
             val subtuneIndex = if (perSubtune) entry.subtuneIndex ?: 0 else null
             val isCurrent = host?.isCurrentTrack(entry.path, subtuneIndex) == true
-            SiliconTypeface.applyWeight(row.tvRowTitle, if (isCurrent) 700 else 400, "title-small", 500)
-            row.ivStorageIcon.setImageResource(storageIcon)
-            row.tvRowSubtitle.text = subtitle
-
+            val model = buildTrackRowModel(
+                entry = entry,
+                cachedTitle = entry.title,
+                cachedArtist = entry.artist,
+                decoderName = entry.decoderName,
+                storage = storage,
+                subtuneIndex = subtuneIndex,
+                preferPlaylistIcon = true
+            )
+            bindFileRow(row, ctx, model, isCurrent)
             bindArtworkAsync(entry.path, entry.artworkThumbnailCacheKey, row.ivRowArtwork, row.ivRowIcon)
-
             row.rowRoot.setOnClickListener { host?.onPlayFile(entry.path, entry.title, entry.artist) }
-            row.btnRowMore.setOnClickListener { anchor ->
-                showRecentFileMenu(anchor, entry, title)
+            row.rowRoot.setOnLongClickListener {
+                showRecentFileMenu(row.btnRowMore, entry, model.title)
+                true
             }
-            binding.containerRecentFileRows.addView(row.root)
+            row.btnRowMore.setOnClickListener { anchor ->
+                showRecentFileMenu(anchor, entry, model.title)
+            }
+            parent.addView(row.root)
         }
+    }
+
+    private class QuickActionSpec(
+        val title: String,
+        val iconRes: Int,
+        val containerColorAttr: Int,
+        val contentColorAttr: Int,
+        val onClick: () -> Unit
+    )
+
+    private fun buildQuickActions() {
+        val container = binding.quickActionsContainer
+        container.removeAllViews()
+        val ctx = container.context
+        val density = resources.displayMetrics.density
+        val availableDp = resources.configuration.screenWidthDp - 40
+        val specs = listOf(
+            QuickActionSpec(
+                title = "Files",
+                iconRes = R.drawable.ic_folder,
+                containerColorAttr = com.google.android.material.R.attr.colorPrimaryContainer,
+                contentColorAttr = com.google.android.material.R.attr.colorOnPrimaryContainer
+            ) { host?.onOpenFiles() },
+            QuickActionSpec(
+                title = "Library",
+                iconRes = R.drawable.ic_library_music,
+                containerColorAttr = com.google.android.material.R.attr.colorSecondaryContainer,
+                contentColorAttr = com.google.android.material.R.attr.colorOnSecondaryContainer
+            ) { host?.onOpenLibrary() },
+            QuickActionSpec(
+                title = "Network",
+                iconRes = R.drawable.ic_public,
+                containerColorAttr = com.google.android.material.R.attr.colorTertiaryContainer,
+                contentColorAttr = com.google.android.material.R.attr.colorOnTertiaryContainer
+            ) { host?.onOpenNetwork() }
+        )
+        val gapPx = (10 * density).toInt()
+        val cardHeightPx = (108 * density).toInt()
+
+        fun makeCard(spec: QuickActionSpec): View {
+            val card = ItemHomeQuickActionCardBinding.inflate(layoutInflater, container, false)
+            card.tvQuickActionTitle.text = spec.title
+            card.ivQuickActionIcon.setImageResource(spec.iconRes)
+            card.quickActionChip.setCardBackgroundColor(
+                MaterialColors.getColor(ctx, spec.containerColorAttr, 0)
+            )
+            card.ivQuickActionIcon.setColorFilter(
+                MaterialColors.getColor(ctx, spec.contentColorAttr, 0)
+            )
+            card.quickActionCard.setOnClickListener { spec.onClick() }
+            return card.root
+        }
+
+        fun addRow(cards: List<View>, trailingSpacerCount: Int) {
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            cards.forEachIndexed { index, card ->
+                val lp = LinearLayout.LayoutParams(0, cardHeightPx, 1f)
+                if (index > 0) lp.marginStart = gapPx
+                row.addView(card, lp)
+            }
+            repeat(trailingSpacerCount) {
+                val spacer = View(ctx)
+                row.addView(
+                    spacer,
+                    LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = gapPx }
+                )
+            }
+            container.addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        if (availableDp >= 600) {
+            // Compose lays quick actions out on a four-slot grid on wide screens.
+            addRow(specs.map(::makeCard), trailingSpacerCount = 1)
+        } else {
+            addRow(specs.take(2).map(::makeCard), trailingSpacerCount = 0)
+            val networkRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            networkRow.addView(
+                makeCard(specs[2]),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    cardHeightPx
+                )
+            )
+            container.addView(
+                networkRow,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = gapPx }
+            )
+        }
+    }
+
+    private fun <T> populateColumns(
+        container: LinearLayout,
+        items: List<T>,
+        renderRow: (parent: LinearLayout, rowIndex: Int, item: T) -> Unit
+    ) {
+        container.removeAllViews()
+        if (items.isEmpty()) return
+        val density = resources.displayMetrics.density
+        val availableDp = resources.configuration.screenWidthDp - 40
+        val gridColumns = when {
+            availableDp < 600 -> 1
+            availableDp < 1000 -> 2
+            else -> 3
+        }
+        val spacingPx = (8 * density).toInt()
+        val columnCount = gridColumns.coerceAtMost(items.size).coerceAtLeast(1)
+        splitIntoColumns(items, columnCount).forEachIndexed { columnIndex, columnItems ->
+            val columnBinding = ItemHomeSectionColumnBinding.inflate(layoutInflater, container, false)
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            if (columnIndex > 0) lp.marginStart = spacingPx
+            container.addView(columnBinding.root, lp)
+            columnItems.forEachIndexed { rowIndex, (_, item) ->
+                renderRow(columnBinding.sectionColumn, rowIndex, item)
+            }
+        }
+    }
+
+    private fun bindDivider(row: ItemHomeGroupedRowBinding, visible: Boolean, ctx: Context) {
+        row.rowDivider.isVisible = visible
+        if (!visible) return
+        val color = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0)
+        row.rowDivider.setBackgroundColor(
+            ColorUtils.setAlphaComponent(color, (0.08f * 255f).roundToInt())
+        )
+    }
+
+    private fun bindFolderRow(
+        row: ItemHomeGroupedRowBinding,
+        ctx: Context,
+        iconRes: Int,
+        title: String,
+        subtitle: String,
+        storageIconRes: Int
+    ) {
+        val chipBg = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorPrimaryContainer, 0)
+        val chipTint = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnPrimaryContainer, 0)
+        row.iconChipContainer.setCardBackgroundColor(chipBg)
+        row.ivRowArtwork.isVisible = false
+        row.ivRowIcon.setImageResource(iconRes)
+        row.ivRowIcon.setColorFilter(chipTint)
+        row.ivRowIcon.isVisible = true
+        row.tvRowTitle.text = title
+        SiliconTypeface.applyWeight(row.tvRowTitle, 500, "title-small", 500)
+        row.tvRowTitle.setTextColor(
+            MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0)
+        )
+        row.ivStorageIcon.setImageResource(storageIconRes)
+        row.tvRowSubtitle.text = subtitle
+        row.playingBadgeContainer.isVisible = false
+    }
+
+    private fun bindFileRow(
+        row: ItemHomeGroupedRowBinding,
+        ctx: Context,
+        model: TrackRowModel,
+        isPlaying: Boolean
+    ) {
+        val chipBg = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorSecondaryContainer, 0)
+        val chipTint = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSecondaryContainer, 0)
+        row.iconChipContainer.setCardBackgroundColor(chipBg)
+        row.ivRowArtwork.isVisible = false
+        row.ivRowIcon.setImageResource(model.mainIconRes)
+        row.ivRowIcon.setColorFilter(chipTint)
+        row.ivRowIcon.isVisible = true
+        row.tvRowTitle.text = model.title
+        SiliconTypeface.applyWeight(row.tvRowTitle, if (isPlaying) 700 else 400, "title-small", 500)
+        val titleColorAttr = if (isPlaying) {
+            androidx.appcompat.R.attr.colorPrimary
+        } else {
+            com.google.android.material.R.attr.colorOnSurface
+        }
+        row.tvRowTitle.setTextColor(MaterialColors.getColor(ctx, titleColorAttr, 0))
+        row.ivStorageIcon.setImageResource(model.subtitleIconRes)
+        row.tvRowSubtitle.text = model.subtitle
+        row.playingBadgeContainer.isVisible = isPlaying
+    }
+
+    private data class TrackRowModel(
+        val title: String,
+        val subtitle: CharSequence,
+        val mainIconRes: Int,
+        val subtitleIconRes: Int
+    )
+
+    private fun buildTrackRowModel(
+        entry: RecentPathEntry,
+        cachedTitle: String?,
+        cachedArtist: String?,
+        decoderName: String?,
+        storage: StoragePresentation,
+        subtuneIndex: Int?,
+        preferPlaylistIcon: Boolean
+    ): TrackRowModel {
+        val archiveSource = parseArchiveSourceId(entry.path)
+        val trackFile = if (archiveSource != null) {
+            File(archiveSource.entryPath)
+        } else {
+            val normalized = normalizeSourceIdentity(entry.path) ?: entry.path
+            resolveDisplayFile(normalized)
+        }
+        val playlistSourceFile = entry.playlistSourceHint?.let { hint ->
+            val normalized = normalizeSourceIdentity(hint) ?: hint
+            resolveDisplayFile(normalized)
+        }
+        val iconSourceFile = if (entry.isPlaylist) playlistSourceFile ?: trackFile else trackFile
+        val extensionLabel = if (entry.isPlaylist) {
+            val sourceExtension = inferredPrimaryExtensionForName(playlistSourceFile?.name.orEmpty())?.uppercase()
+            val playlistExtension = inferredPrimaryExtensionForName(trackFile.name)?.uppercase() ?: "PLAYLIST"
+            if (!sourceExtension.isNullOrBlank() && sourceExtension != playlistExtension) {
+                "$sourceExtension on $playlistExtension"
+            } else {
+                playlistExtension
+            }
+        } else {
+            inferredPrimaryExtensionForName(trackFile.name)?.uppercase() ?: "UNKNOWN"
+        }
+        val fallback = inferredDisplayTitleForName(trackFile.name)
+        val display = buildRecentTrackDisplay(
+            title = cachedTitle.orEmpty().trim(),
+            artist = cachedArtist.orEmpty().trim(),
+            fallback = fallback
+        )
+        val subtitleText = buildString {
+            append(storage.label)
+            storage.qualifier?.takeIf { it.isNotBlank() }?.let {
+                append(" • ")
+                append(it)
+            }
+            append(" • ")
+            append(extensionLabel)
+            if (subtuneIndex != null) {
+                append(" • Subtune ${subtuneIndex + 1}")
+            }
+            if (display.includeFilenameInSubtitle) {
+                append(" • ")
+                append(fallback)
+            }
+        }
+        val subtitle: CharSequence = if (isNetworkStorage(storage.icon)) {
+            boldLeadingSourceToken(subtitleText)
+        } else {
+            subtitleText
+        }
+        val subtitleIconRes = when {
+            preferPlaylistIcon && entry.isPlaylist -> R.drawable.ic_library_music
+            archiveSource != null -> R.drawable.ic_folder_zip
+            else -> storageIconRes(storage.icon)
+        }
+        return TrackRowModel(
+            title = display.primaryText,
+            subtitle = subtitle,
+            mainIconRes = placeholderArtworkDrawableResIdForFile(iconSourceFile, decoderName),
+            subtitleIconRes = subtitleIconRes
+        )
+    }
+
+    private fun resolveDisplayFile(sourcePath: String): File {
+        if (sourcePath.startsWith("file:", ignoreCase = true)) {
+            val path = sourcePath.removePrefix("file://").removePrefix("file:")
+            return File(path)
+        }
+        val schemeIndex = sourcePath.indexOf("://")
+        if (schemeIndex > 0) {
+            val leaf = sourceLeafNameForDisplay(sourcePath)?.trim()?.takeIf { it.isNotBlank() }
+            return File(leaf ?: sourcePath)
+        }
+        return File(sourcePath)
+    }
+
+    private fun isNetworkStorage(icon: ImageVector): Boolean {
+        val name = icon.name.substringAfterLast('.').substringAfterLast('/')
+        return name == "world_code" || name == "smb_share" || name == "Public"
+    }
+
+    private fun boldLeadingSourceToken(label: String): CharSequence {
+        val trimmed = label.trim()
+        if (trimmed.isEmpty()) return label
+        val splitIndex = trimmed.indexOfFirst { it == ' ' || it == '(' }.let { idx ->
+            if (idx < 0) trimmed.length else idx
+        }
+        val token = trimmed.substring(0, splitIndex)
+        val suffix = trimmed.substring(splitIndex)
+        return SpannableStringBuilder()
+            .append(token, TypefaceSpan("sans-serif-medium"), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            .append(suffix)
+    }
+
+    private fun storagePresentationFor(ctx: Context, entry: RecentPathEntry): StoragePresentation {
+        return runCatching {
+            storagePresentationForEntry(ctx, entry, storageDescriptors, networkNodes)
+        }.getOrElse {
+            StoragePresentation("Unknown storage", Icons.Default.Folder)
+        }
+    }
+
+    private fun storageIconRes(icon: ImageVector): Int {
+        val name = icon.name.substringAfterLast('.').substringAfterLast('/')
+        return when (name) {
+            "LibraryMusic" -> R.drawable.ic_library_music
+            "PhoneAndroid", "TabletAndroid" -> R.drawable.ic_smartphone
+            "SdCard" -> R.drawable.ic_sd_card
+            "Usb" -> R.drawable.ic_usb
+            "smb_share" -> R.drawable.ic_smb_share
+            "world_code", "Public" -> R.drawable.ic_public
+            else -> R.drawable.ic_folder
+        }
+    }
+
+    private fun folderRowIconRes(path: String, isPinned: Boolean): Int {
+        if (isPinned) {
+            if (path == "playlist://$FAVORITES_PLAYLIST_ID") return R.drawable.ic_star_filled
+            if (path.startsWith("playlist://")) return R.drawable.ic_library_music
+        }
+        if (isArchiveLogicalFolderPath(path)) return R.drawable.ic_folder_zip
+        if (parseSmbSourceSpecFromInput(path) != null) return R.drawable.ic_smb_share
+        if (parseHttpSourceSpecFromInput(path) != null) return R.drawable.ic_public
+        return R.drawable.ic_folder
+    }
+
+    private fun folderRowSubtitle(entry: RecentPathEntry, storage: StoragePresentation): String {
+        val archiveName = parseArchiveLogicalPath(entry.path)
+            ?.takeIf { it.second != null }
+            ?.first
+            ?.let { sourceLeafNameForDisplay(it) }
+            ?.takeIf { it.isNotBlank() }
+        return if (archiveName != null) "${storage.label} • $archiveName" else storage.label
+    }
+
+    private fun resolvedRecentFolderTitle(entry: RecentPathEntry): String {
+        if (entry.path.startsWith("playlist://")) {
+            return entry.title?.trim()?.takeUnless { it.isEmpty() } ?: "Playlist"
+        }
+        val fallback = folderTitleForDisplay(entry.path)
+        val title = entry.title?.trim().takeUnless { it.isNullOrBlank() } ?: return fallback
+        parseSmbSourceSpecFromInput(entry.path)?.let { smbSpec ->
+            val isHostRoot = smbSpec.share.isBlank() && smbSpec.path.isNullOrBlank()
+            return if (isHostRoot) title else fallback
+        }
+        parseHttpSourceSpecFromInput(entry.path)?.let { httpSpec ->
+            val isRoot = normalizeHttpPath(httpSpec.path) == "/"
+            return if (isRoot) title else fallback
+        }
+        return fallback
     }
 
     private fun bindArtworkAsync(
@@ -572,56 +977,8 @@ class HomeXmlFragment : Fragment() {
         runCatching { File(configDir, fileName).delete() }
     }
 
-    private fun resolvedTitle(path: String, explicitTitle: String?, isFolder: Boolean): String {
-        explicitTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val smb = parseSmbSourceSpecFromInput(path)
-        if (smb != null) {
-            val leaf = smb.path?.trim('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-            return leaf ?: smb.share.ifBlank { smb.host }
-        }
-        val http = parseHttpSourceSpecFromInput(path)
-        if (http != null) {
-            val leaf = http.path.trim('/').substringAfterLast('/').takeIf { it.isNotBlank() }
-            return leaf ?: http.host
-        }
-        val fileName = File(path).name.ifBlank { path }
-        return if (isFolder) fileName else inferredDisplayTitleForName(fileName)
-    }
-
-    private fun resolveStorageBadge(path: String): Pair<Int, String> {
-        val smb = parseSmbSourceSpecFromInput(path)
-        if (smb != null) {
-            return R.drawable.ic_smb_share to "SMB (${smb.host}/${smb.share})"
-        }
-        val http = parseHttpSourceSpecFromInput(path)
-        if (http != null) {
-            return R.drawable.ic_public to "HTTP (${http.host})"
-        }
-        if (path.startsWith("playlist://")) {
-            return R.drawable.ic_library_music to "Playlist"
-        }
-        if (path.startsWith("/storage/") && !path.startsWith("/storage/emulated/")) {
-            return R.drawable.ic_folder to "External storage"
-        }
-        return R.drawable.ic_smartphone to "Internal storage"
-    }
-
-    private fun resolveMainIcon(path: String, isFolder: Boolean, decoderName: String?): Int {
-        if (path.startsWith("playlist://")) return R.drawable.ic_library_music
-        if (isFolder) {
-            return when {
-                parseSmbSourceSpecFromInput(path) != null -> R.drawable.ic_smb_share
-                parseHttpSourceSpecFromInput(path) != null -> R.drawable.ic_public
-                browserArchiveCapabilityForName(File(path).name) != BrowserArchiveCapability.None ->
-                    R.drawable.ic_folder_zip
-                else -> R.drawable.ic_folder
-            }
-        }
-        return placeholderArtworkDrawableResIdForFile(File(path), decoderName)
-    }
-
     private fun applyBottomPadding() {
-        val baseBottom = (24 * resources.displayMetrics.density).toInt()
+        val baseBottom = (16 * resources.displayMetrics.density).toInt()
         binding.homeScrollView.setPadding(
             binding.homeScrollView.paddingLeft,
             binding.homeScrollView.paddingTop,
