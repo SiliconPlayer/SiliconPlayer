@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Paint
@@ -38,6 +39,7 @@ import com.flopster101.siliconplayer.NetworkNode
 import com.flopster101.siliconplayer.StorageDescriptor
 import com.flopster101.siliconplayer.StoragePresentation
 import com.flopster101.siliconplayer.buildRecentTrackDisplay
+import com.flopster101.siliconplayer.checkStoragePermission
 import com.flopster101.siliconplayer.data.isArchiveLogicalFolderPath
 import com.flopster101.siliconplayer.data.parseArchiveLogicalPath
 import com.flopster101.siliconplayer.data.parseArchiveSourceId
@@ -78,6 +80,7 @@ import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.writePinnedHomeEntries
 import com.flopster101.siliconplayer.writeRecentEntries
+import com.google.android.material.animation.AnimationUtils
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +92,10 @@ import kotlin.math.roundToInt
 import kotlin.math.abs
 
 private const val LIVE_METADATA_SWAP_DELAY_MS = 360L
+private const val RECENT_INSERT_ANIM_DURATION_MS = 360L
+private const val RECENT_PROMOTE_INITIAL_FRACTION = 0.9f
+private const val HOME_INTRO_DURATION_MS = 240L
+private const val HOME_INTRO_STAGGER_MS = 34L
 
 class HomeXmlFragment : Fragment() {
 
@@ -134,6 +141,11 @@ class HomeXmlFragment : Fragment() {
     private val persistedMetadataSnapshots = mutableMapOf<String, Pair<String, String>>()
     private val liveMetadataStartedAt = mutableMapOf<String, Long>()
     private var liveMetadataRefreshScheduled: Boolean = false
+    private val folderInsertState = RecentInsertState()
+    private val fileInsertState = RecentInsertState()
+    private val introViews = mutableListOf<Pair<View, Int>>()
+    private val pendingRecentAnimations = mutableListOf<Pair<View, Float>>()
+    private var homeIntroPlayed: Boolean = false
     private var titleTouchDownX: Float = 0f
     private var titleTouchDownY: Float = 0f
     private var titleTapTracking: Boolean = false
@@ -285,6 +297,8 @@ class HomeXmlFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        introViews.clear()
+        pendingRecentAnimations.clear()
         _binding = null
         super.onDestroyView()
     }
@@ -341,13 +355,122 @@ class HomeXmlFragment : Fragment() {
 
         renderPinnedSection(pinned)
         renderRecentFoldersSection(recentFolders)
-        renderRecentFilesSection(recentFiles, perSubtuneRows)
+        renderRecentFilesSection(recentFiles, perSubtuneRows, recentFolders.size)
+        runIntroAnimationsIfReady()
+        runRecentInsertAnimations()
+    }
+
+    private class RecentInsertState {
+        var previousKeys: List<String> = emptyList()
+        var initialized: Boolean = false
+        var activeInserted: Set<String> = emptySet()
+        var activePromoted: String? = null
+        var generation: Int = 0
+
+        fun update(keys: List<String>): Boolean {
+            var changed = false
+            if (initialized) {
+                val insertedNow = keys.toSet() - previousKeys.toSet()
+                val currentTop = keys.firstOrNull()
+                val previousTop = previousKeys.firstOrNull()
+                val promotedNow = if (currentTop != null && currentTop != previousTop) currentTop else null
+                if (insertedNow.isNotEmpty() || promotedNow != null) {
+                    generation += 1
+                    activeInserted = insertedNow
+                    activePromoted = promotedNow
+                    changed = true
+                }
+            }
+            initialized = true
+            previousKeys = keys
+            return changed
+        }
+    }
+
+    private fun scheduleInsertFlagClear(state: RecentInsertState) {
+        val generation = state.generation
+        viewLifecycleOwner.lifecycleScope.launch {
+            delay(RECENT_INSERT_ANIM_DURATION_MS)
+            if (state.generation == generation) {
+                state.activeInserted = emptySet()
+                state.activePromoted = null
+            }
+        }
+    }
+
+    private fun runIntroAnimationsIfReady() {
+        if (homeIntroPlayed) {
+            introViews.clear()
+            return
+        }
+        val ctx = context ?: run {
+            introViews.clear()
+            return
+        }
+        if (!runCatching { checkStoragePermission(ctx) }.getOrDefault(true)) {
+            introViews.clear()
+            return
+        }
+        homeIntroPlayed = true
+        val views = introViews.toList()
+        introViews.clear()
+        if (views.isEmpty()) return
+        val hiddenOffset = 12f * resources.displayMetrics.density
+        views.forEach { (view, order) ->
+            val hiddenAlpha = if (order <= 1) 0.52f else 0f
+            view.alpha = hiddenAlpha
+            view.translationY = hiddenOffset
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(HOME_INTRO_STAGGER_MS * order.coerceAtLeast(0))
+                .setDuration(HOME_INTRO_DURATION_MS)
+                .setInterpolator(AnimationUtils.FAST_OUT_SLOW_IN_INTERPOLATOR)
+                .start()
+        }
+    }
+
+    private fun runRecentInsertAnimations() {
+        if (pendingRecentAnimations.isEmpty()) return
+        val pending = pendingRecentAnimations.toList()
+        pendingRecentAnimations.clear()
+        pending.forEach { (view, initialFraction) ->
+            view.post {
+                if (view.parent == null) return@post
+                val targetHeight = view.height
+                if (targetHeight <= 0) return@post
+                val collapsedHeight = (targetHeight * initialFraction).toInt().coerceAtLeast(0)
+                view.alpha = 0f
+                view.scaleX = 0.94f
+                view.scaleY = 0.94f
+                val lp = view.layoutParams
+                lp.height = collapsedHeight
+                view.layoutParams = lp
+                view.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(RECENT_INSERT_ANIM_DURATION_MS)
+                    .setInterpolator(AnimationUtils.FAST_OUT_SLOW_IN_INTERPOLATOR)
+                    .start()
+                ValueAnimator.ofInt(collapsedHeight, targetHeight).apply {
+                    duration = RECENT_INSERT_ANIM_DURATION_MS
+                    interpolator = AnimationUtils.FAST_OUT_SLOW_IN_INTERPOLATOR
+                    addUpdateListener { animation ->
+                        if (view.parent == null) return@addUpdateListener
+                        val params = view.layoutParams
+                        params.height = animation.animatedValue as Int
+                        view.layoutParams = params
+                    }
+                }.start()
+            }
+        }
     }
 
     private fun renderPinnedSection(entries: List<HomePinnedEntry>) {
         binding.sectionPinned.isVisible = entries.isNotEmpty()
         val ctx = binding.root.context
-        populateColumns(binding.containerPinnedColumns, entries) { parent, rowIndex, entry ->
+        populateColumns(binding.containerPinnedColumns, entries) { parent, rowIndex, _, entry ->
             val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, parent, false)
             bindDivider(row, rowIndex > 0, ctx)
             row.pinBadgeContainer.isVisible = true
@@ -403,7 +526,9 @@ class HomeXmlFragment : Fragment() {
     private fun renderRecentFoldersSection(entries: List<RecentPathEntry>) {
         binding.sectionRecentFolders.isVisible = entries.isNotEmpty()
         val ctx = binding.root.context
-        populateColumns(binding.containerRecentFolderColumns, entries) { parent, rowIndex, entry ->
+        val keys = entries.map { "${it.locationId.orEmpty()}|${it.path}" }
+        if (folderInsertState.update(keys)) scheduleInsertFlagClear(folderInsertState)
+        populateColumns(binding.containerRecentFolderColumns, entries) { parent, rowIndex, itemIndex, entry ->
             val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, parent, false)
             bindDivider(row, rowIndex > 0, ctx)
             row.pinBadgeContainer.isVisible = false
@@ -426,6 +551,11 @@ class HomeXmlFragment : Fragment() {
             row.btnRowMore.setOnClickListener { anchor ->
                 showRecentFolderMenu(anchor, entry, title)
             }
+            val key = keys[itemIndex]
+            if (key in folderInsertState.activeInserted || key == folderInsertState.activePromoted) {
+                pendingRecentAnimations.add(row.root to 0f)
+            }
+            if (!homeIntroPlayed) introViews.add(row.root to (3 + itemIndex))
             parent.addView(row.root)
         }
     }
@@ -435,7 +565,11 @@ class HomeXmlFragment : Fragment() {
         return if (perSubtune) "$rowKey|${entry.subtuneIndex ?: 0}" else rowKey
     }
 
-    private fun renderRecentFilesSection(entries: List<RecentPathEntry>, perSubtune: Boolean) {
+    private fun renderRecentFilesSection(
+        entries: List<RecentPathEntry>,
+        perSubtune: Boolean,
+        recentFolderCount: Int
+    ) {
         binding.sectionRecentFiles.isVisible = entries.isNotEmpty()
         val ctx = binding.root.context
         val playback = host?.currentPlaybackMetadata()
@@ -443,7 +577,9 @@ class HomeXmlFragment : Fragment() {
         val liveArtist = playback?.second.orEmpty().trim()
         val liveMetadataReady = liveTitle.isNotBlank() || liveArtist.isNotBlank()
         val now = SystemClock.uptimeMillis()
-        populateColumns(binding.containerRecentFileColumns, entries) { parent, rowIndex, entry ->
+        val keys = entries.map { recentFileRowKey(it, perSubtune) }
+        if (fileInsertState.update(keys)) scheduleInsertFlagClear(fileInsertState)
+        populateColumns(binding.containerRecentFileColumns, entries) { parent, rowIndex, itemIndex, entry ->
             val row = ItemHomeGroupedRowBinding.inflate(layoutInflater, parent, false)
             bindDivider(row, rowIndex > 0, ctx)
             row.pinBadgeContainer.isVisible = false
@@ -515,6 +651,11 @@ class HomeXmlFragment : Fragment() {
             row.btnRowMore.setOnClickListener { anchor ->
                 showRecentFileMenu(anchor, entry, model.title)
             }
+            val key = keys[itemIndex]
+            if (itemIndex == 0 && fileInsertState.activePromoted == key) {
+                pendingRecentAnimations.add(row.root to RECENT_PROMOTE_INITIAL_FRACTION)
+            }
+            if (!homeIntroPlayed) introViews.add(row.root to (3 + recentFolderCount + itemIndex))
             parent.addView(row.root)
         }
     }
@@ -524,6 +665,7 @@ class HomeXmlFragment : Fragment() {
         val iconRes: Int,
         val containerColorAttr: Int,
         val contentColorAttr: Int,
+        val order: Int,
         val onClick: () -> Unit
     )
 
@@ -538,19 +680,22 @@ class HomeXmlFragment : Fragment() {
                 title = "Files",
                 iconRes = R.drawable.ic_folder,
                 containerColorAttr = com.google.android.material.R.attr.colorPrimaryContainer,
-                contentColorAttr = com.google.android.material.R.attr.colorOnPrimaryContainer
+                contentColorAttr = com.google.android.material.R.attr.colorOnPrimaryContainer,
+                order = 0
             ) { host?.onOpenFiles() },
             QuickActionSpec(
                 title = "Library",
                 iconRes = R.drawable.ic_library_music,
                 containerColorAttr = com.google.android.material.R.attr.colorSecondaryContainer,
-                contentColorAttr = com.google.android.material.R.attr.colorOnSecondaryContainer
+                contentColorAttr = com.google.android.material.R.attr.colorOnSecondaryContainer,
+                order = 1
             ) { host?.onOpenLibrary() },
             QuickActionSpec(
                 title = "Network",
                 iconRes = R.drawable.ic_public,
                 containerColorAttr = com.google.android.material.R.attr.colorTertiaryContainer,
-                contentColorAttr = com.google.android.material.R.attr.colorOnTertiaryContainer
+                contentColorAttr = com.google.android.material.R.attr.colorOnTertiaryContainer,
+                order = 2
             ) { host?.onOpenNetwork() }
         )
         val gapPx = (10 * density).toInt()
@@ -567,6 +712,7 @@ class HomeXmlFragment : Fragment() {
                 MaterialColors.getColor(ctx, spec.contentColorAttr, 0)
             )
             card.quickActionCard.setOnClickListener { spec.onClick() }
+            if (!homeIntroPlayed) introViews.add(card.root to spec.order)
             return card.root
         }
 
@@ -619,7 +765,7 @@ class HomeXmlFragment : Fragment() {
     private fun <T> populateColumns(
         container: LinearLayout,
         items: List<T>,
-        renderRow: (parent: LinearLayout, rowIndex: Int, item: T) -> Unit
+        renderRow: (parent: LinearLayout, rowIndex: Int, itemIndex: Int, item: T) -> Unit
     ) {
         container.removeAllViews()
         if (items.isEmpty()) return
@@ -639,8 +785,8 @@ class HomeXmlFragment : Fragment() {
             val lp = LinearLayout.LayoutParams(cellWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
             if (columnIndex > 0) lp.marginStart = spacingPx
             container.addView(columnBinding.root, lp)
-            columnItems.forEachIndexed { rowIndex, (_, item) ->
-                renderRow(columnBinding.sectionColumn, rowIndex, item)
+            columnItems.forEachIndexed { rowIndex, (itemIndex, item) ->
+                renderRow(columnBinding.sectionColumn, rowIndex, itemIndex, item)
             }
         }
     }
