@@ -61,7 +61,7 @@ fun SiliconNativeVkTextureVisualization(
     }
 }
 
-private class SiliconNativeVkTextureView(
+internal class SiliconNativeVkTextureView(
     context: Context,
     private val density: Float
 ) : TextureView(context), TextureView.SurfaceTextureListener {

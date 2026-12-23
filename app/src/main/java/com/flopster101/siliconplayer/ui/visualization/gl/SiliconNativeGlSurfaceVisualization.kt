@@ -154,7 +154,7 @@ fun SiliconNativeGlSurfaceVisualization(
     }
 }
 
-private class SiliconNativeGlSurfaceView(
+internal class SiliconNativeGlSurfaceView(
     context: Context,
     private val density: Float,
     cornerRadiusPx: Float

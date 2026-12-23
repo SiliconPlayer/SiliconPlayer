@@ -213,7 +213,7 @@ fun SiliconNativeVkSurfaceVisualization(
     }
 }
 
-private class SiliconNativeVkSurfaceView(
+internal class SiliconNativeVkSurfaceView(
     context: Context,
     private val density: Float,
     cornerRadiusPx: Float

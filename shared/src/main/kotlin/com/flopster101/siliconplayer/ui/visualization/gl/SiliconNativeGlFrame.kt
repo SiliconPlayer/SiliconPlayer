@@ -6,6 +6,9 @@ import com.flopster101.siliconplayer.VisualizationChannelScopeTextFont
 import com.flopster101.siliconplayer.VisualizationChannelScopeVolumeFormat
 import com.flopster101.siliconplayer.VisualizationNoteNameFormat
 import com.flopster101.siliconplayer.VisualizationVuAnchor
+import com.flopster101.siliconplayer.ChannelScopeVisibleElementId
+import com.flopster101.siliconplayer.isChannelScopeVisibleElementEnabled
+import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigSnapshot
 import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigValues
 import com.flopster101.siliconplayer.ui.visualization.channel.GlChannelScopeTextPalette
 
@@ -127,3 +130,139 @@ data class SiliconNativeGlFrame(
     override val starfieldSquarePixels: Boolean = false,
     val payload: SiliconNativeGlFramePayload? = null
 ) : VisualizationConfigValues
+
+/**
+ * Bridge from the offline/preference snapshot to a live surface frame so the
+ * XML player and the export/offscreen renderer share the same resolved colors.
+ */
+fun VisualizationConfigSnapshot.toSiliconNativeGlFrame(
+    trackKey: String? = null,
+    isPlaying: Boolean = true,
+    placeholderIconType: Int = this.placeholderIconType,
+    payload: SiliconNativeGlFramePayload? = null,
+    channelScopePrefs: com.flopster101.siliconplayer.ui.screens.ChannelScopePrefs? = null,
+    decoderName: String? = null,
+    instrumentNamesByIndex: Map<Int, String> = emptyMap(),
+    sampleNamesByIndex: Map<Int, String> = emptyMap(),
+    chipNamesByChannelIndex: Map<Int, String> = emptyMap()
+): SiliconNativeGlFrame {
+    val scopeTextEnabled = channelScopePrefs?.textEnabled ?: true
+    val scopeVisible = channelScopePrefs?.textVisibleElementSelection
+    fun scopeVisible(id: ChannelScopeVisibleElementId, default: Boolean): Boolean {
+        val selected = scopeVisible ?: return default
+        val decoder = decoderName ?: return default
+        return runCatching {
+            isChannelScopeVisibleElementEnabled(selected, decoder, id)
+        }.getOrDefault(default)
+    }
+    val textAnchorInt = when (channelScopePrefs?.textAnchor ?: VisualizationChannelScopeTextAnchor.TopLeft) {
+        VisualizationChannelScopeTextAnchor.TopLeft -> 0
+        VisualizationChannelScopeTextAnchor.TopCenter -> 1
+        VisualizationChannelScopeTextAnchor.TopRight -> 2
+        VisualizationChannelScopeTextAnchor.BottomLeft -> 3
+        VisualizationChannelScopeTextAnchor.BottomCenter -> 4
+        VisualizationChannelScopeTextAnchor.BottomRight -> 5
+    }
+    val vuAnchorInt = if ((channelScopePrefs?.textVuAnchor ?: VisualizationVuAnchor.Bottom) == VisualizationVuAnchor.Top) 0 else 1
+    val layoutInt = when (channelScopePrefs?.layout ?: VisualizationChannelScopeLayout.ColumnFirst) {
+        VisualizationChannelScopeLayout.BalancedTwoColumn -> 2
+        VisualizationChannelScopeLayout.ColumnFirst -> 0
+    }
+    return SiliconNativeGlFrame(
+        mode = mode,
+        isPlaying = isPlaying,
+        trackKey = trackKey,
+        showArtworkBackground = showArtworkBackground,
+        monochromeBackdrop = monochromeBackdrop,
+        visualAlpha = visualAlpha,
+        primaryColorArgb = primaryColorArgb,
+        surfaceColorArgb = surfaceColorArgb,
+        placeholderIconType = placeholderIconType,
+        contrastMode = contrastMode,
+        contrastScrimColorArgb = contrastScrimColorArgb,
+        channelLayout = layoutInt,
+        textAnchor = textAnchorInt,
+        vuAnchor = vuAnchorInt,
+        channelLayoutStrategy = channelScopePrefs?.layout ?: VisualizationChannelScopeLayout.ColumnFirst,
+        channelTextAnchor = channelScopePrefs?.textAnchor ?: VisualizationChannelScopeTextAnchor.TopLeft,
+        channelVuAnchor = channelScopePrefs?.textVuAnchor ?: VisualizationVuAnchor.Bottom,
+        channelScopeTextEnabled = scopeTextEnabled,
+        showChannel = channelScopePrefs?.textShowChannel ?: true,
+        showNote = channelScopePrefs?.textShowNote ?: true,
+        showVolume = scopeVisible(ChannelScopeVisibleElementId.Volume, true),
+        showEffectPrimary = scopeVisible(ChannelScopeVisibleElementId.EffectPrimary, true),
+        showEffectSecondary = scopeVisible(ChannelScopeVisibleElementId.EffectSecondary, false),
+        showChip = scopeVisible(ChannelScopeVisibleElementId.Chip, true),
+        showInstrument = scopeVisible(ChannelScopeVisibleElementId.Instrument, true),
+        showSample = scopeVisible(ChannelScopeVisibleElementId.Sample, true),
+        vuEnabled = channelScopePrefs?.textVuEnabled ?: vuEnabled,
+        textSizeSp = channelScopePrefs?.textSizeSp ?: textSizeSp,
+        textFont = channelScopePrefs?.textFont ?: VisualizationChannelScopeTextFont.System,
+        noteFormat = channelScopePrefs?.textNoteFormat ?: VisualizationNoteNameFormat.American,
+        volumeFormat = channelScopePrefs?.textVolumeFormat ?: VisualizationChannelScopeVolumeFormat.Auto,
+        paddingPx = paddingPx,
+        gridColorArgb = gridColorArgb,
+        gridWidthPx = gridWidthPx,
+        lineColorArgb = lineColorArgb,
+        lineWidthPx = lineWidthPx,
+        vuColorArgb = vuColorArgb,
+        textPalette = textPalette,
+        instrumentNamesByIndex = instrumentNamesByIndex,
+        sampleNamesByIndex = sampleNamesByIndex,
+        chipNamesByChannelIndex = chipNamesByChannelIndex,
+        shadowEnabled = channelScopePrefs?.textShadowEnabled ?: shadowEnabled,
+        hideWhenOverflow = channelScopePrefs?.textHideWhenOverflow ?: hideWhenOverflow,
+        channelScopeWindowMs = channelScopePrefs?.windowMs ?: channelScopeWindowMs,
+        channelScopeGainPercent = channelScopePrefs?.gainPercent ?: channelScopeGainPercent,
+        channelScopeDcRemovalEnabled = channelScopePrefs?.dcRemovalEnabled ?: channelScopeDcRemovalEnabled,
+        channelScopeWaveformClippingEnabled = channelScopePrefs?.waveformClippingEnabled ?: channelScopeWaveformClippingEnabled,
+        channelScopeTriggerMode = channelScopePrefs?.triggerModeNative ?: channelScopeTriggerMode,
+        channelScopeTriggerAlgorithm = channelScopePrefs?.triggerAlgorithmNative ?: channelScopeTriggerAlgorithm,
+        channelScopeWaveRenderMode = channelScopePrefs?.waveRenderMode?.nativeValue ?: channelScopeWaveRenderMode,
+        channelScopeAntialiasMethod = channelScopePrefs?.antialiasMethod?.nativeValue ?: channelScopeAntialiasMethod,
+        channelScopeTrackTransition = channelScopePrefs?.trackTransition?.nativeValue ?: 2,
+        oscStereo = oscStereo,
+        oscWindowMs = oscWindowMs,
+        oscTriggerMode = oscTriggerMode,
+        oscWaveColorArgb = oscWaveColorArgb,
+        oscLineWidthPx = oscLineWidthPx,
+        oscGridColorArgb = oscGridColorArgb,
+        oscGridWidthPx = oscGridWidthPx,
+        oscShowCenterLine = oscShowCenterLine,
+        oscShowGrid = oscShowGrid,
+        barCount = barCount,
+        barSmoothingPercent = barSmoothingPercent,
+        barStartColorArgb = barStartColorArgb,
+        barEndColorArgb = barEndColorArgb,
+        barCornerRadiusPx = barCornerRadiusPx,
+        barShowFrequencyGuide = barShowFrequencyGuide,
+        barGuideColorArgb = barGuideColorArgb,
+        vuStereo = vuStereo,
+        vuMetersAnchor = vuMetersAnchor,
+        vuSmoothingPercent = vuSmoothingPercent,
+        vuFillColorArgb = vuFillColorArgb,
+        vuTrackColorArgb = vuTrackColorArgb,
+        vuLabelColorArgb = vuLabelColorArgb,
+        starfieldStarCount = starfieldStarCount,
+        starfieldSpeed = starfieldSpeed,
+        starfieldFov = starfieldFov,
+        starfieldNearPlane = starfieldNearPlane,
+        starfieldStarColorArgb = starfieldStarColorArgb,
+        starfieldBaseSizePx = starfieldBaseSizePx,
+        starfieldSizeGrowth = starfieldSizeGrowth,
+        starfieldFarDim = starfieldFarDim,
+        starfieldSoftness = starfieldSoftness,
+        starfieldBeatGlow = starfieldBeatGlow,
+        starfieldGlowSize = starfieldGlowSize,
+        starfieldTrailPersistence = starfieldTrailPersistence,
+        starfieldStreaks = starfieldStreaks,
+        starfieldStreakLength = starfieldStreakLength,
+        starfieldCenterX = starfieldCenterX,
+        starfieldCenterY = starfieldCenterY,
+        starfieldAutoDrift = starfieldAutoDrift,
+        starfieldBeatFollow = starfieldBeatFollow,
+        starfieldReactSpeed = starfieldReactSpeed,
+        starfieldFlash = starfieldFlash,
+        starfieldSquarePixels = starfieldSquarePixels
+    )
+}

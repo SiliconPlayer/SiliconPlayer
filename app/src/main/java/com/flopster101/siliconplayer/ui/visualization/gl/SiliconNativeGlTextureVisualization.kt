@@ -135,7 +135,7 @@ fun SiliconNativeGlTextureVisualization(
     }
 }
 
-private class SiliconNativeGlTextureView(
+internal class SiliconNativeGlTextureView(
     context: Context,
     private val density: Float
 ) : TextureView(context), TextureView.SurfaceTextureListener {

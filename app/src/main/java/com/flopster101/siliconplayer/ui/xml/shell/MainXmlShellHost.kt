@@ -125,6 +125,7 @@ import com.flopster101.siliconplayer.RecentPathEntry
 import com.flopster101.siliconplayer.StoredPlaylist
 import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.VisualizationMode
+import com.flopster101.siliconplayer.ui.xml.visualization.VisualizerXmlRenderer
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
 import com.flopster101.siliconplayer.databinding.ActivityMainShellBinding
 import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
@@ -285,6 +286,8 @@ class MainXmlShellHost(
     private var activePlaylist: StoredPlaylist? = null
     private var activePlaylistEntryId: String? = null
     private var activePlaylistShuffleActive: Boolean = false
+    private var visualizerRenderer: VisualizerXmlRenderer? = null
+    private var visualizerActiveFlag: Boolean = false
     private var preferredRepeatMode: RepeatMode = RepeatMode.None
     private var activeRepeatMode: RepeatMode = RepeatMode.None
     private var persistRepeatMode: Boolean = true
@@ -422,6 +425,7 @@ class MainXmlShellHost(
             binding = expandedPlayerBinding,
             callbacks = playerCallbacks ?: defaultPlayerCallbacks()
         )
+        bindVisualizerRenderer()
 
         setupInsets()
         activity.onBackPressedDispatcher.addCallback(activity, backCallback)
@@ -441,6 +445,7 @@ class MainXmlShellHost(
     }
 
     fun onPause() {
+        visualizerRenderer?.setLifecyclePaused(true)
         if (hasTrackLoaded) {
             persistResumeCheckpoint(force = true)
             persistActivePlaylistSession()
@@ -451,6 +456,7 @@ class MainXmlShellHost(
         refreshStoragePermissionGate()
         loadPlayerPreferences()
         refreshAudioRoute()
+        visualizerRenderer?.setLifecyclePaused(false)
         if (hasTrackLoaded) {
             syncLivePlaybackUi()
         } else if (isPlayerExpanded) {
@@ -580,10 +586,73 @@ class MainXmlShellHost(
             binding = newBinding,
             callbacks = playerCallbacks ?: defaultPlayerCallbacks()
         )
+        bindVisualizerRenderer()
         lastPublishedPlayerState = null
         container.translationY = 0f
         container.isVisible = isPlayerExpanded
         pushPlaybackUiState(lastKnownPlaying)
+    }
+
+    private fun bindVisualizerRenderer() {
+        visualizerRenderer?.release()
+        visualizerRenderer = VisualizerXmlRenderer(
+            context = activity,
+            slot = expandedPlayerBinding.playerVisualizerSurfaceSlot
+        )
+        visualizerActiveFlag = false
+    }
+
+    private fun currentVisualizationMode(): VisualizationMode {
+        val prefs = audioPrefs()
+        return VisualizationMode.fromStorage(
+            prefs.getString(AppPreferenceKeys.VISUALIZATION_MODE, VisualizationMode.Off.storageValue)
+        )
+    }
+
+    private fun currentVisualizationFallbackMode(): VisualizationMode {
+        val prefs = audioPrefs()
+        return VisualizationMode.fromStorage(
+            prefs.getString(
+                AppPreferenceKeys.VISUALIZATION_ADVANCED_FALLBACK_MODE,
+                VisualizationMode.Bars.storageValue
+            )
+        ).takeIf { it != VisualizationMode.Off } ?: VisualizationMode.Bars
+    }
+
+    private fun updateVisualizer(
+        isPlaying: Boolean,
+        placeholderIconRes: Int,
+        file: File?
+    ) {
+        val renderer = visualizerRenderer ?: return
+        val mode = currentVisualizationMode()
+        if (mode == VisualizationMode.Off || !hasTrackLoaded || file == null) {
+            visualizerActiveFlag = false
+            renderer.update(
+                VisualizerXmlRenderer.Input(
+                    mode = VisualizationMode.Off,
+                    decoderName = activeTrackDecoder,
+                    isPlaying = false,
+                    trackKey = null,
+                    artwork = null,
+                    placeholderIconRes = placeholderIconRes,
+                    fallbackMode = currentVisualizationFallbackMode()
+                )
+            )
+            return
+        }
+        visualizerActiveFlag = true
+        renderer.update(
+            VisualizerXmlRenderer.Input(
+                mode = mode,
+                decoderName = activeTrackDecoder,
+                isPlaying = isPlaying && !pendingSeekUi,
+                trackKey = activeTrackSourceId ?: activeTrackPath,
+                artwork = activeTrackArtwork,
+                placeholderIconRes = placeholderIconRes,
+                fallbackMode = currentVisualizationFallbackMode()
+            )
+        )
     }
 
     fun onSaveInstanceState(outState: Bundle) {
@@ -593,6 +662,8 @@ class MainXmlShellHost(
 
     fun onDestroy() {
         mainHandler.removeCallbacks(playbackTicker)
+        visualizerRenderer?.release()
+        visualizerRenderer = null
         unregisterAudioRouteObserver()
         ioExecutor.shutdownNow()
         playerIoExecutor.shutdownNow()
@@ -2824,6 +2895,7 @@ class MainXmlShellHost(
         } else if (hasTrackLoaded) {
             binding.miniPlayerOverlayContainer.isVisible = !isPlayerExpanded
         }
+        updateVisualizer(isPlaying, placeholderIcon, file)
         val playerState = PlayerViewController.UiState(
             title = displayTitle,
             artistAlbum = artistAlbum,
@@ -2854,7 +2926,7 @@ class MainXmlShellHost(
             canOpenDecoderSettings = canOpenCoreSettingsForDecoder(activeTrackDecoder),
             artwork = activeTrackArtwork,
             placeholderIconRes = placeholderIcon,
-            visualizerActive = false,
+            visualizerActive = visualizerActiveFlag,
             artworkCornerRadiusDp = artworkCornerRadiusDp
         )
         if (playerState != lastPublishedPlayerState) {
