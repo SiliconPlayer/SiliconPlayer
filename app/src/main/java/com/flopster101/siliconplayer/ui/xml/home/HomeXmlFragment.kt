@@ -3,6 +3,7 @@ package com.flopster101.siliconplayer.ui.xml.home
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -159,6 +160,13 @@ class HomeXmlFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         if (_binding != null) reloadFromStorage()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (_binding == null) return
+        buildQuickActions()
+        reloadFromStorage()
     }
 
     override fun onDestroyView() {
@@ -448,10 +456,12 @@ class HomeXmlFragment : Fragment() {
             else -> 3
         }
         val spacingPx = (8 * density).toInt()
+        val availablePx = (availableDp * density).toInt()
+        val cellWidthPx = (availablePx - spacingPx * (gridColumns - 1)) / gridColumns
         val columnCount = gridColumns.coerceAtMost(items.size).coerceAtLeast(1)
         splitIntoColumns(items, columnCount).forEachIndexed { columnIndex, columnItems ->
             val columnBinding = ItemHomeSectionColumnBinding.inflate(layoutInflater, container, false)
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            val lp = LinearLayout.LayoutParams(cellWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
             if (columnIndex > 0) lp.marginStart = spacingPx
             container.addView(columnBinding.root, lp)
             columnItems.forEachIndexed { rowIndex, (_, item) ->
