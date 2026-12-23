@@ -321,6 +321,8 @@ class MainXmlShellHost(
     private var previousRestartsAfterThreshold: Boolean = true
     private var playlistWrapNavigation: Boolean = true
     private var canvasTapToSeekSeconds: Int = AppDefaults.Player.canvasTapToSeekSeconds
+    private var miniExpandPreviewActive: Boolean = false
+    private var miniExpandCommitInProgress: Boolean = false
     private var artworkCornerRadiusDp: Int = AppDefaults.Player.artworkCornerRadiusDp
     private var showAudioOutputRouteChip: Boolean = AppDefaults.Player.showAudioOutputRouteChip
     private var filenameDisplayMode: FilenameDisplayMode = AppDefaults.Player.filenameDisplayMode
@@ -930,6 +932,38 @@ class MainXmlShellHost(
         playbackSession = null
     }
 
+    private fun setMiniExpandPreviewProgress(progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f)
+        val active = clamped > 0f
+        if (active && !miniExpandPreviewActive && !isPlayerExpanded) {
+            playerController.resetTransientState()
+            pushPlaybackUiState(lastKnownPlaying)
+        }
+        miniExpandPreviewActive = active && !isPlayerExpanded
+        if (isPlayerExpanded) return
+        val container = binding.expandedPlayerOverlayContainer
+        if (miniExpandPreviewActive) {
+            container.isVisible = true
+            val heightPx = binding.mainShellRoot.height.takeIf { it > 0 }?.toFloat()
+                ?: container.height.takeIf { it > 0 }?.toFloat()
+                ?: activity.resources.displayMetrics.heightPixels.toFloat()
+            container.translationY = (1f - clamped) * heightPx
+        } else if (!miniExpandCommitInProgress) {
+            container.translationY = 0f
+            container.isVisible = false
+            binding.miniPlayerOverlayContainer.isVisible = hasTrackLoaded
+            updateChildBottomInsets()
+        }
+    }
+
+    private fun commitMiniExpandPreview() {
+        miniExpandCommitInProgress = true
+        miniExpandPreviewActive = false
+        binding.expandedPlayerOverlayContainer.translationY = 0f
+        setPlayerExpanded(true, animated = false)
+        miniExpandCommitInProgress = false
+    }
+
     fun renderMiniPlayer(state: MiniPlayerViewController.UiState) {
         miniPlayerController.render(state)
         binding.miniPlayerOverlayContainer.isVisible = state.visible && !isPlayerExpanded
@@ -948,6 +982,9 @@ class MainXmlShellHost(
             playerController.resetTransientState()
         }
         isPlayerExpanded = expanded
+        if (!expanded) {
+            miniExpandPreviewActive = false
+        }
         if (expanded) {
             if (hasTrackLoaded) syncLivePlaybackUi() else pushPlaybackUiState(false)
         }
@@ -3380,6 +3417,7 @@ class MainXmlShellHost(
             metaLine = "$formatLabel • $posText / $durText",
             isPlaying = isPlaying,
             isLoading = activeTrackLoading,
+            showMetadataLoading = hasTrackLoaded && activeTrackLoading && rawTitle.isBlank(),
             canPlayPause = hasTrackLoaded,
             canPrevious = transport.previousEnabled,
             canNext = transport.nextEnabled,
@@ -3959,6 +3997,9 @@ class MainXmlShellHost(
         override fun onPrevious(forceTrack: Boolean) = handlePreviousTrack(forceTrack)
         override fun onNext(forceTrack: Boolean) = handleNextTrack(forceTrack)
         override fun onDismissWhenPaused() = stopAndClearPlayback()
+        override fun onExpandPreviewProgress(progress: Float) =
+            setMiniExpandPreviewProgress(progress)
+        override fun onExpandPreviewCommit() = commitMiniExpandPreview()
     }
 
     private fun defaultPlayerCallbacks() = object : PlayerViewController.Callbacks {

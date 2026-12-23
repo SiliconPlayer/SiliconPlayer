@@ -24,6 +24,8 @@ class MiniPlayerViewController(
         fun onPrevious(forceTrack: Boolean)
         fun onNext(forceTrack: Boolean)
         fun onDismissWhenPaused()
+        fun onExpandPreviewProgress(progress: Float)
+        fun onExpandPreviewCommit()
     }
 
     data class UiState(
@@ -33,6 +35,7 @@ class MiniPlayerViewController(
         val metaLine: String = "",
         val isPlaying: Boolean = false,
         val isLoading: Boolean = false,
+        val showMetadataLoading: Boolean = false,
         val canPlayPause: Boolean = true,
         val canPrevious: Boolean = false,
         val canNext: Boolean = false,
@@ -48,6 +51,15 @@ class MiniPlayerViewController(
     private var dragged = false
     private var verticalDrag = false
     private var horizontalDrag = false
+    private var previewProgress = 0f
+    private var previewSettling = false
+    private var previewAnimator: android.animation.ValueAnimator? = null
+    private var suppressNextClick = false
+    private val density = binding.root.resources.displayMetrics.density
+    private val expandThresholdPx = 112f * density
+    private val expandPreviewDistancePx =
+        binding.root.resources.displayMetrics.heightPixels * 0.72f
+    private val previewLiftPx = 28f * density
 
     init {
         binding.miniBackdropScrim.background = GradientDrawable(
@@ -75,14 +87,21 @@ class MiniPlayerViewController(
         currentState = state
         binding.miniPlayerRoot.visibility = if (state.visible) View.VISIBLE else View.GONE
         if (!state.visible) {
+            previewAnimator?.cancel()
+            previewAnimator = null
+            previewSettling = false
+            previewProgress = 0f
             binding.miniPlayerCard.translationX = 0f
             binding.miniPlayerCard.translationY = 0f
+            binding.miniPlayerCard.alpha = 1f
             return
         }
 
         binding.miniTitle.text = state.title
         binding.miniArtist.text = state.artist
         binding.miniMeta.text = state.metaLine
+        binding.miniMetadataText.visibility = if (state.showMetadataLoading) View.GONE else View.VISIBLE
+        binding.miniMetadataSkeleton.visibility = if (state.showMetadataLoading) View.VISIBLE else View.GONE
 
         if (state.artwork != null) {
             binding.miniArtworkImage.setImageBitmap(state.artwork)
@@ -120,16 +139,50 @@ class MiniPlayerViewController(
         binding.miniProgressBar.progress = (state.progressFraction.coerceIn(0f, 1f) * 1000f).toInt()
     }
 
+    private fun applyPreviewProgress(progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f)
+        previewProgress = clamped
+        binding.miniPlayerCard.alpha = (1f - clamped).coerceIn(0f, 1f)
+        binding.miniPlayerCard.translationY = -previewLiftPx * clamped
+        callbacks.onExpandPreviewProgress(clamped)
+    }
+
+    private fun resetPreviewVisuals(clearProgress: Boolean = true) {
+        binding.miniPlayerCard.alpha = 1f
+        binding.miniPlayerCard.translationY = 0f
+        if (clearProgress) {
+            previewProgress = 0f
+            callbacks.onExpandPreviewProgress(0f)
+        }
+    }
+
+    private fun animatePreviewTo(from: Float, to: Float, durationMs: Long, end: () -> Unit) {
+        previewAnimator?.cancel()
+        val animator = android.animation.ValueAnimator.ofFloat(from, to)
+        animator.duration = durationMs
+        animator.interpolator = android.view.animation.PathInterpolator(0f, 0f, 0.2f, 1f)
+        animator.addUpdateListener { anim ->
+            applyPreviewProgress((anim.animatedValue as Float))
+        }
+        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                previewAnimator = null
+                end()
+            }
+        })
+        previewAnimator = animator
+        animator.start()
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun attachSwipeGestures() {
-        val density = binding.root.resources.displayMetrics.density
         val slop = 8f * density
-        val expandThresholdPx = 112f * density
         val dismissThresholdPx = 65f * density
 
         binding.miniPlayerCard.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (previewSettling) return@setOnTouchListener true
                     downX = event.rawX
                     downY = event.rawY
                     dragged = false
@@ -139,6 +192,7 @@ class MiniPlayerViewController(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (previewSettling) return@setOnTouchListener true
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
                     if (!dragged && (abs(dx) > slop || abs(dy) > slop)) {
@@ -151,7 +205,13 @@ class MiniPlayerViewController(
                     }
                     if (dragged) {
                         if (verticalDrag) {
-                            v.translationY = dy.coerceIn(-expandThresholdPx, 0f)
+                            val upward = (downY - event.rawY).coerceAtLeast(0f)
+                            if (upward > 0f || previewProgress > 0f) {
+                                suppressNextClick = true
+                                applyPreviewProgress(
+                                    (upward / expandPreviewDistancePx).coerceIn(0f, 1f)
+                                )
+                            }
                         } else if (horizontalDrag) {
                             v.translationX = dx
                         }
@@ -159,22 +219,46 @@ class MiniPlayerViewController(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (previewSettling) return@setOnTouchListener true
                     val dy = event.rawY - downY
                     val dx = event.rawX - downX
+                    if (dragged && verticalDrag) {
+                        val upward = (downY - event.rawY).coerceAtLeast(0f)
+                        val releaseProgress = (upward / expandPreviewDistancePx).coerceIn(0f, 1f)
+                        if (upward >= expandThresholdPx) {
+                            previewSettling = true
+                            val remainingProgress = (1f - releaseProgress).coerceIn(0f, 1f)
+                            val duration = (200f + 160f * remainingProgress).toLong()
+                            animatePreviewTo(releaseProgress, 1f, duration) {
+                                previewSettling = false
+                                previewProgress = 0f
+                                resetPreviewVisuals()
+                                callbacks.onExpandPreviewCommit()
+                            }
+                        } else {
+                            previewSettling = true
+                            val duration = (200f + 160f * releaseProgress).toLong()
+                            animatePreviewTo(releaseProgress, 0f, duration) {
+                                previewSettling = false
+                                previewProgress = 0f
+                                resetPreviewVisuals()
+                            }
+                        }
+                        dragged = false
+                        return@setOnTouchListener true
+                    }
                     if (!dragged) {
-                        v.translationX = 0f
-                        v.translationY = 0f
-                        v.performClick()
+                        if (suppressNextClick) {
+                            suppressNextClick = false
+                        } else {
+                            v.translationX = 0f
+                            v.translationY = 0f
+                            v.performClick()
+                        }
                     } else {
                         v.animate().translationX(0f).translationY(0f).setDuration(160L).start()
-                        when {
-                            verticalDrag && dy < -expandThresholdPx * 0.5f -> {
-                                callbacks.onExpand()
-                            }
-                            horizontalDrag && abs(dx) > dismissThresholdPx -> {
-                                callbacks.onDismissWhenPaused()
-                            }
-                            else -> Unit
+                        if (horizontalDrag && abs(dx) > dismissThresholdPx) {
+                            callbacks.onDismissWhenPaused()
                         }
                     }
                     dragged = false
