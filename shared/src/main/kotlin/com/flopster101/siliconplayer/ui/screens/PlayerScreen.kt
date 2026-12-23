@@ -5212,11 +5212,11 @@ internal fun formatBitrate(bitrateInBitsPerSecond: Long, isVBR: Boolean): String
 
 // Candidate tech lines, most preferred first. The last one is the file
 // extension, which the caller always falls back to.
-private data class TrackTechnicalInfo(
+internal data class TrackTechnicalInfo(
     val lines: List<String>
 )
 
-private fun buildTrackTechnicalInfo(
+internal fun buildTrackTechnicalInfo(
     formatLabel: FormatLabel?,
     extensionLabel: String,
     bitrateOrSize: String?,

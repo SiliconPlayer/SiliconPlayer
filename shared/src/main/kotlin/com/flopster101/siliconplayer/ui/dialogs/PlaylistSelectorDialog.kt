@@ -454,7 +454,7 @@ internal fun PlaylistSelectorDialog(
     }
 }
 
-private fun playlistSelectorSubtitle(entry: PlaylistTrackEntry): String {
+internal fun playlistSelectorSubtitle(entry: PlaylistTrackEntry): String {
     val details = buildList {
         entry.artist
             ?.trim()

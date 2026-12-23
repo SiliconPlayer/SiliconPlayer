@@ -1,6 +1,15 @@
 package com.flopster101.siliconplayer.ui.xml.shell
 
 import android.Manifest
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -36,9 +45,66 @@ import com.flopster101.siliconplayer.data.FileRepository
 import com.flopster101.siliconplayer.data.ensureArchiveMounted
 import com.flopster101.siliconplayer.data.readZipEntrySizesForDirectory
 import com.flopster101.siliconplayer.ui.screens.browserPreviewKindForName
+import com.flopster101.siliconplayer.ui.screens.buildTrackTechnicalInfo
+import com.flopster101.siliconplayer.ui.screens.formatBitrate
+import com.flopster101.siliconplayer.ui.screens.formatSampleRateForDetails
+import com.flopster101.siliconplayer.ui.screens.formatFileSize
 import com.flopster101.siliconplayer.ui.screens.buildFolderSummary
 import com.flopster101.siliconplayer.ui.screens.matchesBrowserSearchQuery
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.platform.AudioOutputRouteInfo
+import com.flopster101.siliconplayer.platform.AudioOutputRouteType
+import com.flopster101.siliconplayer.platform.resolveCurrentAudioOutputRoute
+import com.flopster101.siliconplayer.platform.AndroidAudioRouteManager
+import com.flopster101.siliconplayer.formatDisplayArtist
+import com.flopster101.siliconplayer.sanitizeRemoteCachedMetadataTitle
+import com.flopster101.siliconplayer.stripRemoteCacheHashPrefix
+import com.flopster101.siliconplayer.decodePercentEncodedForDisplay
+import com.flopster101.siliconplayer.effectiveTrackMetadata
+import com.flopster101.siliconplayer.resolveActivePlaylistMetadataEntry
+import com.flopster101.siliconplayer.readNativeTrackSnapshot
+import com.flopster101.siliconplayer.snapshotAppearsValid
+import com.flopster101.siliconplayer.NativeTrackSnapshot
+import com.flopster101.siliconplayer.formatTime
+import com.flopster101.siliconplayer.formatTimeForMini
+import com.flopster101.siliconplayer.resolveMiniPlayerTitle
+import com.flopster101.siliconplayer.resolveMiniPlayerArtist
+import com.flopster101.siliconplayer.subtuneBadgeText
+import com.flopster101.siliconplayer.FormatLabel
+import com.flopster101.siliconplayer.readCurrentFormatLabel
+import com.flopster101.siliconplayer.DecoderNames
+import com.flopster101.siliconplayer.FilenameDisplayMode
+import com.flopster101.siliconplayer.SubtuneTransportState
+import com.flopster101.siliconplayer.SubtuneEntry
+import com.flopster101.siliconplayer.readSubtuneEntries
+import com.flopster101.siliconplayer.resolveNextRepeatMode
+import com.flopster101.siliconplayer.resolveActiveRepeatMode
+import com.flopster101.siliconplayer.showRepeatModeToast
+import com.flopster101.siliconplayer.PlaybackEndAction
+import com.flopster101.siliconplayer.endAction
+import com.flopster101.siliconplayer.canSeekPlayback
+import com.flopster101.siliconplayer.hasReliableDuration
+import com.flopster101.siliconplayer.supportsLiveRepeatMode
+import com.flopster101.siliconplayer.PLAYBACK_CAP_SEEK
+import com.flopster101.siliconplayer.PLAYBACK_CAP_RELIABLE_DURATION
+import com.flopster101.siliconplayer.PLAYBACK_CAP_LIVE_REPEAT_MODE
+import com.flopster101.siliconplayer.REPEAT_CAP_ALL
+import com.flopster101.siliconplayer.isPlaylistSubtunePinned
+import com.flopster101.siliconplayer.pinnedTransportSubtuneCount
+import com.flopster101.siliconplayer.pinnedTransportSubtuneIndex
+import com.flopster101.siliconplayer.resolvePreviousTrackAction
+import com.flopster101.siliconplayer.PreviousTrackAction
+import com.flopster101.siliconplayer.canOpenCoreSettingsForDecoder
+import com.flopster101.siliconplayer.peekCachedArtworkBitmapForSource
+import com.flopster101.siliconplayer.loadArtworkBitmapForSource
+import com.flopster101.siliconplayer.saveBitmapToRecentArtworkCache
+import com.flopster101.siliconplayer.ensureRecentArtworkThumbnailCached
+import com.flopster101.siliconplayer.sanitizePlaylistTrackRequestUrlHint
+import com.flopster101.siliconplayer.upsertFavoriteTrack
+import com.flopster101.siliconplayer.readStoredPlaylistFromJson
+import com.flopster101.siliconplayer.writeStoredPlaylistToJson
+import com.flopster101.siliconplayer.removeFavoriteTrack
+import android.os.SystemClock
 import com.flopster101.siliconplayer.checkStoragePermission
 import com.flopster101.siliconplayer.openAllFilesAccessSettings
 import com.flopster101.siliconplayer.storageRuntimePermissionsForCurrentApi
@@ -48,6 +114,7 @@ import com.flopster101.siliconplayer.HomePinnedEntry
 import com.flopster101.siliconplayer.MainActivity
 import com.flopster101.siliconplayer.MainView
 import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.SiliconCoreBridge
 import com.flopster101.siliconplayer.PINNED_HOME_ENTRIES_LIMIT
 import com.flopster101.siliconplayer.PlaylistTrackEntry
 import com.flopster101.siliconplayer.R
@@ -60,6 +127,7 @@ import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
 import com.flopster101.siliconplayer.databinding.ActivityMainShellBinding
+import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
 import com.flopster101.siliconplayer.ensureRecentArtworkThumbnailCached
 import com.flopster101.siliconplayer.formatByteCount
 import com.flopster101.siliconplayer.inferredDisplayTitleForName
@@ -81,6 +149,8 @@ import com.flopster101.siliconplayer.ui.xml.browser.NetworkBrowserXmlFragment
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlState
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.AudioOutputDetailsXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.PlayerSelectorsXmlDialogs
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialogHandle
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportRequest
 import com.flopster101.siliconplayer.export.AudioExportCodec
@@ -150,17 +220,66 @@ class MainXmlShellHost(
     private var activeTrackPath: String? = null
     private var activeTrackTitle: String = ""
     private var activeTrackArtist: String = ""
+    private var activeTrackAlbum: String = ""
     private var activeTrackDecoder: String? = null
     private var activeTrackDuration: Double = 0.0
     private var activeTrackPosition: Double = 0.0
+    private var activeTrackSampleRateHz: Int = 0
+    private var activeTrackChannelCount: Int = 0
+    private var activeTrackBitDepthLabel: String = "Unknown"
+    private var activeTrackSubtuneCount: Int = 0
+    private var activeTrackCurrentSubtuneIndex: Int = 0
+    private var activeTrackPlaybackCapabilities: Int =
+        PLAYBACK_CAP_SEEK or PLAYBACK_CAP_RELIABLE_DURATION or PLAYBACK_CAP_LIVE_REPEAT_MODE
+    private var activeTrackRepeatCapabilities: Int = REPEAT_CAP_ALL
+    private var activeTrackFormatLabel: FormatLabel? = null
+    private var activeTrackBitrateOrSize: String? = null
+    private var activeTrackArtwork: Bitmap? = null
+    private var activeTrackIsFavorited: Boolean = false
+    private var activeTrackLoading: Boolean = false
+    private var nativeTrackActive: Boolean = false
+    private var lastSnapshotPollAtMs: Long = 0L
+    private var pendingSeekUi: Boolean = false
+    private var lastKnownPlaying: Boolean = false
+    @Volatile
+    private var technicalInfoGeneration: Int = 0
+
+    @Volatile
+    private var artworkGeneration: Int = 0
+    private var lastPublishedMiniState: MiniPlayerViewController.UiState? = null
+    private var lastPublishedPlayerState: PlayerViewController.UiState? = null
+    private var lastPersistedResumeAtMs: Long = 0L
+    private var lastPersistedResumeSource: String? = null
+    private var lastPersistedResumePositionBucket: Int = Int.MIN_VALUE
+    private var lastPersistedResumeDurationBucket: Int = Int.MIN_VALUE
+    private var lastPersistedResumePlaying: Boolean? = null
+    private var lastPersistedResumeTitle: String? = null
+    private var lastPersistedResumeArtist: String? = null
     private var hasTrackLoaded: Boolean = false
     private var activeTrackSourceId: String? = null
     private var activeTrackSubtuneIndex: Int? = null
     private var activePlaylist: StoredPlaylist? = null
     private var activePlaylistEntryId: String? = null
     private var activePlaylistShuffleActive: Boolean = false
+    private var preferredRepeatMode: RepeatMode = RepeatMode.None
     private var activeRepeatMode: RepeatMode = RepeatMode.None
+    private var persistRepeatMode: Boolean = true
+    private var previousRestartsAfterThreshold: Boolean = true
+    private var artworkCornerRadiusDp: Int = AppDefaults.Player.artworkCornerRadiusDp
+    private var showAudioOutputRouteChip: Boolean = AppDefaults.Player.showAudioOutputRouteChip
+    private var filenameDisplayMode: FilenameDisplayMode = AppDefaults.Player.filenameDisplayMode
+    private var filenameOnlyWhenTitleMissing: Boolean = false
     private var playbackSession: CorePlaybackSession? = null
+    private val playerIoExecutor = Executors.newSingleThreadExecutor()
+    private var currentAudioRoute: AudioOutputRouteInfo =
+        AudioOutputRouteInfo(AudioOutputRouteType.Speaker, "Speaker")
+    private var audioRouteReceiverRegistered: Boolean = false
+    private var audioRouteDeviceCallback: AudioDeviceCallback? = null
+    private val audioRouteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshAudioRoute()
+        }
+    }
 
     private val decoderExtensionHints: Map<String, DecoderArtworkHint> by lazy {
         runCatching { buildDecoderExtensionArtworkHintMap() }.getOrDefault(emptyMap())
@@ -170,6 +289,8 @@ class MainXmlShellHost(
         private set
     lateinit var playerController: PlayerViewController
         private set
+    private lateinit var expandedPlayerBinding: ViewPlayerScreenBinding
+    private var playerLayoutLandscape: Boolean = false
 
     private val playbackTicker = object : Runnable {
         override fun run() {
@@ -180,12 +301,43 @@ class MainXmlShellHost(
                     val pos = runCatching { main?.getPosition() }.getOrNull() ?: activeTrackPosition
                     val dur = runCatching { main?.getDuration() }.getOrNull() ?: activeTrackDuration
                     val nearEnd = dur > 0.0 && pos >= dur - 1.5
-                    if (nearEnd && !playAdjacentQueueEntry(1)) {
+                    if (nearEnd) {
+                        when (activeRepeatMode.endAction()) {
+                            PlaybackEndAction.Advance -> {
+                                if (!playAdjacentQueueEntry(1)) syncLivePlaybackUi()
+                            }
+                            PlaybackEndAction.AdvanceWrap -> {
+                                if (!playAdjacentQueueEntry(1)) syncLivePlaybackUi()
+                            }
+                            PlaybackEndAction.Restart -> {
+                                runCatching { main?.seekTo(0.0) }
+                                activeTrackPosition = 0.0
+                                runCatching { main?.startEngine() }
+                                syncLivePlaybackUi()
+                            }
+                            PlaybackEndAction.EngineLoop -> syncLivePlaybackUi()
+                        }
+                    } else {
                         syncLivePlaybackUi()
+                    }
+                }
+                if (pendingSeekUi) {
+                    val stillSeeking = main?.let {
+                        runCatching { it.isSeekInProgress() }.getOrDefault(false)
+                    } ?: false
+                    if (!stillSeeking) {
+                        pendingSeekUi = false
+                        playerController.markSeekFinished()
                     }
                 }
             }
             syncLivePlaybackUi()
+            if (hasTrackLoaded && lastKnownPlaying) {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastPersistedResumeAtMs >= 2000L) {
+                    persistResumeCheckpoint()
+                }
+            }
             mainHandler.postDelayed(this, 250L)
         }
     }
@@ -234,8 +386,11 @@ class MainXmlShellHost(
             binding = binding.miniPlayer,
             callbacks = miniPlayerCallbacks ?: defaultMiniCallbacks()
         )
+        expandedPlayerBinding = binding.expandedPlayer
+        playerLayoutLandscape =
+            activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         playerController = PlayerViewController(
-            binding = binding.expandedPlayer,
+            binding = expandedPlayerBinding,
             callbacks = playerCallbacks ?: defaultPlayerCallbacks()
         )
 
@@ -243,6 +398,10 @@ class MainXmlShellHost(
         activity.onBackPressedDispatcher.addCallback(activity, backCallback)
         setupStoragePermissionGate()
 
+        loadPlayerPreferences()
+        currentAudioRoute = runCatching { resolveCurrentAudioOutputRoute(activity) }
+            .getOrDefault(AudioOutputRouteInfo(AudioOutputRouteType.Speaker, "Speaker"))
+        registerAudioRouteObserver()
         restoreSessionPreview()
         selectDestination(activeView, animated = false)
         setPlayerExpanded(isPlayerExpanded, animated = false)
@@ -251,8 +410,22 @@ class MainXmlShellHost(
         mainHandler.post(playbackTicker)
     }
 
+    fun onPause() {
+        if (hasTrackLoaded) {
+            persistResumeCheckpoint(force = true)
+            persistActivePlaylistSession()
+        }
+    }
+
     fun onResume() {
         refreshStoragePermissionGate()
+        loadPlayerPreferences()
+        refreshAudioRoute()
+        if (hasTrackLoaded) {
+            syncLivePlaybackUi()
+        } else if (isPlayerExpanded) {
+            pushPlaybackUiState(false)
+        }
     }
 
     fun onRequestPermissionsResult(requestCode: Int) {
@@ -348,6 +521,41 @@ class MainXmlShellHost(
         }
     }
 
+    fun onConfigurationChanged() {
+        val landscape =
+            activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape == playerLayoutLandscape) return
+        playerLayoutLandscape = landscape
+        reinflateExpandedPlayer()
+    }
+
+    private fun reinflateExpandedPlayer() {
+        val container = binding.expandedPlayerOverlayContainer
+        container.animate().cancel()
+        container.removeAllViews()
+        val newBinding = ViewPlayerScreenBinding.inflate(
+            activity.layoutInflater,
+            container,
+            false
+        )
+        container.addView(
+            newBinding.root,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        expandedPlayerBinding = newBinding
+        playerController = PlayerViewController(
+            binding = newBinding,
+            callbacks = playerCallbacks ?: defaultPlayerCallbacks()
+        )
+        lastPublishedPlayerState = null
+        container.translationY = 0f
+        container.isVisible = isPlayerExpanded
+        pushPlaybackUiState(lastKnownPlaying)
+    }
+
     fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_ACTIVE_VIEW, activeView.name)
         outState.putBoolean(STATE_PLAYER_EXPANDED, isPlayerExpanded)
@@ -355,7 +563,9 @@ class MainXmlShellHost(
 
     fun onDestroy() {
         mainHandler.removeCallbacks(playbackTicker)
+        unregisterAudioRouteObserver()
         ioExecutor.shutdownNow()
+        playerIoExecutor.shutdownNow()
         backCallback.remove()
         runCatching { playbackSession?.close() }
         playbackSession = null
@@ -372,7 +582,13 @@ class MainXmlShellHost(
     }
 
     fun setPlayerExpanded(expanded: Boolean, animated: Boolean = true) {
+        if (expanded) {
+            playerController.resetTransientState()
+        }
         isPlayerExpanded = expanded
+        if (expanded) {
+            if (hasTrackLoaded) syncLivePlaybackUi() else pushPlaybackUiState(false)
+        }
         val container = binding.expandedPlayerOverlayContainer
         if (!animated) {
             container.isVisible = expanded
@@ -403,6 +619,12 @@ class MainXmlShellHost(
             clearFocusAndDismissIme()
             if (previousView == MainView.Browser) browserFragment()?.resetSearchState()
             if (previousView == MainView.Playlists) libraryFragment()?.resetSearchState()
+            if (previousView == MainView.Settings) {
+                loadPlayerPreferences()
+                mainHandler.post {
+                    if (hasTrackLoaded) syncLivePlaybackUi() else if (isPlayerExpanded) pushPlaybackUiState(false)
+                }
+            }
         }
         if (view == MainView.Settings && previousView != MainView.Settings) {
             previousNonSettingsView = previousView
@@ -1697,6 +1919,141 @@ class MainXmlShellHost(
         return result
     }
 
+    private fun loadPlayerPreferences() {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        preferredRepeatMode = RepeatMode.fromStorage(
+            prefs.getString(
+                AppPreferenceKeys.PREFERRED_REPEAT_MODE,
+                prefs.getString(
+                    AppPreferenceKeys.SESSION_CURRENT_REPEAT_MODE,
+                    RepeatMode.None.storageValue
+                )
+            )
+        )
+        persistRepeatMode = prefs.getBoolean(AppPreferenceKeys.PERSIST_REPEAT_MODE, true)
+        previousRestartsAfterThreshold = prefs.getBoolean(
+            AppPreferenceKeys.PREVIOUS_RESTART_AFTER_THRESHOLD,
+            true
+        )
+        artworkCornerRadiusDp = prefs.getInt(
+            AppPreferenceKeys.PLAYER_ARTWORK_CORNER_RADIUS_DP,
+            AppDefaults.Player.artworkCornerRadiusDp
+        )
+        showAudioOutputRouteChip = prefs.getBoolean(
+            AppPreferenceKeys.PLAYER_SHOW_AUDIO_OUTPUT_CHIP,
+            AppDefaults.Player.showAudioOutputRouteChip
+        )
+        filenameDisplayMode = FilenameDisplayMode.fromStorage(
+            prefs.getString(
+                AppPreferenceKeys.FILENAME_DISPLAY_MODE,
+                AppDefaults.Player.filenameDisplayMode.storageValue
+            )
+        )
+        filenameOnlyWhenTitleMissing = prefs.getBoolean(
+            AppPreferenceKeys.FILENAME_ONLY_WHEN_TITLE_MISSING,
+            false
+        )
+        if (!hasTrackLoaded) {
+            activeRepeatMode = preferredRepeatMode
+        }
+    }
+
+    private fun registerAudioRouteObserver() {
+        if (audioRouteReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            addAction(Intent.ACTION_HEADSET_PLUG)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+        }
+        audioRouteReceiverRegistered = runCatching {
+            ContextCompat.registerReceiver(
+                activity,
+                audioRouteReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            true
+        }.getOrElse {
+            runCatching {
+                activity.registerReceiver(audioRouteReceiver, filter)
+                true
+            }.getOrDefault(false)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val manager = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    refreshAudioRoute()
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    refreshAudioRoute()
+                }
+            }
+            audioRouteDeviceCallback = callback
+            runCatching { manager?.registerAudioDeviceCallback(callback, mainHandler) }
+        }
+    }
+
+    private fun unregisterAudioRouteObserver() {
+        if (audioRouteReceiverRegistered) {
+            runCatching { activity.unregisterReceiver(audioRouteReceiver) }
+            audioRouteReceiverRegistered = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            audioRouteDeviceCallback?.let { callback ->
+                val manager = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                runCatching { manager?.unregisterAudioDeviceCallback(callback) }
+            }
+            audioRouteDeviceCallback = null
+        }
+    }
+
+    private fun refreshAudioRoute() {
+        val route = runCatching { resolveCurrentAudioOutputRoute(activity) }.getOrNull() ?: return
+        if (route != currentAudioRoute) {
+            currentAudioRoute = route
+            pushPlaybackUiState(lastKnownPlaying)
+        }
+    }
+
+    private fun clearTrackState() {
+        activeTrackPath = null
+        activeTrackTitle = ""
+        activeTrackArtist = ""
+        activeTrackAlbum = ""
+        activeTrackDecoder = null
+        activeTrackDuration = 0.0
+        activeTrackPosition = 0.0
+        activeTrackSampleRateHz = 0
+        activeTrackChannelCount = 0
+        activeTrackBitDepthLabel = "Unknown"
+        activeTrackSubtuneCount = 0
+        activeTrackCurrentSubtuneIndex = 0
+        activeTrackPlaybackCapabilities =
+            PLAYBACK_CAP_SEEK or PLAYBACK_CAP_RELIABLE_DURATION or PLAYBACK_CAP_LIVE_REPEAT_MODE
+        activeTrackRepeatCapabilities = REPEAT_CAP_ALL
+        activeTrackFormatLabel = null
+        activeTrackBitrateOrSize = null
+        activeTrackArtwork = null
+        activeTrackIsFavorited = false
+        activeTrackLoading = false
+        nativeTrackActive = false
+        pendingSeekUi = false
+        lastKnownPlaying = false
+        hasTrackLoaded = false
+        activeTrackSourceId = null
+        activeTrackSubtuneIndex = null
+        activePlaylist = null
+        activePlaylistEntryId = null
+        activePlaylistShuffleActive = false
+        technicalInfoGeneration += 1
+        artworkGeneration += 1
+        lastPublishedMiniState = null
+        lastPublishedPlayerState = null
+    }
+
     private fun restoreSessionPreview() {
         val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val sourceId = prefs.getString(AppPreferenceKeys.SESSION_RESUME_SOURCE_ID, null)
@@ -1705,16 +2062,158 @@ class MainXmlShellHost(
             ?: return
 
         activeTrackPath = sourceId
-        val fallbackTitle = inferredDisplayTitleForName(File(sourceId).name)
+        activeTrackSourceId = sourceId
         activeTrackTitle = prefs.getString(AppPreferenceKeys.SESSION_RESUME_TITLE, null)
-            ?.takeIf { it.isNotBlank() } ?: fallbackTitle
+            ?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(File(sourceId).name)
         activeTrackArtist = prefs.getString(AppPreferenceKeys.SESSION_RESUME_ARTIST, null)
             ?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+        activeTrackAlbum = ""
         activeTrackDecoder = runCatching { NativeBridge.getCurrentDecoderName().takeIf { it.isNotBlank() } }.getOrNull()
-        activeTrackPosition = prefs.getFloat(AppPreferenceKeys.SESSION_RESUME_POSITION_SECONDS, 0f).toDouble()
         activeTrackDuration = prefs.getFloat(AppPreferenceKeys.SESSION_RESUME_DURATION_SECONDS, 0f).toDouble()
+        val storedPosition = prefs.getFloat(AppPreferenceKeys.SESSION_RESUME_POSITION_SECONDS, 0f).toDouble()
+        activeTrackPosition = runCatching {
+            SiliconCoreBridge.playbackResumePosition(storedPosition, activeTrackDuration)
+        }.getOrNull()?.takeUnless { it.isNaN() }
+            ?: storedPosition.coerceAtLeast(0.0)
+        activeTrackPlaybackCapabilities = prefs.getInt(
+            AppPreferenceKeys.SESSION_RESUME_PLAYBACK_CAPABILITIES,
+            PLAYBACK_CAP_SEEK or PLAYBACK_CAP_RELIABLE_DURATION or PLAYBACK_CAP_LIVE_REPEAT_MODE
+        )
+        activeTrackRepeatCapabilities = prefs.getInt(
+            AppPreferenceKeys.SESSION_RESUME_REPEAT_CAPABILITIES,
+            REPEAT_CAP_ALL
+        )
+        val sessionPlaylist = readStoredPlaylistFromJson(
+            prefs.getString(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_JSON, null)
+        )
+        val sessionEntryId = prefs.getString(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_ENTRY_ID, null)
+        if (sessionPlaylist != null &&
+            sessionEntryId != null &&
+            sessionPlaylist.entries.any { it.id == sessionEntryId }
+        ) {
+            activePlaylist = sessionPlaylist
+            activePlaylistEntryId = sessionEntryId
+            activePlaylistShuffleActive = prefs.getBoolean(
+                AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_SHUFFLE_ACTIVE,
+                false
+            )
+        }
+        activeRepeatMode = resolveActiveRepeatMode(
+            preferredRepeatMode = preferredRepeatMode,
+            repeatModeCapabilitiesFlags = activeTrackRepeatCapabilities,
+            includeSubtuneRepeat = false,
+            includeTrackRepeat = true
+        )
+        activeTrackSubtuneCount = 0
+        activeTrackCurrentSubtuneIndex = 0
         hasTrackLoaded = true
+        nativeTrackActive = false
+        refreshFavoriteState()
+        refreshArtworkForCurrentTrack()
+        scheduleTechnicalInfoRefresh()
         pushPlaybackUiState(isPlaying = false)
+    }
+
+    private fun persistResumeCheckpoint(force: Boolean = false) {
+        val sourceId = (activeTrackSourceId ?: activeTrackPath)?.takeIf { it.isNotBlank() }
+        if (sourceId == null) {
+            clearResumeCheckpoint()
+            return
+        }
+        if (activeTrackDuration <= 0.0 || activeTrackPosition > activeTrackDuration + 0.5) {
+            clearResumeCheckpoint()
+            return
+        }
+        val clampedPosition = activeTrackPosition.coerceIn(0.0, activeTrackDuration)
+        val positionBucket = (clampedPosition * 2.0).toInt()
+        val durationBucket = (activeTrackDuration * 2.0).toInt()
+        if (!force &&
+            lastPersistedResumeSource == sourceId &&
+            lastPersistedResumePositionBucket == positionBucket &&
+            lastPersistedResumeDurationBucket == durationBucket &&
+            lastPersistedResumePlaying == lastKnownPlaying &&
+            lastPersistedResumeTitle == activeTrackTitle &&
+            lastPersistedResumeArtist == activeTrackArtist
+        ) {
+            return
+        }
+        activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(AppPreferenceKeys.SESSION_RESUME_SOURCE_ID, sourceId)
+            .putFloat(AppPreferenceKeys.SESSION_RESUME_POSITION_SECONDS, clampedPosition.toFloat())
+            .putFloat(AppPreferenceKeys.SESSION_RESUME_DURATION_SECONDS, activeTrackDuration.toFloat())
+            .putBoolean(AppPreferenceKeys.SESSION_RESUME_WAS_PLAYING, lastKnownPlaying)
+            .putString(AppPreferenceKeys.SESSION_RESUME_TITLE, activeTrackTitle)
+            .putString(AppPreferenceKeys.SESSION_RESUME_ARTIST, activeTrackArtist)
+            .putInt(
+                AppPreferenceKeys.SESSION_RESUME_PLAYBACK_CAPABILITIES,
+                activeTrackPlaybackCapabilities
+            )
+            .putInt(
+                AppPreferenceKeys.SESSION_RESUME_REPEAT_CAPABILITIES,
+                activeTrackRepeatCapabilities
+            )
+            .apply()
+        lastPersistedResumeSource = sourceId
+        lastPersistedResumePositionBucket = positionBucket
+        lastPersistedResumeDurationBucket = durationBucket
+        lastPersistedResumePlaying = lastKnownPlaying
+        lastPersistedResumeTitle = activeTrackTitle
+        lastPersistedResumeArtist = activeTrackArtist
+        lastPersistedResumeAtMs = SystemClock.uptimeMillis()
+    }
+
+    private fun clearResumeCheckpoint() {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(AppPreferenceKeys.SESSION_RESUME_SOURCE_ID)) return
+        prefs.edit()
+            .remove(AppPreferenceKeys.SESSION_RESUME_SOURCE_ID)
+            .remove(AppPreferenceKeys.SESSION_RESUME_POSITION_SECONDS)
+            .remove(AppPreferenceKeys.SESSION_RESUME_DURATION_SECONDS)
+            .remove(AppPreferenceKeys.SESSION_RESUME_WAS_PLAYING)
+            .remove(AppPreferenceKeys.SESSION_RESUME_TITLE)
+            .remove(AppPreferenceKeys.SESSION_RESUME_ARTIST)
+            .remove(AppPreferenceKeys.SESSION_RESUME_PLAYBACK_CAPABILITIES)
+            .remove(AppPreferenceKeys.SESSION_RESUME_REPEAT_CAPABILITIES)
+            .apply()
+        lastPersistedResumeSource = null
+        lastPersistedResumePositionBucket = Int.MIN_VALUE
+        lastPersistedResumeDurationBucket = Int.MIN_VALUE
+        lastPersistedResumePlaying = null
+        lastPersistedResumeTitle = null
+        lastPersistedResumeArtist = null
+    }
+
+    private fun persistActivePlaylistSession() {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val sourceId = activeTrackSourceId ?: activeTrackPath
+        val playlist = activePlaylist
+        val entryId = activePlaylistEntryId
+        val editor = prefs.edit()
+        if (sourceId != null &&
+            playlist != null &&
+            entryId != null &&
+            playlist.entries.any { it.id == entryId }
+        ) {
+            editor
+                .putString(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_SOURCE_ID, sourceId)
+                .putString(
+                    AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_JSON,
+                    writeStoredPlaylistToJson(playlist)
+                )
+                .putString(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_ENTRY_ID, entryId)
+                .putBoolean(
+                    AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_SHUFFLE_ACTIVE,
+                    activePlaylistShuffleActive
+                )
+        } else {
+            editor
+                .remove(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_SOURCE_ID)
+                .remove(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_JSON)
+                .remove(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_ENTRY_ID)
+                .remove(AppPreferenceKeys.SESSION_RESUME_ACTIVE_PLAYLIST_SHUFFLE_ACTIVE)
+        }
+        editor.apply()
     }
 
     private fun loadAndPlayTrack(
@@ -1728,6 +2227,8 @@ class MainXmlShellHost(
     ) {
         val main = activity as? MainActivity ?: return
         runCatching {
+            activeTrackLoading = true
+            pushPlaybackUiState(isPlaying = lastKnownPlaying)
             if (!forcedDecoderName.isNullOrBlank()) {
                 NativeBridge.loadAudioWithDecoder(path, forcedDecoderName)
             } else {
@@ -1752,17 +2253,54 @@ class MainXmlShellHost(
             activeTrackArtist = main.getTrackArtist().ifBlank {
                 artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
             }
+            activeTrackAlbum = runCatching { NativeBridge.getTrackAlbum() }.getOrDefault("")
             activeTrackDecoder = forcedDecoderName?.takeIf { it.isNotBlank() }
                 ?: runCatching { NativeBridge.getCurrentDecoderName().takeIf { it.isNotBlank() } }.getOrNull()
             activeTrackDuration = main.getDuration().coerceAtLeast(0.0)
             activeTrackPosition = 0.0
+            activeTrackSampleRateHz = runCatching { NativeBridge.getTrackSampleRate() }.getOrDefault(0)
+            activeTrackChannelCount = runCatching { NativeBridge.getTrackChannelCount() }.getOrDefault(0)
+            activeTrackBitDepthLabel = runCatching { NativeBridge.getTrackBitDepthLabel() }
+                .getOrDefault("Unknown")
+                .ifBlank { "Unknown" }
+            activeTrackSubtuneCount = runCatching { NativeBridge.getSubtuneCount() }.getOrDefault(0)
+            activeTrackCurrentSubtuneIndex = runCatching { NativeBridge.getCurrentSubtuneIndex() }
+                .getOrDefault(0)
+                .coerceAtLeast(0)
+            activeTrackPlaybackCapabilities = runCatching { main.getPlaybackCapabilities() }
+                .getOrDefault(
+                    PLAYBACK_CAP_SEEK or PLAYBACK_CAP_RELIABLE_DURATION or PLAYBACK_CAP_LIVE_REPEAT_MODE
+                )
+            activeTrackRepeatCapabilities = runCatching { main.getRepeatModeCapabilities() }
+                .getOrDefault(REPEAT_CAP_ALL)
+            activeTrackLoading = false
+            nativeTrackActive = true
+            lastSnapshotPollAtMs = SystemClock.uptimeMillis()
             hasTrackLoaded = true
+            applyResolvedRepeatModeForCurrentTrack()
+            refreshFavoriteState()
+            scheduleTechnicalInfoRefresh()
+            refreshArtworkForCurrentTrack()
             pushPlaybackUiState(isPlaying = true)
+            persistActivePlaylistSession()
+            persistResumeCheckpoint(force = true)
             recordRecentPlayedFile(path, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
             (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
         }.onFailure { err ->
+            activeTrackLoading = false
             Toast.makeText(activity, "Playback failed: ${err.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun applyResolvedRepeatModeForCurrentTrack() {
+        val resolved = resolveActiveRepeatMode(
+            preferredRepeatMode = preferredRepeatMode,
+            repeatModeCapabilitiesFlags = activeTrackRepeatCapabilities,
+            includeSubtuneRepeat = activeTrackSubtuneCount > 1,
+            includeTrackRepeat = true
+        )
+        activeRepeatMode = resolved
+        runCatching { NativeBridge.setRepeatMode(resolved.nativeValue) }
     }
 
     private fun playStoredPlaylist(playlist: StoredPlaylist, shuffle: Boolean, entryId: String? = null) {
@@ -1818,17 +2356,24 @@ class MainXmlShellHost(
         )
     }
 
-    private fun playAdjacentQueueEntry(offset: Int): Boolean {
+    private fun playAdjacentQueueEntry(offset: Int, wrap: Boolean = true): Boolean {
         val playlist = activePlaylist ?: return false
         val currentId = activePlaylistEntryId ?: return false
         val entries = playlist.entries
         if (entries.isEmpty()) return false
         val session = playbackSession
-        val targetIndex = session?.adjacent(currentId, offset, wrap = true)?.first
+        val targetIndex = session?.adjacent(currentId, offset, wrap = wrap)?.first
             ?: run {
                 val currentIndex = entries.indexOfFirst { it.id == currentId }
                 if (currentIndex < 0) return false
-                (currentIndex + offset + entries.size) % entries.size
+                val raw = currentIndex + offset
+                val resolved = if (wrap) {
+                    ((raw % entries.size) + entries.size) % entries.size
+                } else {
+                    raw
+                }
+                if (resolved !in entries.indices) return false
+                resolved
             }
         val target = entries.getOrNull(targetIndex) ?: return false
         activePlaylistEntryId = target.id
@@ -1844,75 +2389,443 @@ class MainXmlShellHost(
         return true
     }
 
+    private fun currentPlaylistMetadataEntry(): PlaylistTrackEntry? {
+        return resolveActivePlaylistMetadataEntry(
+            activePlaylist = activePlaylist,
+            activePlaylistEntryId = activePlaylistEntryId,
+            activeSourceId = activeTrackSourceId ?: activeTrackPath,
+            currentSubtuneIndex = activeTrackCurrentSubtuneIndex
+        )
+    }
+
+    private fun computeTransportState(): SubtuneTransportState {
+        val pinnedSubtune = isPlaylistSubtunePinned(currentPlaylistMetadataEntry())
+        val transportCount = pinnedTransportSubtuneCount(activeTrackSubtuneCount, pinnedSubtune)
+        val transportIndex = pinnedTransportSubtuneIndex(activeTrackCurrentSubtuneIndex, pinnedSubtune)
+        val queueNavigation = activePlaylist?.entries?.size?.let { it > 1 } == true
+        return SubtuneTransportState(
+            hasTrack = hasTrackLoaded && activeTrackPath != null,
+            currentSubtuneIndex = transportIndex,
+            subtuneCount = transportCount,
+            canPreviousSubtune = transportIndex > 0,
+            canNextSubtune = transportIndex < transportCount - 1,
+            canPreviousTrack = activeTrackPath != null,
+            canNextTrack = queueNavigation,
+            previousRestartsAfterThreshold = previousRestartsAfterThreshold
+        )
+    }
+
+    private fun pollNativeTrackSnapshot() {
+        val snapshot = runCatching { readNativeTrackSnapshot() }.getOrNull() ?: return
+        if (!snapshotAppearsValid(snapshot)) return
+        var metadataChanged = false
+        if (snapshot.title != activeTrackTitle) {
+            activeTrackTitle = snapshot.title
+            metadataChanged = true
+        }
+        if (snapshot.artist != activeTrackArtist) {
+            activeTrackArtist = snapshot.artist
+            metadataChanged = true
+        }
+        if (snapshot.album != activeTrackAlbum) {
+            activeTrackAlbum = snapshot.album
+        }
+        activeTrackSampleRateHz = snapshot.sampleRateHz
+        activeTrackChannelCount = snapshot.channelCount
+        activeTrackBitDepthLabel = snapshot.bitDepthLabel.ifBlank { "Unknown" }
+        val previousSubtuneCount = activeTrackSubtuneCount
+        val previousSubtuneIndex = activeTrackCurrentSubtuneIndex
+        activeTrackSubtuneCount = snapshot.subtuneCount
+        activeTrackCurrentSubtuneIndex = snapshot.currentSubtuneIndex
+        if (previousSubtuneCount != activeTrackSubtuneCount ||
+            previousSubtuneIndex != activeTrackCurrentSubtuneIndex
+        ) {
+            metadataChanged = true
+            refreshFavoriteState()
+        }
+        val decoderBefore = activeTrackDecoder
+        snapshot.decoderName?.trim()?.takeIf { it.isNotEmpty() }?.let { activeTrackDecoder = it }
+        if (decoderBefore != activeTrackDecoder) {
+            scheduleTechnicalInfoRefresh()
+        }
+        val repeatCapabilitiesBefore = activeTrackRepeatCapabilities
+        activeTrackRepeatCapabilities = snapshot.repeatModeCapabilitiesFlags
+        activeTrackPlaybackCapabilities = snapshot.playbackCapabilitiesFlags
+        if (repeatCapabilitiesBefore != activeTrackRepeatCapabilities) {
+            applyResolvedRepeatModeForCurrentTrack()
+        }
+        if (snapshot.durationSeconds > 0.0) {
+            activeTrackDuration = snapshot.durationSeconds
+        }
+        if (metadataChanged) {
+            refreshHomeFragment()
+            (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+        }
+    }
+
     private fun syncLivePlaybackUi() {
         if (!hasTrackLoaded) return
         val main = activity as? MainActivity ?: return
         val playing = runCatching { main.isEnginePlaying() }.getOrDefault(false)
+        lastKnownPlaying = playing
         if (playing) {
-            activeTrackPosition = runCatching { main.getPosition() }.getOrDefault(activeTrackPosition)
+            if (!pendingSeekUi) {
+                activeTrackPosition = runCatching { main.getPosition() }.getOrDefault(activeTrackPosition)
+            }
             val dur = runCatching { main.getDuration() }.getOrDefault(activeTrackDuration)
             if (dur > 0.0) activeTrackDuration = dur
         }
-        val liveTitle = runCatching { main.getTrackTitle() }.getOrDefault("").trim()
-        val liveArtist = runCatching { main.getTrackArtist() }.getOrDefault("").trim()
-        var metadataChanged = false
-        if (liveTitle.isNotBlank() && liveTitle != activeTrackTitle) {
-            activeTrackTitle = liveTitle
-            metadataChanged = true
+        val now = SystemClock.uptimeMillis()
+        if (nativeTrackActive && (
+                now - lastSnapshotPollAtMs >= 500L ||
+                    activeTrackTitle.isBlank() ||
+                    activeTrackArtist.isBlank()
+                )
+        ) {
+            lastSnapshotPollAtMs = now
+            pollNativeTrackSnapshot()
         }
-        if (liveArtist.isNotBlank() && liveArtist != activeTrackArtist) {
-            activeTrackArtist = liveArtist
-            metadataChanged = true
-        }
-        if (metadataChanged) refreshHomeFragment()
         pushPlaybackUiState(isPlaying = playing)
     }
 
-    private fun pushPlaybackUiState(isPlaying: Boolean) {
-        val ext = activeTrackPath?.let { inferredPrimaryExtensionForName(File(it).name) }
-            ?.uppercase(Locale.ROOT)
-            ?: "AUDIO"
-        val posText = formatClock(activeTrackPosition)
-        val durText = if (activeTrackDuration > 0.0) formatClock(activeTrackDuration) else "--:--"
-        val progress = if (activeTrackDuration > 0.0) {
-            (activeTrackPosition / activeTrackDuration).toFloat().coerceIn(0f, 1f)
-        } else {
-            0f
+    private fun resolveFavoriteEntry(): PlaylistTrackEntry? {
+        val sourceId = activeTrackSourceId ?: activeTrackPath ?: return null
+        if (sourceId.isBlank()) return null
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val favorites = readPlaylistLibraryState(prefs).favorites
+        val index = activeTrackCurrentSubtuneIndex
+        return favorites.firstOrNull { favorite ->
+            samePath(favorite.source, sourceId) && favorite.subtuneIndex == index
+        } ?: favorites.firstOrNull { favorite ->
+            samePath(favorite.source, sourceId) && favorite.subtuneIndex == null
         }
-        val placeholderIcon = placeholderArtworkDrawableResIdForFile(
-            file = activeTrackPath?.let(::File),
-            decoderName = activeTrackDecoder
+    }
+
+    private fun refreshFavoriteState() {
+        activeTrackIsFavorited = resolveFavoriteEntry() != null
+    }
+
+    private fun toggleCurrentTrackFavorite() {
+        val sourceId = activeTrackSourceId ?: activeTrackPath ?: return
+        if (sourceId.isBlank()) return
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val state = readPlaylistLibraryState(prefs)
+        val existing = resolveFavoriteEntry()
+        val updatedState = if (existing != null) {
+            removeFavoriteTrack(state, existing.id)
+        } else {
+            val file = activeTrackPath?.let(::File)
+            val playlistEntry = currentPlaylistMetadataEntry()
+            val sanitized = sanitizeRemoteCachedMetadataTitle(activeTrackTitle, file)
+            val effective = effectiveTrackMetadata(playlistEntry, sanitized, activeTrackArtist, activeTrackAlbum)
+            val title = effective.title.trim().ifBlank {
+                file?.nameWithoutExtension?.takeIf { it.isNotBlank() }
+                    ?: sourceId.substringAfterLast('/').ifBlank { "Track" }
+            }
+            val artworkKey = if (activeTrackArtwork != null && !activeTrackArtwork!!.isRecycled) {
+                saveBitmapToRecentArtworkCache(
+                    context = activity,
+                    sourceId = sourceId,
+                    bitmap = activeTrackArtwork!!,
+                    recycleSource = false
+                )
+            } else {
+                ensureRecentArtworkThumbnailCached(
+                    context = activity,
+                    sourceId = sourceId,
+                    requestUrlHint = null
+                )
+            }
+            val reliable = hasReliableDuration(activeTrackPlaybackCapabilities)
+            val track = PlaylistTrackEntry(
+                source = sourceId,
+                requestUrlHint = sanitizePlaylistTrackRequestUrlHint(sourceId, null),
+                title = title,
+                artist = effective.artist.trim().takeIf { it.isNotBlank() },
+                album = effective.album.trim().takeIf { it.isNotBlank() },
+                artworkThumbnailCacheKey = artworkKey,
+                durationSecondsOverride = if (reliable && activeTrackDuration.isFinite() && activeTrackDuration > 0.0) {
+                    activeTrackDuration
+                } else {
+                    null
+                },
+                subtuneIndex = if (activeTrackSubtuneCount > 1) activeTrackCurrentSubtuneIndex else null
+            )
+            upsertFavoriteTrack(state, track)
+        }
+        writePlaylistLibraryState(prefs, updatedState)
+        activeTrackIsFavorited = existing == null
+        Toast.makeText(
+            activity,
+            if (existing != null) "Removed from favorites" else "Added to favorites",
+            Toast.LENGTH_SHORT
+        ).show()
+        pushPlaybackUiState(lastKnownPlaying)
+        (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshData()
+    }
+
+    private fun scheduleTechnicalInfoRefresh() {
+        technicalInfoGeneration += 1
+        val generation = technicalInfoGeneration
+        val path = activeTrackPath
+        val file = path?.let(::File)
+        val decoder = activeTrackDecoder
+        val extensionLabel = file?.name?.let(::inferredPrimaryExtensionForName)?.uppercase(Locale.ROOT) ?: ""
+        val fileSizeBytes = file?.length() ?: 0L
+        val decoderName = decoder
+        playerIoExecutor.execute {
+            val formatLabel = if (file != null && decoderName != null) {
+                runCatching { readCurrentFormatLabel(extensionLabel) }.getOrNull()
+            } else null
+            val bitrateOrSize: String? = when {
+                file == null -> null
+                decoderName.equals(DecoderNames.FFMPEG, ignoreCase = true) -> {
+                    var resolved: String? = null
+                    var attempt = 0
+                    while (attempt < 8 && resolved == null && technicalInfoGeneration == generation) {
+                        val bitrate = runCatching { NativeBridge.getTrackBitrate() }.getOrDefault(0L)
+                        val isVbr = runCatching { NativeBridge.isTrackVBR() }.getOrDefault(false)
+                        if (bitrate > 0L) {
+                            resolved = formatBitrate(bitrate, isVbr)
+                        } else if (attempt < 7) {
+                            runCatching { Thread.sleep(120L) }
+                        }
+                        attempt += 1
+                    }
+                    resolved
+                }
+                fileSizeBytes > 0L -> formatFileSize(fileSizeBytes)
+                else -> null
+            }
+            mainHandler.post {
+                if (technicalInfoGeneration != generation) return@post
+                if (activeTrackPath != path) return@post
+                activeTrackFormatLabel = formatLabel
+                activeTrackBitrateOrSize = bitrateOrSize
+                pushPlaybackUiState(lastKnownPlaying)
+            }
+        }
+    }
+
+    private fun refreshArtworkForCurrentTrack() {
+        artworkGeneration += 1
+        val generation = artworkGeneration
+        val key = activeTrackSourceId ?: activeTrackPath
+        if (key == null || !hasTrackLoaded) {
+            activeTrackArtwork = null
+            return
+        }
+        val displayFile = activeTrackPath?.let(::File)
+        val sourceId = activeTrackSourceId ?: activeTrackPath
+        val cached = peekCachedArtworkBitmapForSource(
+            displayFile = displayFile,
+            sourceId = sourceId,
+            requestUrl = null
+        )
+        if (cached != null) {
+            activeTrackArtwork = cached
+            return
+        }
+        activeTrackArtwork = null
+        pushPlaybackUiState(lastKnownPlaying)
+        playerIoExecutor.execute {
+            val artName = sourceId?.substringAfterLast('/')
+            val artUnlikely = artName != null &&
+                resolveDecoderArtworkHintForFileName(artName, decoderExtensionHints) != null
+            val maxAttempts = if (artUnlikely) 1 else 12
+            var result: Bitmap? = null
+            var attempt = 0
+            while (attempt < maxAttempts && result == null && artworkGeneration == generation) {
+                result = runCatching {
+                    peekCachedArtworkBitmapForSource(displayFile, sourceId, null)
+                        ?: loadArtworkBitmapForSource(
+                            context = activity,
+                            displayFile = displayFile,
+                            sourceId = sourceId,
+                            requestUrl = null
+                        )
+                }.getOrNull()
+                if (result == null && attempt < maxAttempts - 1) {
+                    val delayMs = (130L + attempt * 60L).coerceAtMost(500L)
+                    runCatching { Thread.sleep(delayMs) }
+                }
+                attempt += 1
+            }
+            if (result == null && !artUnlikely) {
+                var waited = 0L
+                while (result == null && waited < 4000L && artworkGeneration == generation) {
+                    runCatching { Thread.sleep(400L) }
+                    waited += 400L
+                    result = runCatching {
+                        peekCachedArtworkBitmapForSource(displayFile, sourceId, null)
+                    }.getOrNull()
+                }
+            }
+            val resolved = result
+            mainHandler.post {
+                if (artworkGeneration != generation) return@post
+                if ((activeTrackSourceId ?: activeTrackPath) != key) return@post
+                activeTrackArtwork = resolved
+                pushPlaybackUiState(lastKnownPlaying)
+            }
+        }
+    }
+
+    private fun pushPlaybackUiState(isPlaying: Boolean) {
+        lastKnownPlaying = isPlaying
+        val file = activeTrackPath?.let(::File)
+        val playlistEntry = currentPlaylistMetadataEntry()
+        val sanitizedTitle = sanitizeRemoteCachedMetadataTitle(activeTrackTitle, file)
+        val effective = effectiveTrackMetadata(
+            entry = playlistEntry,
+            fallbackTitle = sanitizedTitle,
+            fallbackArtist = activeTrackArtist,
+            fallbackAlbum = activeTrackAlbum
+        )
+        val rawTitle = effective.title.trim()
+        val rawAlbum = effective.album.trim()
+        val displayTitle = rawTitle.ifBlank {
+            when {
+                file == null -> "No track loaded"
+                activeTrackLoading -> ""
+                else -> inferredDisplayTitleForName(file.name)
+            }
+        }
+        val formattedArtist = formatDisplayArtist(effective.artist)
+        val displayArtist = formattedArtist.ifBlank {
+            if (file != null) "Unknown Artist" else "Unknown"
+        }
+        val artistAlbum = if (rawAlbum.isNotBlank()) "$displayArtist • $rawAlbum" else displayArtist
+        val displayFilename = file?.let { f ->
+            val stripped = stripRemoteCacheHashPrefix(f.name)
+            decodePercentEncodedForDisplay(stripped) ?: stripped
+        }.orEmpty()
+        val showFilename = if (displayFilename.isBlank()) {
+            false
+        } else {
+            when (filenameDisplayMode) {
+                FilenameDisplayMode.Always -> {
+                    if (filenameOnlyWhenTitleMissing) displayTitle.isBlank() else true
+                }
+                FilenameDisplayMode.Never -> false
+                FilenameDisplayMode.TrackerOnly -> {
+                    val decoder = activeTrackDecoder?.lowercase().orEmpty()
+                    val isTracker = decoder.contains("openmpt") || decoder.contains("libopenmpt")
+                    if (isTracker && filenameOnlyWhenTitleMissing) displayTitle.isBlank() else isTracker
+                }
+            }
+        }
+        val extensionLabel = file?.name?.let(::inferredPrimaryExtensionForName)?.uppercase(Locale.ROOT) ?: ""
+        val techInfo = buildTrackTechnicalInfo(
+            formatLabel = activeTrackFormatLabel,
+            extensionLabel = extensionLabel,
+            bitrateOrSize = activeTrackBitrateOrSize,
+            sampleRateHz = activeTrackSampleRateHz,
+            channelCount = activeTrackChannelCount,
+            bitDepthLabel = activeTrackBitDepthLabel,
+            decoderName = activeTrackDecoder,
+            hasTrack = file != null
         )
 
-        renderMiniPlayer(
-            MiniPlayerViewController.UiState(
-                visible = hasTrackLoaded,
-                title = activeTrackTitle,
-                artist = activeTrackArtist,
-                metaLine = "$ext • $posText / $durText",
-                isPlaying = isPlaying,
-                progressFraction = progress,
-                placeholderIconRes = placeholderIcon
-            )
+        val pinnedSubtune = isPlaylistSubtunePinned(playlistEntry)
+        val titleSubtuneCount = activeTrackSubtuneCount
+        val subtuneBadge = subtuneBadgeText(activeTrackCurrentSubtuneIndex, titleSubtuneCount)
+        val subtuneTitleClickable = !pinnedSubtune && titleSubtuneCount > 1
+        val transport = computeTransportState()
+        val queueNavigation = activePlaylist?.entries?.size?.let { it > 1 } == true
+
+        val placeholderIcon = placeholderArtworkDrawableResIdForFile(
+            file = file,
+            decoderName = activeTrackDecoder
         )
-        renderExpandedPlayer(
-            PlayerViewController.UiState(
-                title = activeTrackTitle,
-                artistAlbum = activeTrackArtist,
-                techSummary = activeTrackDecoder?.takeIf { it.isNotBlank() }?.let { "$it • $ext" } ?: ext,
-                positionSeconds = activeTrackPosition,
-                durationSeconds = activeTrackDuration,
-                isPlaying = isPlaying,
-                repeatBadge = when (activeRepeatMode) {
-                    RepeatMode.None -> null
-                    RepeatMode.Track -> "1"
-                    RepeatMode.Playlist -> "All"
-                    RepeatMode.Subtune -> "S"
-                    RepeatMode.LoopPoint -> "L"
-                },
-                placeholderIconRes = placeholderIcon
-            )
+        val canSeek = canSeekPlayback(activeTrackPlaybackCapabilities)
+        val reliableDuration = hasReliableDuration(activeTrackPlaybackCapabilities)
+        val result = if (isPlaying) {
+            (activeTrackPosition / activeTrackDuration).toFloat().coerceIn(0f, 1f)
+        } else 0f
+        val progress = if (activeTrackDuration > 0.0) result else 0f
+        val posText = formatTimeForMini(activeTrackPosition)
+        val durText = if (activeTrackDuration > 0.0) {
+            if (reliableDuration) formatTimeForMini(activeTrackDuration) else "${formatTimeForMini(activeTrackDuration)}?"
+        } else {
+            "-:--"
+        }
+        val formatLabel = extensionLabel.ifBlank { "EMPTY" }
+        val routeLabel = if (showAudioOutputRouteChip) {
+            val rawName = currentAudioRoute.name
+            if (currentAudioRoute.type == AudioOutputRouteType.Usb) {
+                runCatching {
+                    AndroidAudioRouteManager(activity).formatUsbAudioName(rawName)
+                }.getOrDefault(rawName)
+            } else rawName
+        } else null
+        val routeIcon = when (currentAudioRoute.type) {
+            AudioOutputRouteType.Bluetooth -> R.drawable.ic_bluetooth
+            AudioOutputRouteType.Headphones -> R.drawable.ic_headphones
+            AudioOutputRouteType.Usb -> R.drawable.ic_usb
+            else -> R.drawable.ic_volume_up
+        }
+        val seekBusy = pendingSeekUi ||
+            (runCatching { (activity as? MainActivity)?.isSeekInProgress() }.getOrNull() == true)
+
+        val miniState = MiniPlayerViewController.UiState(
+            visible = hasTrackLoaded,
+            title = resolveMiniPlayerTitle(rawTitle, file),
+            artist = resolveMiniPlayerArtist(formattedArtist, file),
+            metaLine = "$formatLabel • $posText / $durText",
+            isPlaying = isPlaying,
+            isLoading = activeTrackLoading,
+            canPlayPause = hasTrackLoaded,
+            canPrevious = transport.previousEnabled,
+            canNext = transport.nextEnabled,
+            progressFraction = progress,
+            artwork = activeTrackArtwork,
+            placeholderIconRes = placeholderIcon,
+            artworkCornerRadiusDp = artworkCornerRadiusDp
         )
+        if (miniState != lastPublishedMiniState) {
+            lastPublishedMiniState = miniState
+            renderMiniPlayer(miniState)
+        } else if (hasTrackLoaded) {
+            binding.miniPlayerOverlayContainer.isVisible = !isPlayerExpanded
+        }
+        val playerState = PlayerViewController.UiState(
+            title = displayTitle,
+            artistAlbum = artistAlbum,
+            filenameLine = if (showFilename) displayFilename else null,
+            techLines = techInfo.lines,
+            subtuneBadge = subtuneBadge,
+            subtuneTitleClickable = subtuneTitleClickable,
+            showFavorite = file != null,
+            isFavorited = activeTrackIsFavorited,
+            outputRouteLabel = routeLabel,
+            outputRouteIconRes = routeIcon,
+            showOutputRoutePill = showAudioOutputRouteChip,
+            positionSeconds = activeTrackPosition,
+            durationSeconds = activeTrackDuration,
+            hasReliableDuration = reliableDuration,
+            canSeek = canSeek,
+            isPlaying = isPlaying,
+            isLoading = activeTrackLoading,
+            seekInProgress = seekBusy,
+            canPlayPause = hasTrackLoaded,
+            canPrevious = transport.previousEnabled,
+            canNext = transport.nextEnabled,
+            useSubtuneTransport = transport.useSubtuneTransport,
+            canCycleRepeatMode = supportsLiveRepeatMode(activeTrackPlaybackCapabilities),
+            repeatMode = activeRepeatMode,
+            canOpenPlaylistSelector = activePlaylist?.entries?.isNotEmpty() == true,
+            canOpenSubtunes = subtuneTitleClickable,
+            canOpenDecoderSettings = canOpenCoreSettingsForDecoder(activeTrackDecoder),
+            artwork = activeTrackArtwork,
+            placeholderIconRes = placeholderIcon,
+            visualizerActive = false,
+            artworkCornerRadiusDp = artworkCornerRadiusDp
+        )
+        if (playerState != lastPublishedPlayerState) {
+            lastPublishedPlayerState = playerState
+            renderExpandedPlayer(playerState)
+        }
     }
 
     private fun setupInsets() {
@@ -1946,51 +2859,370 @@ class MainXmlShellHost(
         }
     }
 
-    private fun defaultMiniCallbacks() = object : MiniPlayerViewController.Callbacks {
-        override fun onExpand() = setPlayerExpanded(true)
-        override fun onPlayPause() {
-            val main = activity as? MainActivity ?: return
-            val playing = runCatching { main.isEnginePlaying() }.getOrDefault(false)
-            if (playing) {
-                main.stopEngine()
-            } else {
-                activeTrackPath?.let { path ->
-                    runCatching {
-                        if (main.getDuration() <= 0.0) main.loadAudio(path)
-                        main.startEngine()
+    private fun togglePlayPause() {
+        val main = activity as? MainActivity ?: return
+        val playing = lastKnownPlaying || runCatching { main.isEnginePlaying() }.getOrDefault(false)
+        if (playing) {
+            runCatching { main.stopEngine() }
+        } else {
+            val path = activeTrackPath
+            if (path != null) {
+                val resumePosition = if (!nativeTrackActive) activeTrackPosition else 0.0
+                runCatching {
+                    if (!nativeTrackActive || main.getDuration() <= 0.0) {
+                        main.loadAudio(path)
+                        nativeTrackActive = true
+                        val sub = activeTrackSubtuneIndex
+                        if (sub != null && sub > 0) {
+                            runCatching { NativeBridge.selectSubtune(sub) }
+                        }
+                        lastSnapshotPollAtMs = 0L
+                        scheduleTechnicalInfoRefresh()
+                        refreshArtworkForCurrentTrack()
+                        if (resumePosition > 0.0) {
+                            runCatching { main.seekTo(resumePosition) }
+                            activeTrackPosition = resumePosition
+                        }
                     }
+                    main.startEngine()
                 }
             }
-            syncLivePlaybackUi()
         }
+        syncLivePlaybackUi()
+        persistResumeCheckpoint(force = true)
+    }
 
-        override fun onStop() {
-            (activity as? MainActivity)?.stopEngine()
-            hasTrackLoaded = false
-            activeTrackPath = null
-            activeTrackSourceId = null
-            activeTrackSubtuneIndex = null
-            activePlaylist = null
-            activePlaylistEntryId = null
-            activePlaylistShuffleActive = false
-            refreshHomeFragment()
-            (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
-            binding.miniPlayerOverlayContainer.isVisible = false
-            updateChildBottomInsets()
+    private fun seekToSeconds(seconds: Double) {
+        val main = activity as? MainActivity ?: return
+        runCatching { main.seekTo(seconds.coerceAtLeast(0.0)) }
+        activeTrackPosition = seconds.coerceAtLeast(0.0)
+        pendingSeekUi = true
+        syncLivePlaybackUi()
+        persistResumeCheckpoint(force = true)
+    }
+
+    private fun restartCurrentTrack() {
+        val main = activity as? MainActivity ?: return
+        runCatching { main.seekTo(0.0) }
+        activeTrackPosition = 0.0
+        if (!lastKnownPlaying) {
+            runCatching { main.startEngine() }
         }
+        syncLivePlaybackUi()
+    }
 
-        override fun onPrevious() { playAdjacentQueueEntry(-1) }
-        override fun onNext() { playAdjacentQueueEntry(1) }
-        override fun onDismissWhenPaused() = onStop()
+    private fun handlePreviousTrack(forceTrack: Boolean) {
+        if (!hasTrackLoaded) return
+        val transport = computeTransportState()
+        val queueNavigation = activePlaylist?.entries?.size?.let { it > 1 } == true
+        if (transport.useSubtuneTransport) {
+            if (forceTrack) {
+                if (queueNavigation) playAdjacentQueueEntry(-1)
+                return
+            }
+            when {
+                transport.previousWantsRestart(activeTrackPosition) -> restartCurrentTrack()
+                transport.hasSubtuneBefore -> selectSubtune(activeTrackCurrentSubtuneIndex - 1)
+                else -> {
+                    if (!playAdjacentQueueEntry(-1)) restartCurrentTrack()
+                }
+            }
+        } else {
+            val action = resolvePreviousTrackAction(
+                previousRestartsAfterThreshold = previousRestartsAfterThreshold,
+                hasTrackLoaded = true,
+                positionSeconds = activeTrackPosition,
+                hasPreviousTrack = queueNavigation
+            )
+            when (action) {
+                PreviousTrackAction.RestartCurrent -> restartCurrentTrack()
+                PreviousTrackAction.PlayPreviousTrack -> {
+                    if (!playAdjacentQueueEntry(-1)) restartCurrentTrack()
+                }
+                PreviousTrackAction.NoAction -> {
+                    if (!playAdjacentQueueEntry(-1)) restartCurrentTrack()
+                }
+            }
+        }
+    }
+
+    private fun handleNextTrack(forceTrack: Boolean) {
+        if (!hasTrackLoaded) return
+        val transport = computeTransportState()
+        if (transport.useSubtuneTransport) {
+            if (forceTrack) {
+                playAdjacentQueueEntry(1)
+                return
+            }
+            if (transport.hasSubtuneAfter) {
+                selectSubtune(activeTrackCurrentSubtuneIndex + 1)
+                return
+            }
+        }
+        playAdjacentQueueEntry(1)
+    }
+
+    private fun selectSubtune(index: Int) {
+        val main = activity as? MainActivity ?: return
+        if (activeTrackSubtuneCount <= 1) return
+        val target = index.coerceIn(0, activeTrackSubtuneCount - 1)
+        val ok = runCatching { NativeBridge.selectSubtune(target) }.getOrDefault(false)
+        if (!ok) return
+        activeTrackCurrentSubtuneIndex = target
+        activeTrackSubtuneIndex = target
+        activeTrackPosition = 0.0
+        pendingSeekUi = false
+        lastSnapshotPollAtMs = 0L
+        runCatching { main.startEngine() }
+        refreshFavoriteState()
+        syncLivePlaybackUi()
+        persistResumeCheckpoint(force = true)
+        (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+    }
+
+    private fun handleCycleRepeat() {
+        if (!supportsLiveRepeatMode(activeTrackPlaybackCapabilities) || pendingSeekUi) return
+        val next = resolveNextRepeatMode(
+            playbackCapabilitiesFlags = activeTrackPlaybackCapabilities,
+            seekInProgress = pendingSeekUi,
+            selectedFile = activeTrackPath?.let(::File),
+            durationSeconds = activeTrackDuration,
+            subtuneCount = activeTrackSubtuneCount,
+            activeRepeatMode = activeRepeatMode,
+            repeatModeCapabilitiesFlags = activeTrackRepeatCapabilities
+        ) ?: return
+        activeRepeatMode = next
+        preferredRepeatMode = next
+        if (persistRepeatMode) {
+            activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(AppPreferenceKeys.PREFERRED_REPEAT_MODE, next.storageValue)
+                .apply()
+        }
+        runCatching { NativeBridge.setRepeatMode(next.nativeValue) }
+        showRepeatModeToast(activity, next)
+        pushPlaybackUiState(lastKnownPlaying)
+    }
+
+    private fun stopAndClearPlayback() {
+        val main = activity as? MainActivity
+        runCatching { main?.stopEngine() }
+        clearTrackState()
+        clearResumeCheckpoint()
+        persistActivePlaylistSession()
+        refreshHomeFragment()
+        (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+        binding.miniPlayerOverlayContainer.isVisible = false
+        updateChildBottomInsets()
+        pushPlaybackUiState(false)
+    }
+
+    private fun showSubtuneSelectorDialog() {
+        if (activeTrackSubtuneCount <= 1) return
+        val entries = runCatching { readSubtuneEntries(activeTrackSubtuneCount) }.getOrDefault(emptyList())
+        PlayerSelectorsXmlDialogs.showSubtunes(
+            context = activity,
+            entries = entries,
+            currentSubtuneIndex = activeTrackCurrentSubtuneIndex
+        ) { index ->
+            selectSubtune(index)
+        }
+    }
+
+    private fun showActivePlaylistSelector() {
+        val playlist = activePlaylist ?: return
+        if (playlist.entries.isEmpty()) return
+        PlayerSelectorsXmlDialogs.showActivePlaylist(
+            context = activity,
+            title = "Playlist",
+            subtitle = playlist.title,
+            shuffleActive = activePlaylistShuffleActive,
+            entries = playlist.entries,
+            currentEntryId = activePlaylistEntryId
+        ) { entry ->
+            activePlaylistEntryId = entry.id
+            runCatching {
+                playbackSession?.activate(
+                    playlist,
+                    shuffle = activePlaylistShuffleActive,
+                    entryId = entry.id,
+                    reorder = false
+                )
+            }
+            playQueueEntry(entry)
+        }
+    }
+
+    private fun showChannelControlsDialog() {
+        val masterChannels = listOf(
+            ChannelToggleState(
+                id = "0",
+                label = "Left",
+                muted = runCatching { NativeBridge.getMasterChannelMute(0) }.getOrDefault(false)
+            ),
+            ChannelToggleState(
+                id = "1",
+                label = "Right",
+                muted = runCatching { NativeBridge.getMasterChannelMute(1) }.getOrDefault(false)
+            )
+        )
+        val names = runCatching { NativeBridge.getDecoderToggleChannelNames().toList() }
+            .getOrDefault(emptyList())
+        val availability = runCatching { NativeBridge.getDecoderToggleChannelAvailability() }
+            .getOrDefault(BooleanArray(0))
+        val coreChannels = names.mapIndexedNotNull { index, name ->
+            if (availability.getOrElse(index) { true }) {
+                ChannelToggleState(
+                    id = index.toString(),
+                    label = name,
+                    muted = runCatching { NativeBridge.getDecoderToggleChannelMuted(index) }
+                        .getOrDefault(false)
+                )
+            } else {
+                null
+            }
+        }
+        ChannelControlsXmlDialog.show(
+            context = activity,
+            masterChannels = masterChannels,
+            coreChannels = coreChannels,
+            onToggleMaster = { id, muted ->
+                val index = id.toIntOrNull() ?: return@show
+                runCatching { NativeBridge.setMasterChannelSolo(index, false) }
+                runCatching { NativeBridge.setMasterChannelMute(index, muted) }
+            },
+            onToggleCore = { id, muted ->
+                val index = id.toIntOrNull() ?: return@show
+                runCatching { NativeBridge.setDecoderToggleChannelMuted(index, muted) }
+            },
+            onUnmuteAll = {
+                for (index in 0..1) {
+                    runCatching { NativeBridge.setMasterChannelSolo(index, false) }
+                    runCatching { NativeBridge.setMasterChannelMute(index, false) }
+                }
+                runCatching { NativeBridge.clearDecoderToggleChannelMutes() }
+            }
+        )
+    }
+
+    private fun showAudioOutputDetailsDialog() {
+        val file = activeTrackPath?.let(::File)
+        val sourceId = activeTrackSourceId ?: activeTrackPath
+        val fileName = when {
+            sourceId != null && (sourceId.startsWith("smb://", ignoreCase = true) ||
+                sourceId.startsWith("http://", ignoreCase = true) ||
+                sourceId.startsWith("https://", ignoreCase = true)) -> {
+                val leaf = sourceId.substringAfterLast('/').trim()
+                decodePercentEncodedForDisplay(leaf) ?: leaf
+            }
+            file != null -> {
+                val stripped = stripRemoteCacheHashPrefix(file.name)
+                decodePercentEncodedForDisplay(stripped) ?: stripped
+            }
+            else -> "Unknown audio"
+        }
+        val sourceParts = buildList {
+            if (activeTrackSampleRateHz > 0) add(formatSampleRateForDetails(activeTrackSampleRateHz))
+            if (activeTrackChannelCount > 0) add("${activeTrackChannelCount} ch")
+            val depth = activeTrackBitDepthLabel.trim()
+            if (depth.isNotBlank() && !depth.equals("Unknown", ignoreCase = true)) add(depth)
+            val bitrate = runCatching { NativeBridge.getTrackBitrate() }.getOrDefault(0L)
+            if (bitrate > 0L) {
+                val isVbr = runCatching { NativeBridge.isTrackVBR() }.getOrDefault(false)
+                add(formatBitrate(bitrate, isVbr))
+            }
+            if (sourceId != null && (sourceId.startsWith("smb://", ignoreCase = true) ||
+                    sourceId.startsWith("http://", ignoreCase = true) ||
+                    sourceId.startsWith("https://", ignoreCase = true))) {
+                add(if (sourceId.startsWith("smb://", ignoreCase = true)) "SMB share" else "HTTP stream")
+            }
+        }
+        val decoderRate = runCatching { NativeBridge.getDecoderRenderSampleRateHz() }.getOrDefault(0)
+        val outputRate = runCatching { NativeBridge.getOutputStreamSampleRateHz() }.getOrDefault(0)
+        val decoderName = activeTrackDecoder?.takeIf { it.isNotBlank() } ?: "Unknown"
+        val nodes = mutableListOf<AudioOutputDetailsXmlDialog.SignalNode>()
+        nodes.add(
+            AudioOutputDetailsXmlDialog.SignalNode(
+                role = "Source",
+                title = fileName,
+                detail = sourceParts.joinToString(" • ")
+            )
+        )
+        nodes.add(
+            AudioOutputDetailsXmlDialog.SignalNode(
+                role = "Decoder",
+                title = decoderName,
+                detail = if (decoderRate > 0) "Rendering at ${formatSampleRateForDetails(decoderRate)}" else ""
+            )
+        )
+        if (decoderRate > 0 && outputRate > 0 && decoderRate != outputRate) {
+            nodes.add(
+                AudioOutputDetailsXmlDialog.SignalNode(
+                    role = "Resampler",
+                    title = "Resampling",
+                    detail = "${formatSampleRateForDetails(decoderRate)} -> ${formatSampleRateForDetails(outputRate)}"
+                )
+            )
+        }
+        val activeEffects = runCatching {
+            com.flopster101.siliconplayer.audio.EffectChain.fromJson(NativeBridge.getEffectChain())
+                .nodes.count { it.enabled }
+        }.getOrDefault(0)
+        if (activeEffects > 0) {
+            nodes.add(
+                AudioOutputDetailsXmlDialog.SignalNode(
+                    role = "Effects",
+                    title = if (activeEffects == 1) "1 active effect" else "$activeEffects active effects",
+                    detail = ""
+                )
+            )
+        }
+        val routeName = if (currentAudioRoute.type == AudioOutputRouteType.Usb) {
+            runCatching { AndroidAudioRouteManager(activity).formatUsbAudioName(currentAudioRoute.name) }
+                .getOrDefault(currentAudioRoute.name)
+        } else currentAudioRoute.name
+        val backendLabel = runCatching { NativeBridge.getAudioBackendLabel() }.getOrDefault("")
+        val outputParts = buildList {
+            if (backendLabel.isNotBlank() && backendLabel != "(inactive)" && backendLabel != "Unknown") {
+                add(backendLabel)
+            }
+            if (outputRate > 0) add(formatSampleRateForDetails(outputRate))
+            val channels = if (activeTrackChannelCount > 0) activeTrackChannelCount else 2
+            add("$channels ch")
+        }
+        nodes.add(
+            AudioOutputDetailsXmlDialog.SignalNode(
+                role = "Output",
+                title = routeName,
+                detail = outputParts.joinToString(" • ")
+            )
+        )
+        val usbBitPerfect = if (currentAudioRoute.type == AudioOutputRouteType.Usb) {
+            val active = runCatching { NativeBridge.isBitPerfectActive() }.getOrDefault(false)
+            AudioOutputDetailsXmlDialog.UsbBitPerfectInfo(
+                deviceName = routeName,
+                statusSummary = if (active) "Bit-perfect output active" else "Bit-perfect output not active"
+            )
+        } else null
+        AudioOutputDetailsXmlDialog.show(activity, nodes, usbBitPerfect)
+    }
+
+    private fun defaultMiniCallbacks() = object : MiniPlayerViewController.Callbacks {
+        override fun onExpand() = setPlayerExpanded(true)
+        override fun onPlayPause() = togglePlayPause()
+        override fun onStop() = stopAndClearPlayback()
+        override fun onPrevious(forceTrack: Boolean) = handlePreviousTrack(forceTrack)
+        override fun onNext(forceTrack: Boolean) = handleNextTrack(forceTrack)
+        override fun onDismissWhenPaused() = stopAndClearPlayback()
     }
 
     private fun defaultPlayerCallbacks() = object : PlayerViewController.Callbacks {
         override fun onCollapse() = setPlayerExpanded(false)
-        override fun onOutputRouteClick() = Unit
-        override fun onOpenPlaylist() {
-            setPlayerExpanded(false)
-            selectDestination(MainView.Playlists)
-        }
+        override fun onCollapseFromSwipe() = setPlayerExpanded(false, animated = false)
+        override fun onOutputRouteClick() = showAudioOutputDetailsDialog()
+        override fun onOpenPlaylist() = showActivePlaylistSelector()
+        override fun onToggleFavorite() = toggleCurrentTrackFavorite()
+        override fun onSubtuneClick() = showSubtuneSelectorDialog()
 
         override fun onAddToPlaylist() {
             val path = activeTrackPath ?: return
@@ -2001,16 +3233,30 @@ class MainXmlShellHost(
             AudioEffectsXmlDialog.show(activity, AudioEffectsXmlState(), onStateChanged = {})
         }
 
-        override fun onChannelControls() {
-            val chCount = (activity as? MainActivity)?.let { runCatching { it.getTrackChannelCount() }.getOrDefault(2) } ?: 2
-            val coreCh = (1..chCount.coerceAtLeast(1)).map { ChannelToggleState("ch_$it", "Channel $it") }
-            ChannelControlsXmlDialog.show(activity, coreChannels = coreCh, onToggleMaster = { _, _ -> }, onToggleCore = { _, _ -> }, onUnmuteAll = {})
-        }
+        override fun onChannelControls() = showChannelControlsDialog()
 
         override fun onVisualizations() {
+            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            val currentMode = VisualizationMode.fromStorage(
+                prefs.getString(AppPreferenceKeys.VISUALIZATION_MODE, null)
+            )
+            val keepScreenOn = prefs.getBoolean(AppPreferenceKeys.VISUALIZATION_KEEP_SCREEN_ON, false)
             VisualizationPickerXmlDialogs.showOptionsSheet(
                 context = activity,
-                currentMode = VisualizationMode.Bars,
+                currentMode = currentMode,
+                keepScreenOn = keepScreenOn,
+                onSelectMode = { mode ->
+                    prefs.edit()
+                        .putString(AppPreferenceKeys.VISUALIZATION_MODE, mode.storageValue)
+                        .putString(AppPreferenceKeys.VISUALIZATION_REQUESTED_MODE, mode.storageValue)
+                        .apply()
+                    syncLivePlaybackUi()
+                },
+                onKeepScreenOnChanged = { enabled ->
+                    prefs.edit()
+                        .putBoolean(AppPreferenceKeys.VISUALIZATION_KEEP_SCREEN_ON, enabled)
+                        .apply()
+                },
                 onOpenSettings = {
                     setPlayerExpanded(false)
                     selectDestination(MainView.Settings)
@@ -2026,10 +3272,11 @@ class MainXmlShellHost(
                 "Filename" to (activeTrackPath?.let { File(it).name } ?: "Unknown"),
                 "Title" to activeTrackTitle,
                 "Artist" to activeTrackArtist,
+                "Album" to activeTrackAlbum,
                 "Decoder" to (activeTrackDecoder ?: "Unknown"),
                 "Sample rate" to if (sr > 0) "$sr Hz" else "Unknown",
                 "Channels" to if (ch > 0) "$ch ch" else "Unknown",
-                "Length" to if (activeTrackDuration > 0.0) formatClock(activeTrackDuration) else "Unknown"
+                "Length" to if (activeTrackDuration > 0.0) formatTime(activeTrackDuration) else "Unknown"
             )
             TrackInfoXmlDialog.show(activity, listOf(TrackInfoXmlDialog.InfoSection("Track and decoder info", rows)))
         }
@@ -2049,7 +3296,7 @@ class MainXmlShellHost(
                     sourceTitle = activeTrackTitle.ifBlank { "Track" },
                     suggestedBaseName = activeTrackTitle.ifBlank { "export" },
                     sourceMeta = activeTrackArtist,
-                    durationText = if (activeTrackDuration > 0.0) formatClock(activeTrackDuration) else ""
+                    durationText = if (activeTrackDuration > 0.0) formatTime(activeTrackDuration) else ""
                 ) { _, handle ->
                     handle.dismiss()
                     Toast.makeText(activity, "Export queued", Toast.LENGTH_SHORT).show()
@@ -2057,39 +3304,12 @@ class MainXmlShellHost(
             }
         }
 
-        override fun onSubtuneClick() = Unit
-        override fun onSeekToSeconds(seconds: Double) {
-            (activity as? MainActivity)?.seekTo(seconds)
-            activeTrackPosition = seconds
-            syncLivePlaybackUi()
-        }
-
-        override fun onStop() {
-            setPlayerExpanded(false)
-            defaultMiniCallbacks().onStop()
-        }
-
-        override fun onPrevious(forceTrack: Boolean) {
-            if (!forceTrack && activeTrackPosition > 3.0) {
-                (activity as? MainActivity)?.seekTo(0.0)
-                activeTrackPosition = 0.0
-                syncLivePlaybackUi()
-            } else {
-                playAdjacentQueueEntry(-1)
-            }
-        }
-        override fun onPlayPause() = defaultMiniCallbacks().onPlayPause()
-        override fun onNext(forceTrack: Boolean) {
-            playAdjacentQueueEntry(1)
-        }
-        override fun onCycleRepeat() {
-            val main = activity as? MainActivity ?: return
-            val flags = runCatching { main.getRepeatModeCapabilities() }.getOrDefault(0)
-            val next = cycleRepeatModeValue(activeRepeatMode, flags) ?: return
-            activeRepeatMode = next
-            runCatching { main.setRepeatMode(next.nativeValue) }
-            syncLivePlaybackUi()
-        }
+        override fun onSeekToSeconds(seconds: Double) = seekToSeconds(seconds)
+        override fun onStop() = stopAndClearPlayback()
+        override fun onPrevious(forceTrack: Boolean) = handlePreviousTrack(forceTrack)
+        override fun onPlayPause() = togglePlayPause()
+        override fun onNext(forceTrack: Boolean) = handleNextTrack(forceTrack)
+        override fun onCycleRepeat() = handleCycleRepeat()
     }
 
     private fun tagFor(view: MainView): String = "xml_shell_${view.name.lowercase()}"

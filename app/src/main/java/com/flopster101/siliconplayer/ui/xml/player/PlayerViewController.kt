@@ -1,15 +1,25 @@
 package com.flopster101.siliconplayer.ui.xml.player
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
-import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
+import androidx.core.graphics.ColorUtils
 import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.RepeatMode
 import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
+import com.flopster101.siliconplayer.formatTime
+import com.flopster101.siliconplayer.ui.xml.common.RadialGradientDrawable
+import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
+import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.slider.Slider
+import kotlin.math.roundToInt
 
 class PlayerViewController(
     private val binding: ViewPlayerScreenBinding,
@@ -17,8 +27,11 @@ class PlayerViewController(
 ) {
     interface Callbacks {
         fun onCollapse()
+        fun onCollapseFromSwipe()
         fun onOutputRouteClick()
         fun onOpenPlaylist()
+        fun onToggleFavorite()
+        fun onSubtuneClick()
         fun onAddToPlaylist()
         fun onAudioEffects()
         fun onChannelControls()
@@ -26,7 +39,6 @@ class PlayerViewController(
         fun onTrackInfo()
         fun onDecoderSettings()
         fun onExportAudio()
-        fun onSubtuneClick()
         fun onSeekToSeconds(seconds: Double)
         fun onStop()
         fun onPrevious(forceTrack: Boolean)
@@ -36,21 +48,38 @@ class PlayerViewController(
     }
 
     data class UiState(
-        val title: String = "",
-        val artistAlbum: String = "",
-        val techSummary: String = "",
+        val title: String = "No track loaded",
+        val artistAlbum: String = "Unknown",
+        val filenameLine: String? = null,
+        val techLines: List<String> = emptyList(),
         val subtuneBadge: String? = null,
-        val outputRouteLabel: String = "",
+        val subtuneTitleClickable: Boolean = false,
+        val showFavorite: Boolean = false,
+        val isFavorited: Boolean = false,
+        val outputRouteLabel: String? = null,
+        val outputRouteIconRes: Int = R.drawable.ic_volume_up,
         val showOutputRoutePill: Boolean = true,
         val positionSeconds: Double = 0.0,
         val durationSeconds: Double = 0.0,
         val hasReliableDuration: Boolean = true,
+        val canSeek: Boolean = false,
+        val isLoopPointRepeat: Boolean = false,
         val isPlaying: Boolean = false,
         val isLoading: Boolean = false,
-        val repeatBadge: String? = null,
+        val seekInProgress: Boolean = false,
+        val canPlayPause: Boolean = false,
+        val canPrevious: Boolean = false,
+        val canNext: Boolean = false,
+        val useSubtuneTransport: Boolean = false,
+        val canCycleRepeatMode: Boolean = true,
+        val repeatMode: RepeatMode = RepeatMode.None,
+        val canOpenPlaylistSelector: Boolean = false,
+        val canOpenSubtunes: Boolean = false,
+        val canOpenDecoderSettings: Boolean = false,
         val artwork: Bitmap? = null,
-    val placeholderIconRes: Int = R.drawable.ic_placeholder_music_note,
-        val visualizerActive: Boolean = false
+        val placeholderIconRes: Int = R.drawable.ic_placeholder_music_note,
+        val visualizerActive: Boolean = false,
+        val artworkCornerRadiusDp: Int = 16
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -58,17 +87,45 @@ class PlayerViewController(
     private var isScrubbing = false
     private var showRemainingTime = false
     private var pendingSeekBusyRunnable: Runnable? = null
+    private var seekingUiShown = false
+
+    private val density = binding.root.resources.displayMetrics.density
+    private val primaryColor = MaterialColors.getColor(
+        binding.root,
+        androidx.appcompat.R.attr.colorPrimary
+    )
+    private val onSurfaceVariantColor = MaterialColors.getColor(
+        binding.root,
+        com.google.android.material.R.attr.colorOnSurfaceVariant
+    )
+    private val surfaceVariantColor = MaterialColors.getColor(
+        binding.root,
+        com.google.android.material.R.attr.colorSurfaceVariant
+    )
+
+    private var dragStartY = 0f
+    private var draggingDown = false
+    private var dragTranslation = 0f
 
     val visualizerSurfaceSlot: FrameLayout
         get() = binding.playerVisualizerSurfaceSlot
 
     init {
         binding.playerTitle.isSelected = true
+        binding.playerRoot.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyPortraitTypography()
+        }
+        binding.playerTitleCluster.setOnClickListener {
+            val state = currentState
+            if (state.subtuneTitleClickable && state.canOpenSubtunes) {
+                callbacks.onSubtuneClick()
+            }
+        }
+        binding.playerBtnFavorite.setOnClickListener { callbacks.onToggleFavorite() }
         binding.playerBtnCollapse.setOnClickListener { callbacks.onCollapse() }
         binding.playerOutputRoutePill.setOnClickListener { callbacks.onOutputRouteClick() }
         binding.playerBtnPlaylist.setOnClickListener { callbacks.onOpenPlaylist() }
         binding.playerBtnOverflow.setOnClickListener { showOverflowMenu(it) }
-        binding.playerSubtuneChip.setOnClickListener { callbacks.onSubtuneClick() }
         binding.playerTotalTime.setOnClickListener {
             showRemainingTime = !showRemainingTime
             updateTimeLabels(currentState.positionSeconds)
@@ -88,49 +145,129 @@ class PlayerViewController(
         }
         binding.playerBtnRepeat.setOnClickListener { callbacks.onCycleRepeat() }
 
+        applyArtworkBackground()
         wireSeekSlider()
+        attachCollapseDrag()
     }
 
     fun render(state: UiState) {
         currentState = state
+        applyPortraitTypography()
+
         binding.playerTitle.text = state.title
         binding.playerArtistAlbum.text = state.artistAlbum
-        binding.playerTechSummary.text = state.techSummary
-        binding.playerTechSummary.visibility = if (state.techSummary.isNotBlank()) View.VISIBLE else View.GONE
+        binding.playerFilenameLine.text = state.filenameLine.orEmpty()
+        binding.playerFilenameLine.visibility =
+            if (state.filenameLine.isNullOrBlank()) View.GONE else View.VISIBLE
+        binding.playerFilenameLine.alpha = 0.86f
 
-        binding.playerSubtuneChip.visibility = if (state.subtuneBadge != null) View.VISIBLE else View.GONE
-        binding.playerSubtuneChip.text = state.subtuneBadge.orEmpty()
+        binding.playerTechSummary.alpha = 0.7f
+        val techText = resolveTechLine(state.techLines)
+        binding.playerTechSummary.text = techText
+        binding.playerTechSummary.visibility =
+            if (techText.isNotBlank()) View.VISIBLE else View.GONE
 
-        binding.playerOutputRoutePill.visibility =
-            if (state.showOutputRoutePill && state.outputRouteLabel.isNotBlank()) View.VISIBLE else View.GONE
-        binding.playerOutputRouteLabel.text = state.outputRouteLabel
+        val badge = state.subtuneBadge
+        binding.playerSubtuneBadge.visibility = if (badge != null) View.VISIBLE else View.GONE
+        binding.playerSubtuneBadge.text = badge.orEmpty()
+        binding.playerSubtuneBadge.setTextColor(
+            ColorUtils.setAlphaComponent(onSurfaceVariantColor, (0.72f * 255f).roundToInt())
+        )
+        binding.playerTitleCluster.isClickable = state.subtuneTitleClickable && state.canOpenSubtunes
+        binding.playerTitleCluster.isFocusable = state.subtuneTitleClickable && state.canOpenSubtunes
+        binding.playerTitleCluster.setPadding(
+            binding.playerTitleCluster.paddingLeft,
+            binding.playerTitleCluster.paddingTop,
+            if (badge != null) Math.round(6f * density) else 0,
+            binding.playerTitleCluster.paddingBottom
+        )
 
-        if (state.artwork != null && !state.visualizerActive) {
+        binding.playerBtnFavorite.visibility = if (state.showFavorite) View.VISIBLE else View.GONE
+        binding.playerBtnFavorite.setImageResource(
+            if (state.isFavorited) R.drawable.ic_star_filled else R.drawable.ic_star_outline
+        )
+        binding.playerBtnFavorite.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (state.isFavorited) primaryColor else onSurfaceVariantColor
+        )
+        binding.playerBtnFavorite.contentDescription =
+            if (state.isFavorited) "Remove from favorites" else "Add to favorites"
+
+        val routeLabel = state.outputRouteLabel?.trim().orEmpty()
+        val showPill = state.showOutputRoutePill && routeLabel.isNotEmpty()
+        binding.playerOutputRoutePill.visibility = if (showPill) View.VISIBLE else View.GONE
+        binding.playerOutputRouteLabel.text = routeLabel
+        binding.playerOutputRouteIcon.setImageResource(state.outputRouteIconRes)
+
+        binding.playerBtnPlaylist.isEnabled = state.canOpenPlaylistSelector
+        binding.playerBtnPlaylist.alpha = if (state.canOpenPlaylistSelector) 1f else 0.38f
+        binding.playerBtnPlaylist.contentDescription = "Open current playlist"
+
+        if (state.visualizerActive) {
+            binding.playerArtworkImage.visibility = View.GONE
+            binding.playerArtworkPlaceholder.visibility = View.GONE
+        } else if (state.artwork != null) {
             binding.playerArtworkImage.setImageBitmap(state.artwork)
             binding.playerArtworkImage.visibility = View.VISIBLE
             binding.playerArtworkPlaceholder.visibility = View.GONE
-        } else if (!state.visualizerActive) {
-            binding.playerArtworkImage.visibility = View.GONE
-            binding.playerArtworkPlaceholder.visibility = View.VISIBLE
         } else {
             binding.playerArtworkImage.visibility = View.GONE
-            binding.playerArtworkPlaceholder.visibility = View.GONE
+            binding.playerArtworkPlaceholderIcon.setImageResource(state.placeholderIconRes)
+            binding.playerArtworkPlaceholder.visibility = View.VISIBLE
         }
+        binding.playerArtworkCard.radius = state.artworkCornerRadiusDp.coerceIn(0, 48) * density
 
+        val controlsBusy = state.seekInProgress || state.isLoading
+        val playEnabled = state.canPlayPause && !controlsBusy
+        binding.playerBtnPlayPause.isEnabled = playEnabled
+        binding.playerBtnPlayPause.alpha = if (playEnabled) 1f else 0.38f
+        binding.playerBtnPlayPause.radius = if (state.isPlaying) 24f * density else 41f * density
+        binding.playerBtnPlayPause.contentDescription =
+            if (state.isPlaying) "Pause" else "Play"
         binding.playerPlayLoading.visibility = if (state.isLoading) View.VISIBLE else View.GONE
-        binding.playerBtnPlayPause.setIconResource(
-            if (state.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        binding.playerBtnPlayPauseIcon.visibility = if (state.isLoading) View.GONE else View.VISIBLE
+        binding.playerBtnPlayPauseIcon.setImageResource(
+            if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
         )
 
-        binding.playerRepeatBadge.visibility = if (state.repeatBadge != null) View.VISIBLE else View.GONE
-        binding.playerRepeatBadge.text = state.repeatBadge.orEmpty()
+        val prevIcon = if (state.useSubtuneTransport) {
+            R.drawable.ic_keyboard_double_arrow_left
+        } else {
+            R.drawable.ic_skip_previous
+        }
+        val nextIcon = if (state.useSubtuneTransport) {
+            R.drawable.ic_keyboard_double_arrow_right
+        } else {
+            R.drawable.ic_skip_next
+        }
+        binding.playerBtnPrev.setIconResource(prevIcon)
+        binding.playerBtnPrev.isEnabled = state.canPrevious
+        binding.playerBtnPrev.alpha = if (state.canPrevious) 1f else 0.38f
+        binding.playerBtnPrev.contentDescription =
+            if (state.useSubtuneTransport) "Previous subtune" else "Previous track"
+        binding.playerBtnNext.setIconResource(nextIcon)
+        binding.playerBtnNext.isEnabled = state.canNext
+        binding.playerBtnNext.alpha = if (state.canNext) 1f else 0.38f
+        binding.playerBtnNext.contentDescription =
+            if (state.useSubtuneTransport) "Next subtune" else "Next track"
+
+        val repeatActive = state.repeatMode != RepeatMode.None
+        val repeatEnabled = state.canCycleRepeatMode && !controlsBusy
+        binding.playerBtnRepeat.isEnabled = repeatEnabled
+        binding.playerBtnRepeat.contentDescription = "Repeat mode: ${state.repeatMode.label}"
+        binding.playerBtnRepeat.alpha = if (repeatEnabled) 1f else 0.38f
+        binding.playerBtnRepeat.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (repeatActive) primaryColor else onSurfaceVariantColor
+        )
+        renderRepeatBadge(state.repeatMode)
 
         if (!isScrubbing) {
-            val maxSec = state.durationSeconds.coerceAtLeast(1.0).toFloat()
-            if (binding.playerSeekSlider.valueTo != maxSec) {
-                binding.playerSeekSlider.valueTo = maxSec
+            val maxSec = state.durationSeconds.coerceAtLeast(0.0).toFloat()
+            val rangeEnd = if (maxSec > 0f) maxSec else 1f
+            if (binding.playerSeekSlider.valueTo != rangeEnd) {
+                binding.playerSeekSlider.valueTo = rangeEnd
             }
-            binding.playerSeekSlider.value = state.positionSeconds.toFloat().coerceIn(0f, maxSec)
+            binding.playerSeekSlider.value = state.positionSeconds.toFloat().coerceIn(0f, rangeEnd)
+            binding.playerSeekSlider.isEnabled = state.canSeek && state.durationSeconds > 0.0
             updateTimeLabels(state.positionSeconds)
         }
     }
@@ -138,7 +275,116 @@ class PlayerViewController(
     fun markSeekFinished() {
         pendingSeekBusyRunnable?.let(mainHandler::removeCallbacks)
         pendingSeekBusyRunnable = null
-        updateTimeLabels(currentState.positionSeconds)
+        seekingUiShown = false
+        binding.playerElapsedTime.text = formatTime(currentState.positionSeconds)
+        binding.playerElapsedTime.setTextColor(onSurfaceVariantColor)
+        updateTotalTimeLabel(currentState.positionSeconds)
+    }
+
+    fun resetTransientState() {
+        binding.playerRoot.animate().cancel()
+        binding.playerRoot.translationY = 0f
+        draggingDown = false
+        dragTranslation = 0f
+    }
+
+    private fun resolveTechLine(lines: List<String>): String {
+        if (lines.isEmpty()) return ""
+        val width = binding.playerTechSummary.width
+        if (width > 0) {
+            val paint = binding.playerTechSummary.paint
+            val preferred = lines.dropLast(1).firstOrNull { line ->
+                paint.measureText(line) <= width
+            }
+            if (preferred != null) return preferred
+        }
+        return lines.lastOrNull().orEmpty()
+    }
+
+    private fun renderRepeatBadge(mode: RepeatMode) {
+        val badgeText = when (mode) {
+            RepeatMode.None -> ""
+            RepeatMode.Track -> "1"
+            RepeatMode.Subtune -> "ST"
+            RepeatMode.Playlist -> ""
+            RepeatMode.LoopPoint -> "LP"
+        }
+        val showIcon = mode == RepeatMode.Playlist
+        val visible = mode != RepeatMode.None
+        val badge = binding.playerRepeatBadge
+        badge.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) return
+        badge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 999f * density
+            setColor(primaryColor)
+        }
+        binding.playerRepeatBadgeText.visibility =
+            if (showIcon) View.GONE else View.VISIBLE
+        binding.playerRepeatBadgeIcon.visibility =
+            if (showIcon) View.VISIBLE else View.GONE
+        if (showIcon) {
+            val pad = (3f * density).roundToInt()
+            badge.setPadding(pad, pad, pad, pad)
+        } else {
+            binding.playerRepeatBadgeText.text = badgeText
+            val hPad = (4f * density).roundToInt()
+            val vPad = (1f * density).roundToInt()
+            badge.setPadding(hPad, vPad, hPad, vPad)
+        }
+    }
+
+    private fun applyPortraitTypography() {
+        val width = binding.playerRoot.width
+        val height = binding.playerRoot.height
+        if (width <= 0 || height <= 0) return
+        val widthDp = width / density
+        val heightDp = height / density
+        val landscape = width > height
+        val layoutScale: Float
+        val titleBoost: Float
+        val supportingBoost: Float
+        if (landscape) {
+            val widthScale = ((widthDp - 640f) / (1280f - 640f)).coerceIn(0f, 1f)
+            val heightScale = ((heightDp - 320f) / (720f - 320f)).coerceIn(0f, 1f)
+            layoutScale = (heightScale * 0.65f + widthScale * 0.35f).coerceIn(0f, 1f)
+            titleBoost = 2f + (4f - 2f) * layoutScale
+            supportingBoost = 1f + (2.2f - 1f) * layoutScale
+        } else {
+            val widthScale = ((widthDp - 320f) / (840f - 320f)).coerceIn(0f, 1f)
+            val heightScale = ((heightDp - 560f) / (1100f - 560f)).coerceIn(0f, 1f)
+            layoutScale = (heightScale * 0.7f + widthScale * 0.3f).coerceIn(0f, 1f)
+            titleBoost = 0f
+            supportingBoost = 0f
+        }
+
+        fun lerp(start: Float, end: Float): Float = start + (end - start) * layoutScale
+        binding.playerTitle.setTextSize(
+            android.util.TypedValue.COMPLEX_UNIT_SP,
+            lerp(20f, 28f) + titleBoost
+        )
+        binding.playerArtistAlbum.setTextSize(
+            android.util.TypedValue.COMPLEX_UNIT_SP,
+            lerp(12.5f, 15f) + supportingBoost
+        )
+        binding.playerFilenameLine.setTextSize(
+            android.util.TypedValue.COMPLEX_UNIT_SP,
+            lerp(11f, 14f) + supportingBoost
+        )
+        binding.playerTechSummary.setTextSize(
+            android.util.TypedValue.COMPLEX_UNIT_SP,
+            lerp(10.5f, 13f) + supportingBoost
+        )
+        SiliconTypeface.applyWeight(binding.playerTitle, 700, "headline-small", 700)
+    }
+
+    private fun applyArtworkBackground() {
+        val centerColor = ColorUtils.setAlphaComponent(primaryColor, (0.28f * 255f).roundToInt())
+        binding.playerArtworkBackground.background =
+            RadialGradientDrawable(centerColor, surfaceVariantColor)
+        binding.playerArtworkPlaceholder.setCardBackgroundColor(
+            ColorUtils.setAlphaComponent(primaryColor, (0.14f * 255f).roundToInt())
+        )
     }
 
     private fun wireSeekSlider() {
@@ -159,6 +405,7 @@ class PlayerViewController(
         }
         binding.playerSeekSlider.setOnKeyListener { _, keyCode, event ->
             if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            val duration = currentState.durationSeconds.coerceAtLeast(0.0)
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     val target = (currentState.positionSeconds - 5.0).coerceAtLeast(0.0)
@@ -167,8 +414,7 @@ class PlayerViewController(
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val target = (currentState.positionSeconds + 5.0)
-                        .coerceAtMost(currentState.durationSeconds.coerceAtLeast(0.0))
+                    val target = (currentState.positionSeconds + 5.0).coerceAtMost(duration)
                     scheduleSeekBusyLabel()
                     callbacks.onSeekToSeconds(target)
                     true
@@ -178,30 +424,106 @@ class PlayerViewController(
         }
     }
 
-    // Delays the "Seeking…" label by 250ms so fast seeks never flash.
+    // Delays the "Seeking..." label by 250ms so fast seeks never flash.
     private fun scheduleSeekBusyLabel() {
         pendingSeekBusyRunnable?.let(mainHandler::removeCallbacks)
-        val runnable = Runnable { binding.playerElapsedTime.text = "Seeking…" }
+        val runnable = Runnable {
+            seekingUiShown = true
+            binding.playerElapsedTime.text = "Seeking..."
+            binding.playerElapsedTime.setTextColor(primaryColor)
+        }
         pendingSeekBusyRunnable = runnable
         mainHandler.postDelayed(runnable, SEEK_BUSY_DELAY_MS)
     }
 
     private fun updateTimeLabels(elapsedSeconds: Double) {
-        binding.playerElapsedTime.text = formatTime(elapsedSeconds)
+        if (!seekingUiShown) {
+            binding.playerElapsedTime.text = formatTime(elapsedSeconds)
+            binding.playerElapsedTime.setTextColor(onSurfaceVariantColor)
+        }
+        updateTotalTimeLabel(elapsedSeconds)
+    }
+
+    private fun updateTotalTimeLabel(elapsedSeconds: Double) {
         val total = currentState.durationSeconds.coerceAtLeast(0.0)
-        val suffix = if (currentState.hasReliableDuration) "" else "?"
-        binding.playerTotalTime.text = if (showRemainingTime && total > 0.0) {
-            "-${formatTime((total - elapsedSeconds).coerceAtLeast(0.0))}$suffix"
+        val reliable = currentState.hasReliableDuration
+        binding.playerTotalTime.text = if (showRemainingTime) {
+            when {
+                total <= 0.0 || elapsedSeconds > total -> "-:--"
+                else -> {
+                    val remaining = formatTime(total - elapsedSeconds)
+                    if (reliable) "-$remaining" else "-$remaining?"
+                }
+            }
         } else {
-            "${formatTime(total)}$suffix"
+            when {
+                total > 0.0 -> if (reliable) formatTime(total) else "${formatTime(total)}?"
+                else -> "-:--"
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachCollapseDrag() {
+        val slop = 8f * density
+        val decisionThreshold = 96f * density
+        binding.playerRoot.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartY = event.rawY
+                    draggingDown = false
+                    dragTranslation = 0f
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.rawY - dragStartY
+                    if (!draggingDown && dy > slop) {
+                        draggingDown = true
+                    }
+                    if (draggingDown) {
+                        dragTranslation = dy.coerceAtLeast(0f)
+                        v.translationY = dragTranslation
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (draggingDown) {
+                        val rootHeight = v.height.coerceAtLeast(1)
+                        if (dragTranslation >= decisionThreshold) {
+                            val remaining = (rootHeight - dragTranslation).coerceAtLeast(0f)
+                            val duration = (130f + 190f * (remaining / rootHeight)).toLong()
+                            v.animate()
+                                .translationY(rootHeight.toFloat())
+                                .setDuration(duration)
+                                .withEndAction {
+                                    callbacks.onCollapseFromSwipe()
+                                    v.translationY = 0f
+                                }
+                                .start()
+                        } else {
+                            val duration = (190f + 170f * (dragTranslation / decisionThreshold)
+                                .coerceIn(0f, 1f)).toLong()
+                            v.animate()
+                                .translationY(0f)
+                                .setDuration(duration)
+                                .start()
+                        }
+                    }
+                    draggingDown = false
+                    dragTranslation = 0f
+                    true
+                }
+                else -> true
+            }
         }
     }
 
     private fun showOverflowMenu(anchor: View) {
+        val state = currentState
         SiliconPopupMenu.show(
             anchor,
             listOf(
-                SiliconPopupMenu.Entry.Action("Add to playlist…", iconRes = R.drawable.ic_playlist_add) {
+                SiliconPopupMenu.Entry.Action("Add to playlist...", iconRes = R.drawable.ic_playlist_add) {
                     callbacks.onAddToPlaylist()
                 },
                 SiliconPopupMenu.Entry.Divider,
@@ -218,7 +540,11 @@ class PlayerViewController(
                 SiliconPopupMenu.Entry.Action("Track and decoder info", iconRes = R.drawable.ic_info) {
                     callbacks.onTrackInfo()
                 },
-                SiliconPopupMenu.Entry.Action("Decoder settings", iconRes = R.drawable.ic_settings_applications) {
+                SiliconPopupMenu.Entry.Action(
+                    label = "Decoder settings",
+                    iconRes = R.drawable.ic_settings_applications,
+                    enabled = state.canOpenDecoderSettings
+                ) {
                     callbacks.onDecoderSettings()
                 },
                 SiliconPopupMenu.Entry.Divider,
@@ -241,19 +567,11 @@ class PlayerViewController(
                     showOverflowMenu(anchor)
                 },
                 SiliconPopupMenu.Entry.Divider,
-                SiliconPopupMenu.Entry.Action("Export audio…", iconRes = R.drawable.ic_file_download) {
+                SiliconPopupMenu.Entry.Action("Export audio...", iconRes = R.drawable.ic_file_download) {
                     callbacks.onExportAudio()
                 }
             )
         )
-    }
-
-    private fun formatTime(seconds: Double): String {
-        val totalSec = seconds.toLong().coerceAtLeast(0L)
-        val hrs = totalSec / 3600
-        val mins = (totalSec % 3600) / 60
-        val secs = totalSec % 60
-        return if (hrs > 0) "%d:%02d:%02d".format(hrs, mins, secs) else "%d:%02d".format(mins, secs)
     }
 
     companion object {

@@ -493,6 +493,16 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        xmlShellHost?.onConfigurationChanged()
+    }
+
+    override fun onPause() {
+        xmlShellHost?.onPause()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         xmlShellHost?.onResume()
