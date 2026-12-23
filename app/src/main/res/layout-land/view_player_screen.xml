@@ -225,7 +225,66 @@
                         <FrameLayout
                             android:id="@+id/player_visualizer_surface_slot"
                             android:layout_width="match_parent"
-                            android:layout_height="match_parent" />
+                            android:layout_height="match_parent">
+                        </FrameLayout>
+                        <LinearLayout
+                            android:id="@+id/player_seek_feedback_backward"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center_vertical|start"
+                            android:layout_marginStart="24dp"
+                            android:background="@drawable/bg_seek_feedback_pill"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="14dp"
+                            android:paddingVertical="8dp"
+                            android:visibility="gone">
+
+                            <ImageView
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_keyboard_double_arrow_left"
+                                app:tint="@android:color/white" />
+
+                            <TextView
+                                android:id="@+id/player_seek_feedback_backward_text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:textAppearance="?attr/textAppearanceLabelLarge"
+                                android:textColor="@android:color/white"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                        <LinearLayout
+                            android:id="@+id/player_seek_feedback_forward"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center_vertical|end"
+                            android:layout_marginEnd="24dp"
+                            android:background="@drawable/bg_seek_feedback_pill"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="14dp"
+                            android:paddingVertical="8dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/player_seek_feedback_forward_text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:textAppearance="?attr/textAppearanceLabelLarge"
+                                android:textColor="@android:color/white"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_keyboard_double_arrow_right"
+                                app:tint="@android:color/white" />
+                        </LinearLayout>
                     </FrameLayout>
                 </com.google.android.material.card.MaterialCardView>
                 <com.google.android.material.button.MaterialButton

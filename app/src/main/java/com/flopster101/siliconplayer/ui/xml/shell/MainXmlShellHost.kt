@@ -320,6 +320,7 @@ class MainXmlShellHost(
     private var persistRepeatMode: Boolean = true
     private var previousRestartsAfterThreshold: Boolean = true
     private var playlistWrapNavigation: Boolean = true
+    private var canvasTapToSeekSeconds: Int = AppDefaults.Player.canvasTapToSeekSeconds
     private var artworkCornerRadiusDp: Int = AppDefaults.Player.artworkCornerRadiusDp
     private var showAudioOutputRouteChip: Boolean = AppDefaults.Player.showAudioOutputRouteChip
     private var filenameDisplayMode: FilenameDisplayMode = AppDefaults.Player.filenameDisplayMode
@@ -2362,6 +2363,10 @@ class MainXmlShellHost(
             AppPreferenceKeys.PLAYLIST_WRAP_NAVIGATION,
             true
         )
+        canvasTapToSeekSeconds = prefs.getInt(
+            AppPreferenceKeys.CANVAS_TAP_TO_SEEK_SECONDS,
+            AppDefaults.Player.canvasTapToSeekSeconds
+        )
         artworkCornerRadiusDp = prefs.getInt(
             AppPreferenceKeys.PLAYER_ARTWORK_CORNER_RADIUS_DP,
             AppDefaults.Player.artworkCornerRadiusDp
@@ -3438,7 +3443,8 @@ class MainXmlShellHost(
             swipeNextArtwork = swipeNextArtwork,
             canSwipePrevious = swipePrevKey != null,
             canSwipeNext = swipeNextKey != null,
-            swipeTrackKey = activeTrackSourceId ?: activeTrackPath
+            swipeTrackKey = activeTrackSourceId ?: activeTrackPath,
+            seekStepSeconds = canvasTapToSeekSeconds
         )
         if (playerState != lastPublishedPlayerState) {
             lastPublishedPlayerState = playerState

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -88,7 +89,8 @@ class PlayerViewController(
         val swipeNextArtwork: Bitmap? = null,
         val canSwipePrevious: Boolean = false,
         val canSwipeNext: Boolean = false,
-        val swipeTrackKey: String? = null
+        val swipeTrackKey: String? = null,
+        val seekStepSeconds: Int = 10
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -127,6 +129,14 @@ class PlayerViewController(
     private var swipeTracking = false
     private var swipeAnimating = false
     private var swipeTrackKey: String? = null
+    private var canvasTapToSeekSeconds: Int = 10
+    private var accumulatedSeekSeconds: Int = 0
+    private var activeSeekTargetPosition: Double? = null
+    private var lastTapSideForward: Boolean? = null
+    private var lastTapTimestampMs: Long = 0L
+    private var pendingSingleTapRunnable: Runnable? = null
+    private var seekFeedbackRunnable: Runnable? = null
+    private var feedbackToken: Long = 0L
 
     val visualizerSurfaceSlot: FrameLayout
         get() = binding.playerVisualizerSurfaceSlot
@@ -208,6 +218,8 @@ class PlayerViewController(
         )
 
         configureSwipePreview(state)
+        if (state.seekStepSeconds > 0) canvasTapToSeekSeconds = state.seekStepSeconds
+        if (swipeTrackKey != state.swipeTrackKey) clearSeekFeedback()
         if (!state.visualizerActive) {
             setFullscreenAffordance(false)
         }
@@ -319,8 +331,111 @@ class PlayerViewController(
     }
 
     fun release() {
+        clearSeekFeedback()
         mainHandler.removeCallbacksAndMessages(null)
         binding.playerBtnFullscreen.animate().cancel()
+    }
+
+    private fun clearSeekFeedback() {
+        pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
+        pendingSingleTapRunnable = null
+        seekFeedbackRunnable?.let(mainHandler::removeCallbacks)
+        seekFeedbackRunnable = null
+        accumulatedSeekSeconds = 0
+        activeSeekTargetPosition = null
+        lastTapSideForward = null
+        lastTapTimestampMs = 0L
+        binding.playerSeekFeedbackBackward.isVisible = false
+        binding.playerSeekFeedbackForward.isVisible = false
+    }
+
+    private fun showSeekFeedback(forward: Boolean, accumulated: Int) {
+        val backwardPill = binding.playerSeekFeedbackBackward
+        val forwardPill = binding.playerSeekFeedbackForward
+        if (backwardPill == null || forwardPill == null) return
+        backwardPill.isVisible = !forward
+        forwardPill.isVisible = forward
+        if (forward) {
+            binding.playerSeekFeedbackForwardText.text = "+${accumulated}s"
+        } else {
+            binding.playerSeekFeedbackBackwardText.text = "-${accumulated}s"
+        }
+    }
+
+    private fun handleArtworkTapSeek(rawX: Float) {
+        val state = currentState
+        val card = binding.playerArtworkCard
+        val width = card.width
+        if (width <= 0) return
+        val loc = IntArray(2)
+        card.getLocationOnScreen(loc)
+        val fraction = (rawX - loc[0]) / width
+        val step = canvasTapToSeekSeconds
+        val seekAvailable = state.canSeek && step > 0 && state.durationSeconds > 0.0
+        if (!seekAvailable) {
+            pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
+            pendingSingleTapRunnable = null
+            lastTapSideForward = null
+            lastTapTimestampMs = 0L
+            clearSeekFeedback()
+            if (state.visualizerActive) setFullscreenAffordance(true)
+            return
+        }
+        if (fraction in 0.35f..0.65f) {
+            pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
+            pendingSingleTapRunnable = null
+            lastTapSideForward = null
+            lastTapTimestampMs = 0L
+            clearSeekFeedback()
+            if (state.visualizerActive) setFullscreenAffordance(true)
+            return
+        }
+        val forward = fraction > 0.65f
+        val now = SystemClock.uptimeMillis()
+        val isMultiTap = (lastTapSideForward == forward && now - lastTapTimestampMs <= 400L) ||
+            (binding.playerSeekFeedbackBackward.isVisible && !forward && now - lastTapTimestampMs <= 750L) ||
+            (binding.playerSeekFeedbackForward.isVisible && forward && now - lastTapTimestampMs <= 750L)
+        if (isMultiTap) {
+            pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
+            pendingSingleTapRunnable = null
+            lastTapTimestampMs = now
+            accumulatedSeekSeconds = if (accumulatedSeekSeconds <= 0) step else accumulatedSeekSeconds + step
+            val delta = if (forward) step.toDouble() else -step.toDouble()
+            val basePos = activeSeekTargetPosition ?: state.positionSeconds
+            val maxDuration = state.durationSeconds.coerceAtLeast(0.0)
+            val target = (basePos + delta).coerceIn(0.0, maxDuration)
+            activeSeekTargetPosition = target
+            callbacks.onSeekToSeconds(target)
+            showSeekFeedback(forward, accumulatedSeekSeconds)
+            val token = ++feedbackToken
+            seekFeedbackRunnable?.let(mainHandler::removeCallbacks)
+            val runnable = Runnable {
+                if (feedbackToken == token) {
+                    accumulatedSeekSeconds = 0
+                    activeSeekTargetPosition = null
+                    lastTapSideForward = null
+                    lastTapTimestampMs = 0L
+                    clearSeekFeedback()
+                }
+            }
+            seekFeedbackRunnable = runnable
+            mainHandler.postDelayed(runnable, 700L)
+        } else {
+            pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
+            lastTapSideForward = forward
+            lastTapTimestampMs = now
+            accumulatedSeekSeconds = 0
+            activeSeekTargetPosition = null
+            val runnable = Runnable {
+                if (currentState.visualizerActive) setFullscreenAffordance(true)
+                lastTapSideForward = null
+                lastTapTimestampMs = 0L
+                accumulatedSeekSeconds = 0
+                activeSeekTargetPosition = null
+            }
+            pendingSingleTapRunnable = runnable
+            mainHandler.postDelayed(runnable, 280L)
+        }
     }
 
     private fun setFullscreenAffordance(visible: Boolean) {
@@ -541,7 +656,8 @@ class PlayerViewController(
                     swipeHoriz = false
                     swipeTracking = false
                     pendingSwipeOffsetPx = 0f
-                    tapCandidate = currentState.visualizerActive &&
+                    tapCandidate = (currentState.visualizerActive ||
+                        (currentState.canSeek && canvasTapToSeekSeconds > 0)) &&
                         isInArtworkCard(event.rawX, event.rawY)
                     draggingDown = false
                     dragTranslation = 0f
@@ -628,18 +744,9 @@ class PlayerViewController(
                         return@setOnTouchListener true
                     }
                     if (event.actionMasked == MotionEvent.ACTION_UP &&
-                        !draggingDown && tapCandidate && !tapMoved &&
-                        currentState.visualizerActive
+                        !draggingDown && tapCandidate && !tapMoved
                     ) {
-                        val card = binding.playerArtworkCard
-                        val loc = IntArray(2)
-                        card.getLocationOnScreen(loc)
-                        val fraction = if (card.width > 0) {
-                            (event.rawX - loc[0]) / card.width
-                        } else 0.5f
-                        if (fraction in 0.35f..0.65f) {
-                            setFullscreenAffordance(true)
-                        }
+                        handleArtworkTapSeek(event.rawX)
                     }
                     tapCandidate = false
                     if (draggingDown) {
