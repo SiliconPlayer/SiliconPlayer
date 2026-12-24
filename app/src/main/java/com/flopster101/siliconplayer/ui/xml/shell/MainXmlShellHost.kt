@@ -126,6 +126,7 @@ import com.flopster101.siliconplayer.RECENT_FOLDERS_LIMIT_DEFAULT
 import com.flopster101.siliconplayer.RecentPathEntry
 import com.flopster101.siliconplayer.StoredPlaylist
 import com.flopster101.siliconplayer.ThemeMode
+import com.flopster101.siliconplayer.SettingsRoute
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.isVisualizationModeSelectable
 import com.flopster101.siliconplayer.parseEnabledVisualizationModes
@@ -637,7 +638,8 @@ class MainXmlShellHost(
         visualizerRenderer?.release()
         visualizerRenderer = VisualizerXmlRenderer(
             context = activity,
-            slot = expandedPlayerBinding.playerVisualizerSurfaceSlot
+            slot = expandedPlayerBinding.playerVisualizerSurfaceSlot,
+            useTextureBackends = true
         )
         visualizerActiveFlag = false
     }
@@ -3476,6 +3478,10 @@ class MainXmlShellHost(
             artwork = activeTrackArtwork,
             placeholderIconRes = placeholderIcon,
             visualizerActive = visualizerActiveFlag,
+            visualizationMode = currentVisualizationMode(),
+            availableVisualizationModes = availableVisualizationModesForCurrentTrack(),
+            visualizationWorkingModes = visualizationWorkingModesForCurrentTrack(),
+            canOpenVisualizationPicker = true,
             artworkCornerRadiusDp = artworkCornerRadiusDp,
             swipePrevArtwork = swipePrevArtwork,
             swipeNextArtwork = swipeNextArtwork,
@@ -3990,6 +3996,121 @@ class MainXmlShellHost(
         AudioOutputDetailsXmlDialog.show(activity, nodes, usbBitPerfect)
     }
 
+    private fun enabledVisualizationModesFromPrefs(): Set<VisualizationMode> =
+        parseEnabledVisualizationModes(
+            audioPrefs().getString(AppPreferenceKeys.VISUALIZATION_ENABLED_MODES, null)
+        )
+
+    private fun availableVisualizationModesForCurrentTrack(): List<VisualizationMode> {
+        val enabled = enabledVisualizationModesFromPrefs()
+        return listOf(VisualizationMode.Off) + selectableVisualizationModes.filter { mode ->
+            isVisualizationModeSelectable(mode, enabled, activeTrackDecoder)
+        }
+    }
+
+    private fun visualizationWorkingModesForCurrentTrack(): List<VisualizationMode> =
+        listOf(VisualizationMode.ChannelScope, VisualizationMode.ProjectM)
+
+    private fun setVisualizationModeFromUi(mode: VisualizationMode) {
+        val prefs = audioPrefs()
+        if (!availableVisualizationModesForCurrentTrack().contains(mode)) return
+        prefs.edit()
+            .putString(AppPreferenceKeys.VISUALIZATION_MODE, mode.storageValue)
+            .putString(AppPreferenceKeys.VISUALIZATION_REQUESTED_MODE, mode.storageValue)
+            .apply()
+        syncLivePlaybackUi()
+    }
+
+    private fun runVisualizerAction() {
+        when (currentVisualizationMode()) {
+            VisualizationMode.ProjectM -> runCatching {
+                SiliconVisNativeBridge.nativeProjectMNextPreset(true)
+            }
+            VisualizationMode.ChannelScope -> {
+                val prefs = audioPrefs()
+                val key = AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_TEXT_ENABLED
+                prefs.edit()
+                    .putBoolean(
+                        key,
+                        !prefs.getBoolean(key, AppDefaults.Visualization.ChannelScope.textEnabled)
+                    )
+                    .apply()
+                syncLivePlaybackUi()
+            }
+            else -> Unit
+        }
+    }
+
+    private fun showVisualizationPickerDialog() {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val currentMode = currentVisualizationMode()
+        val keepScreenOn = prefs.getBoolean(
+            AppPreferenceKeys.VISUALIZATION_KEEP_SCREEN_ON,
+            AppDefaults.Visualization.keepScreenOn
+        )
+        val availableModes = availableVisualizationModesForCurrentTrack()
+        VisualizationPickerXmlDialogs.showOptionsSheet(
+            context = activity,
+            currentMode = currentMode,
+            availableModes = availableModes,
+            keepScreenOn = keepScreenOn,
+            onSelectMode = { mode -> setVisualizationModeFromUi(mode) },
+            onKeepScreenOnChanged = { enabled ->
+                prefs.edit()
+                    .putBoolean(AppPreferenceKeys.VISUALIZATION_KEEP_SCREEN_ON, enabled)
+                    .apply()
+            },
+            onOpenOptions = {
+                openSettingsRoute(
+                    when (currentVisualizationMode()) {
+                        VisualizationMode.ChannelScope -> SettingsRoute.VisualizationAdvancedChannelScope
+                        VisualizationMode.ProjectM -> SettingsRoute.VisualizationAdvancedProjectM
+                        VisualizationMode.Starfield -> SettingsRoute.VisualizationAdvancedStarfield
+                        else -> SettingsRoute.Visualization
+                    }
+                )
+            },
+            onOpenSelectedSettings = { mode -> openSelectedVisualizationSettings(mode) },
+            onOpenSettings = { openSettingsRoute(SettingsRoute.Visualization) }
+        )
+    }
+
+    private fun openSettingsRoute(route: SettingsRoute) {
+        setPlayerExpanded(false)
+        val fm = activity.supportFragmentManager
+        val existing = fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment
+        if (existing != null) {
+            selectDestination(MainView.Settings)
+            existing.navigateTo(route)
+            return
+        }
+        selectDestination(MainView.Settings)
+        mainHandler.post {
+            val settings = fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment
+            if (settings != null) {
+                settings.navigateTo(route)
+            } else {
+                mainHandler.postDelayed({
+                    (fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment)
+                        ?.navigateTo(route)
+                }, 80L)
+            }
+        }
+    }
+
+    private fun openSelectedVisualizationSettings(mode: VisualizationMode) {
+        val route = when (mode) {
+            VisualizationMode.Bars -> SettingsRoute.VisualizationBasicBars
+            VisualizationMode.Oscilloscope -> SettingsRoute.VisualizationBasicOscilloscope
+            VisualizationMode.VuMeters -> SettingsRoute.VisualizationBasicVuMeters
+            VisualizationMode.ChannelScope -> SettingsRoute.VisualizationAdvancedChannelScope
+            VisualizationMode.Starfield -> SettingsRoute.VisualizationAdvancedStarfield
+            VisualizationMode.ProjectM -> SettingsRoute.VisualizationAdvancedProjectM
+            VisualizationMode.Off -> SettingsRoute.Visualization
+        }
+        openSettingsRoute(route)
+    }
+
     private fun defaultMiniCallbacks() = object : MiniPlayerViewController.Callbacks {
         override fun onExpand() = setPlayerExpanded(true)
         override fun onPlayPause() = togglePlayPause()
@@ -4019,34 +4140,14 @@ class MainXmlShellHost(
 
         override fun onChannelControls() = showChannelControlsDialog()
 
-        override fun onVisualizations() {
-            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            val currentMode = VisualizationMode.fromStorage(
-                prefs.getString(AppPreferenceKeys.VISUALIZATION_MODE, null)
-            )
-            val keepScreenOn = prefs.getBoolean(AppPreferenceKeys.VISUALIZATION_KEEP_SCREEN_ON, false)
-            VisualizationPickerXmlDialogs.showOptionsSheet(
-                context = activity,
-                currentMode = currentMode,
-                keepScreenOn = keepScreenOn,
-                onSelectMode = { mode ->
-                    prefs.edit()
-                        .putString(AppPreferenceKeys.VISUALIZATION_MODE, mode.storageValue)
-                        .putString(AppPreferenceKeys.VISUALIZATION_REQUESTED_MODE, mode.storageValue)
-                        .apply()
-                    syncLivePlaybackUi()
-                },
-                onKeepScreenOnChanged = { enabled ->
-                    prefs.edit()
-                        .putBoolean(AppPreferenceKeys.VISUALIZATION_KEEP_SCREEN_ON, enabled)
-                        .apply()
-                },
-                onOpenSettings = {
-                    setPlayerExpanded(false)
-                    selectDestination(MainView.Settings)
-                }
-            )
-        }
+        override fun onVisualizations() = showVisualizationPickerDialog()
+
+        override fun onSelectVisualizationMode(mode: VisualizationMode) =
+            setVisualizationModeFromUi(mode)
+
+        override fun onVisualizerAction() = runVisualizerAction()
+
+        override fun onOpenVisualizationPicker() = showVisualizationPickerDialog()
 
         override fun onTrackInfo() {
             val main = activity as? MainActivity

@@ -14,6 +14,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.RepeatMode
+import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
 import com.flopster101.siliconplayer.formatTime
 import com.flopster101.siliconplayer.ui.xml.common.RadialGradientDrawable
@@ -50,6 +51,9 @@ class PlayerViewController(
         fun onEnterFullscreen()
         fun onSwipePreviousTrack()
         fun onSwipeNextTrack()
+        fun onSelectVisualizationMode(mode: VisualizationMode)
+        fun onVisualizerAction()
+        fun onOpenVisualizationPicker()
     }
 
     data class UiState(
@@ -84,6 +88,10 @@ class PlayerViewController(
         val artwork: Bitmap? = null,
         val placeholderIconRes: Int = R.drawable.ic_placeholder_music_note,
         val visualizerActive: Boolean = false,
+        val visualizationMode: VisualizationMode = VisualizationMode.Off,
+        val availableVisualizationModes: List<VisualizationMode> = emptyList(),
+        val visualizationWorkingModes: List<VisualizationMode> = emptyList(),
+        val canOpenVisualizationPicker: Boolean = false,
         val artworkCornerRadiusDp: Int = 16,
         val swipePrevArtwork: Bitmap? = null,
         val swipeNextArtwork: Bitmap? = null,
@@ -179,6 +187,7 @@ class PlayerViewController(
             setFullscreenAffordance(false)
             callbacks.onEnterFullscreen()
         }
+        wireVisualizerSwitcher()
 
         applyArtworkBackground()
         wireSeekSlider()
@@ -220,6 +229,7 @@ class PlayerViewController(
         configureSwipePreview(state)
         if (state.seekStepSeconds > 0) canvasTapToSeekSeconds = state.seekStepSeconds
         if (swipeTrackKey != state.swipeTrackKey) clearSeekFeedback()
+        renderVisualizerSwitcher(state)
         if (!state.visualizerActive) {
             setFullscreenAffordance(false)
         }
@@ -398,6 +408,7 @@ class PlayerViewController(
         if (isMultiTap) {
             pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
             pendingSingleTapRunnable = null
+            setFullscreenAffordance(false)
             lastTapTimestampMs = now
             accumulatedSeekSeconds = if (accumulatedSeekSeconds <= 0) step else accumulatedSeekSeconds + step
             val delta = if (forward) step.toDouble() else -step.toDouble()
@@ -441,22 +452,125 @@ class PlayerViewController(
     private fun setFullscreenAffordance(visible: Boolean) {
         mainHandler.removeCallbacks(hideFullscreenAffordanceRunnable)
         val view = binding.playerBtnFullscreen
+        val switcher = binding.playerVisualizerSwitcher
         if (fullscreenAffordanceVisible == visible && (view.visibility == View.VISIBLE) == visible) {
-            if (visible) mainHandler.postDelayed(hideFullscreenAffordanceRunnable, 2500L)
+            if (visible) {
+                scheduleHideFullscreenAffordance()
+            }
             return
         }
         fullscreenAffordanceVisible = visible
         view.animate().cancel()
+        switcher.animate().cancel()
         if (visible) {
             view.alpha = 0f
             view.visibility = View.VISIBLE
             view.animate().alpha(1f).setDuration(160L).start()
-            mainHandler.postDelayed(hideFullscreenAffordanceRunnable, 2500L)
+            switcher.alpha = 0f
+            switcher.visibility = View.VISIBLE
+            switcher.animate().alpha(1f).setDuration(160L).start()
+            scheduleHideFullscreenAffordance()
         } else {
             view.animate().alpha(0f).setDuration(140L).withEndAction {
                 if (!fullscreenAffordanceVisible) view.visibility = View.GONE
             }.start()
+            switcher.animate().alpha(0f).setDuration(140L).withEndAction {
+                if (!fullscreenAffordanceVisible) switcher.visibility = View.GONE
+            }.start()
         }
+    }
+
+    private fun scheduleHideFullscreenAffordance() {
+        mainHandler.removeCallbacks(hideFullscreenAffordanceRunnable)
+        mainHandler.postDelayed(hideFullscreenAffordanceRunnable, 2500L)
+    }
+
+    private fun handleSwitcherInteraction() {
+        if (fullscreenAffordanceVisible) scheduleHideFullscreenAffordance()
+    }
+
+    private fun wireVisualizerSwitcher() {
+        val switcher = binding.playerVisualizerSwitcher
+        binding.playerSwitcherPrev.setOnClickListener {
+            handleSwitcherInteraction()
+            stepVisualizerMode(-1)
+        }
+        binding.playerSwitcherNext.setOnClickListener {
+            handleSwitcherInteraction()
+            stepVisualizerMode(1)
+        }
+        val actionGestureDetector = android.view.GestureDetector(
+            binding.root.context,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    handleSwitcherInteraction()
+                    callbacks.onVisualizerAction()
+                    scheduleHideFullscreenAffordance()
+                    return true
+                }
+                override fun onLongPress(e: MotionEvent) {
+                    handleSwitcherInteraction()
+                    if (currentState.canOpenVisualizationPicker) {
+                        callbacks.onOpenVisualizationPicker()
+                    }
+                    scheduleHideFullscreenAffordance()
+                }
+            }
+        )
+        binding.playerSwitcherAction.setOnTouchListener { v, event ->
+            actionGestureDetector.onTouchEvent(event)
+            true
+        }
+    }
+
+    private fun switcherModes(): List<VisualizationMode> {
+        val state = currentState
+        return if (state.availableVisualizationModes.isNotEmpty()) {
+            state.availableVisualizationModes
+        } else {
+            VisualizationMode.entries.toList()
+        }
+    }
+
+    private fun stepVisualizerMode(delta: Int) {
+        val modes = switcherModes()
+        if (modes.isEmpty()) return
+        val currentIndex = modes.indexOf(currentState.visualizationMode)
+        val nextIndex = when {
+            currentIndex < 0 -> if (delta > 0) 0 else modes.size - 1
+            delta > 0 -> (currentIndex + 1) % modes.size
+            else -> if (currentIndex <= 0) modes.size - 1 else currentIndex - 1
+        }
+        callbacks.onSelectVisualizationMode(modes[nextIndex])
+    }
+
+    private fun renderVisualizerSwitcher(state: UiState) {
+        val switcher = binding.playerVisualizerSwitcher
+        binding.playerSwitcherLabel.text = state.visualizationMode.label
+        binding.playerSwitcherIcon.setImageResource(visualizerModeIconRes(state.visualizationMode))
+        val actionable = state.visualizationWorkingModes.contains(state.visualizationMode)
+        binding.playerSwitcherAction.isEnabled = actionable
+        binding.playerSwitcherAction.alpha = if (actionable) 1f else 0.5f
+        val hasPicker = state.canOpenVisualizationPicker && state.availableVisualizationModes.size > 1
+        val hasPrevNext = switcherModes().size > 1
+        binding.playerSwitcherPrev.isVisible = hasPrevNext
+        binding.playerSwitcherNext.isVisible = hasPrevNext
+        switcher.contentDescription = if (hasPicker) {
+            "${state.visualizationMode.label} visualization. Long press to choose a mode."
+        } else {
+            "${state.visualizationMode.label} visualization"
+        }
+    }
+
+    private fun visualizerModeIconRes(mode: VisualizationMode): Int = when (mode) {
+        VisualizationMode.Off -> R.drawable.ic_visibility_off
+        VisualizationMode.Bars -> R.drawable.ic_graphic_eq
+        VisualizationMode.Oscilloscope -> R.drawable.ic_monitor_heart
+        VisualizationMode.VuMeters -> R.drawable.ic_equalizer
+        VisualizationMode.ChannelScope -> R.drawable.ic_monitor_heart
+        VisualizationMode.Starfield -> R.drawable.ic_star_filled
+        VisualizationMode.ProjectM -> R.drawable.ic_auto_awesome
     }
 
     private fun isInArtworkCard(rawX: Float, rawY: Float): Boolean {
@@ -566,7 +680,42 @@ class PlayerViewController(
         )
     }
 
+    private fun alignSliderTrackToContent(slider: Slider) {
+        // Material Slider insets its track by trackSidePadding (16dp min +
+        // half the track thickness delta + thumb overhang) inside the view.
+        // Bleed the view out by that inset so the track ends line up with the
+        // time labels, which sit on the root content padding.
+        val metrics = slider.resources.displayMetrics
+        val minSide = 16f * metrics.density
+        // Mirrors the slider's own resolved style dims.
+        val trackThickness = 12f * metrics.density // slider_track_height
+        val defaultTrack = 4f * metrics.density // mtrl_slider_track_height
+        val defaultThumbRadius = 10f * metrics.density // mtrl_slider_thumb_radius
+        val thumbWidth = 4f * metrics.density // m3_comp_slider_active_handle_width
+        val extra = Math.max(
+            0f,
+            Math.max(
+                (thumbWidth / 2f) - defaultThumbRadius,
+                (trackThickness - defaultTrack) / 2f
+            )
+        )
+        val trackSidePadding = minSide + extra
+        val lp = slider.layoutParams
+        if (lp is android.view.ViewGroup.MarginLayoutParams) {
+            // The parent already applies the content padding, so bleed the
+            // slider out by its own internal track inset only.
+            val margin = -trackSidePadding.toInt()
+            if (lp.leftMargin != margin || lp.rightMargin != margin) {
+                lp.leftMargin = margin
+                lp.rightMargin = margin
+                slider.layoutParams = lp
+                slider.requestLayout()
+            }
+        }
+    }
+
     private fun wireSeekSlider() {
+        alignSliderTrackToContent(binding.playerSeekSlider)
         binding.playerSeekSlider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
             override fun onStartTrackingTouch(slider: Slider) {
                 isScrubbing = true

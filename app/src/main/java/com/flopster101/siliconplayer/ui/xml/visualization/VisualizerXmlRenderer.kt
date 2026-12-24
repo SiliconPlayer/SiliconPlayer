@@ -41,7 +41,8 @@ import com.google.android.material.color.MaterialColors
  */
 internal class VisualizerXmlRenderer(
     private val context: Context,
-    private val slot: FrameLayout
+    private val slot: FrameLayout,
+    private val useTextureBackends: Boolean = false
 ) {
     data class Input(
         val mode: VisualizationMode,
@@ -108,7 +109,13 @@ internal class VisualizerXmlRenderer(
             )
         }.getOrNull() ?: return
 
-        val backend = resolveBackend(resolvedMode)
+        val backend = resolveBackend(resolvedMode).let { chosen ->
+            if (useTextureBackends) when (chosen) {
+                VisualizationRenderBackend.VulkanSurface -> VisualizationRenderBackend.VulkanTexture
+                VisualizationRenderBackend.OpenGlSurface -> VisualizationRenderBackend.OpenGlTexture
+                else -> chosen
+            } else chosen
+        }
         val iconType = when (input.placeholderIconRes) {
             R.drawable.ic_placeholder_tracker_chip -> 2
             R.drawable.ic_placeholder_gamepad -> 3

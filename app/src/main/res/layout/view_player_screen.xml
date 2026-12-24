@@ -283,6 +283,71 @@
 
                 </FrameLayout>
             </com.google.android.material.card.MaterialCardView>
+            <LinearLayout
+                android:id="@+id/player_visualizer_switcher"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginBottom="12dp"
+                android:elevation="4dp"
+                android:background="@drawable/bg_visualizer_switcher_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone"
+                app:layout_constraintBottom_toBottomOf="@id/player_artwork_card"
+                app:layout_constraintEnd_toEndOf="@id/player_artwork_card"
+                app:layout_constraintStart_toStartOf="@id/player_artwork_card">
+
+                <ImageButton
+                    android:id="@+id/player_switcher_prev"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Previous visualization"
+                    android:padding="7dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_keyboard_arrow_left"
+                    app:tint="@android:color/white" />
+
+                <LinearLayout
+                    android:id="@+id/player_switcher_action"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="8dp">
+
+                    <ImageView
+                        android:id="@+id/player_switcher_icon"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:importantForAccessibility="no"
+                        app:tint="@android:color/white" />
+
+                    <TextView
+                        android:id="@+id/player_switcher_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:includeFontPadding="false"
+                        android:textAppearance="?attr/textAppearanceLabelMedium"
+                        android:textColor="@android:color/white" />
+                </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/player_switcher_next"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Next visualization"
+                    android:padding="7dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_keyboard_arrow_right"
+                    app:tint="@android:color/white" />
+            </LinearLayout>
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/player_btn_fullscreen"
                 style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
