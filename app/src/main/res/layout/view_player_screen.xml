@@ -570,7 +570,7 @@
             android:layout_weight="1"
             android:fontFeatureSettings="tnum"
             android:textAppearance="?attr/textAppearanceLabelMedium"
-            android:textColor="?attr/colorOnSurfaceVariant" />
+            android:textColor="?attr/colorOnSurface" />
 
         <TextView
             android:id="@+id/player_total_time"
@@ -580,7 +580,7 @@
             android:focusable="true"
             android:fontFeatureSettings="tnum"
             android:textAppearance="?attr/textAppearanceLabelMedium"
-            android:textColor="?attr/colorOnSurfaceVariant" />
+            android:textColor="?attr/colorOnSurface" />
     </LinearLayout>
 
     <!-- 5-button transport dock: Stop, Prev, Play/Pause, Next, Repeat -->

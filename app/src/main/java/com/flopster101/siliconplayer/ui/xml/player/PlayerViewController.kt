@@ -200,6 +200,14 @@ class PlayerViewController(
         )
         binding.playerTitle.setTextColor(onSurfaceColor)
         binding.playerTitle.setTypeface(SiliconTypeface.resolve(700, "headline-small", 700))
+        SiliconTypeface.applyWeight(binding.playerOutputRouteLabel, 500)
+        SiliconTypeface.applyWeight(binding.playerElapsedTime, 500)
+        SiliconTypeface.applyWeight(binding.playerTotalTime, 500)
+        SiliconTypeface.applyWeight(binding.playerSwitcherLabel, 500)
+        SiliconTypeface.applyWeight(binding.playerLoadingStatus, 500, plainFamily = "monospace")
+        SiliconTypeface.applyWeight(binding.playerRepeatBadgeText, 700)
+        SiliconTypeface.applyWeight(binding.playerSeekFeedbackBackwardText, 700)
+        SiliconTypeface.applyWeight(binding.playerSeekFeedbackForwardText, 700)
         titleTypefaceApplied = true
         binding.playerRoot.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyResponsiveLayout()
@@ -426,7 +434,7 @@ class PlayerViewController(
         pendingSeekBusyRunnable = null
         seekingUiShown = false
         binding.playerElapsedTime.text = formatTime(currentState.positionSeconds)
-        binding.playerElapsedTime.setTextColor(onSurfaceVariantColor)
+        binding.playerElapsedTime.setTextColor(onSurfaceColor)
         updateTotalTimeLabel(currentState.positionSeconds)
     }
 
@@ -801,6 +809,8 @@ class PlayerViewController(
             attrs.recycle()
             TextViewCompat.setTextAppearance(binding.playerElapsedTime, style)
             TextViewCompat.setTextAppearance(binding.playerTotalTime, style)
+            SiliconTypeface.applyWeight(binding.playerElapsedTime, 500)
+            SiliconTypeface.applyWeight(binding.playerTotalTime, 500)
             binding.playerElapsedTime.fontFeatureSettings = "tnum"
             binding.playerTotalTime.fontFeatureSettings = "tnum"
         } else {
@@ -1060,7 +1070,7 @@ class PlayerViewController(
     private fun updateTimeLabels(elapsedSeconds: Double) {
         if (!seekingUiShown) {
             binding.playerElapsedTime.text = formatTime(elapsedSeconds)
-            binding.playerElapsedTime.setTextColor(onSurfaceVariantColor)
+            binding.playerElapsedTime.setTextColor(onSurfaceColor)
         }
         updateTotalTimeLabel(elapsedSeconds)
     }
