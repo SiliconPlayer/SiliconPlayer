@@ -1,5 +1,8 @@
 package com.flopster101.siliconplayer.ui.xml.dialogs
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -27,6 +30,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.graphics.ColorUtils
 import androidx.core.widget.TextViewCompat
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.flopster101.siliconplayer.AboutCatalog
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.audio.EffectChain
@@ -154,9 +158,10 @@ private class Controller(
     private val radiusCard = dpf(16f)
     private val radiusPanel = dpf(20f)
     private val radiusSheet = dpf(28f)
+    private val gapPx = dp(2)
+    private val fastOutSlowIn = FastOutSlowInInterpolator()
 
     private val primary = appColor(androidx.appcompat.R.attr.colorPrimary)
-    private val onPrimary = matColor(com.google.android.material.R.attr.colorOnPrimary, Color.BLACK)
     private val onSurface = matColor(com.google.android.material.R.attr.colorOnSurface, Color.WHITE)
     private val onSurfaceVariant = matColor(com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
     private val surfaceContainer = matColorOr(
@@ -202,6 +207,7 @@ private class Controller(
     private val customSavedChains = HashMap<EffectChainScopeTarget, EffectChain>()
     private val selectedPresetIds = HashMap<EffectChainScopeTarget, String>()
     private val expandedNodeUids = HashSet<Long>()
+    private val exitingNodeUids = HashSet<Long>()
     private var inputAnchorExpanded = false
     private var masterAnchorExpanded = false
     private var showAddEffectMenu = false
@@ -215,6 +221,30 @@ private class Controller(
     private var presetDropdownLabelView: TextView? = null
     private var deletePresetButtonView: FrameLayout? = null
     private var deletePresetIconView: ImageView? = null
+    private var pipelineView: LinearLayout? = null
+    private var nodesContainerView: LinearLayout? = null
+    private val liveNodesList = ArrayList<EffectNode>()
+    private val liveNodeCards = ArrayList<NodeCardHandle>()
+
+    private class NodeCardHandle(
+        val uid: Long,
+        val card: MaterialCardView,
+        val handleView: ImageView,
+        val handleFrame: FrameLayout,
+        var drawerBody: LinearLayout?,
+        val chevron: ImageView,
+        val textsContainer: View,
+        val subtitleView: TextView,
+        val switchView: MaterialSwitch,
+        var isExpanded: Boolean,
+        var dragCancel: (() -> Unit)? = null,
+        var updateHandleState: (Int) -> Unit = {}
+    )
+
+    private class SliderControlBinding(
+        val setValue: (Float) -> Unit,
+        val setEnabled: (Boolean) -> Unit
+    )
 
     init {
         customSavedChains[EffectChainScopeTarget.Global] = initial.globalChain
@@ -307,7 +337,7 @@ private class Controller(
         rebuild()
     }
 
-    private fun mutateCurrentChainNoRebuild(next: EffectChain) {
+    private fun mutateCurrentChainInPlace(next: EffectChain) {
         customSavedChains[selectedScope] = next
         selectedPresetIds[selectedScope] = if (next == EffectChain.Empty) PRESET_EMPTY_ID else PRESET_CUSTOM_ID
         commitScopeChain(next)
@@ -332,11 +362,7 @@ private class Controller(
                 setColor(surfaceContainerLow)
             }
         }
-        if (deleteEnabled) {
-            btn.setOnClickListener { onDeletePresetClicked() }
-        } else {
-            btn.setOnClickListener(null)
-        }
+        btn.setOnClickListener(if (deleteEnabled) View.OnClickListener { onDeletePresetClicked() } else null)
         val deleteTint = if (deleteEnabled) errorColor else ColorUtils.setAlphaComponent(onSurfaceVariant, 89)
         icon.setTintCompat(deleteTint)
     }
@@ -535,6 +561,7 @@ private class Controller(
         val y = if (::scroll.isInitialized) scroll.scrollY else 0
         if (::content.isInitialized) {
             content.removeAllViews()
+            exitingNodeUids.clear()
             buildInto(content)
             if (::scroll.isInitialized) {
                 scroll.post { scroll.scrollTo(0, y) }
@@ -558,7 +585,11 @@ private class Controller(
         ) { checked ->
             temp = temp.copy(bypassAllEffects = checked)
             applyTemp(temp)
-            rebuild()
+            pipelineView?.animate()
+                ?.alpha(if (checked) 0.45f else 1f)
+                ?.setDuration(180L)
+                ?.setInterpolator(fastOutSlowIn)
+                ?.start()
         })
         if (!isGlobal) {
             val overrideLabel = when (selectedScope) {
@@ -568,7 +599,7 @@ private class Controller(
                 else -> ""
             }
             val overridden = scopeChainOrNull(selectedScope) != null
-            root.addView(spacer(dp(2)))
+            root.addView(spacer(gapPx))
             root.addView(buildSwitchCard(
                 title = overrideLabel,
                 checked = overridden,
@@ -583,8 +614,10 @@ private class Controller(
                 } else {
                     PRESET_EMPTY_ID
                 }
+                presetDropdownLabelView?.text = currentPresetLabel()
+                updateDeletePresetButtonState()
                 applyTemp(temp)
-                rebuild()
+                refreshNodesContainerAnimated()
             })
         }
 
@@ -593,6 +626,7 @@ private class Controller(
             orientation = LinearLayout.VERTICAL
             alpha = if (temp.bypassAllEffects) 0.45f else 1f
         }
+        pipelineView = pipeline
         buildPipeline(pipeline)
         root.addView(pipeline)
     }
@@ -607,12 +641,9 @@ private class Controller(
             subtitle = inputSubtitleText(chain),
             isFirst = true,
             isLast = false,
-            expanded = inputAnchorExpanded,
+            initiallyExpanded = inputAnchorExpanded,
             onSubtitleViewReady = { inputSubtitleView = it },
-            onToggleExpand = {
-                inputAnchorExpanded = !inputAnchorExpanded
-                rebuild()
-            },
+            onExpandedChanged = { inputAnchorExpanded = it },
             drawer = { drawer ->
                 when (selectedScope) {
                     EffectChainScopeTarget.Core -> drawer.addView(buildSliderRow(
@@ -627,7 +658,7 @@ private class Controller(
                         temp = temp.copy(pluginVolumeDb = v)
                         inputSubtitleView?.text = inputSubtitleText(currentChain())
                         applyTemp(temp)
-                    })
+                    }.first)
                     EffectChainScopeTarget.Song -> {
                         drawer.addView(buildSliderRow(
                             label = "Song volume",
@@ -641,7 +672,7 @@ private class Controller(
                             temp = temp.copy(songVolumeDb = v)
                             inputSubtitleView?.text = inputSubtitleText(currentChain())
                             applyTemp(temp)
-                        })
+                        }.first)
                         drawer.addView(spacer(dp(12)))
                         drawer.addView(buildSwitchRow(
                             title = "Ignore core volume for this song",
@@ -650,7 +681,7 @@ private class Controller(
                         ) { checked ->
                             temp = temp.copy(ignoreCoreVolumeForSong = checked)
                             applyTemp(temp)
-                        })
+                        }.first)
                     }
                     else -> drawer.addView(buildSliderRow(
                         label = "Gain",
@@ -662,35 +693,61 @@ private class Controller(
                         enabled = true
                     ) { v ->
                         val next = currentChain().withInputGainDb(v)
-                        mutateCurrentChainNoRebuild(next)
+                        mutateCurrentChainInPlace(next)
                         inputSubtitleView?.text = inputSubtitleText(next)
-                    })
+                    }.first)
                 }
                 drawer.addView(spacer(dp(12)))
                 drawer.addView(buildSwitchRow(
                     title = "Mono downmix",
-                    checked = chain.input.mono,
+                    checked = currentChain().input.mono,
                     enabled = true
                 ) { checked ->
-                    mutateCurrentChain(currentChain().withInputMono(checked))
-                })
+                    val next = currentChain().withInputMono(checked)
+                    mutateCurrentChainInPlace(next)
+                    inputSubtitleView?.text = inputSubtitleText(next)
+                }.first)
             }
         ))
 
         if (temp.showSpatializer) {
-            parent.addView(spacer(dp(2)))
+            parent.addView(spacer(gapPx))
             parent.addView(buildSpatializerCard())
         }
 
-        if (chain.nodes.isNotEmpty()) {
-            parent.addView(spacer(dp(2)))
-            parent.addView(buildNodesContainer(chain))
+        val nodesContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
         }
+        nodesContainerView = nodesContainer
+        liveNodesList.clear()
+        liveNodeCards.clear()
+        liveNodesList.addAll(chain.nodes)
+        liveNodesList.forEachIndexed { index, node ->
+            val handle = buildNodeCardHandle(node, nodesContainer)
+            handle.card.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (index > 0) topMargin = gapPx
+            }
+            liveNodeCards.add(handle)
+            nodesContainer.addView(handle.card)
+        }
+        updateAllNodeHandleStates()
+        nodesContainer.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = if (liveNodeCards.isNotEmpty()) gapPx else 0
+        }
+        parent.addView(nodesContainer)
 
-        parent.addView(spacer(dp(2)))
+        parent.addView(spacer(gapPx))
         parent.addView(buildAddEffectCard())
 
-        parent.addView(spacer(dp(2)))
+        parent.addView(spacer(gapPx))
         var masterSubtitleView: TextView? = null
         parent.addView(buildAnchorCard(
             title = "Master",
@@ -698,12 +755,9 @@ private class Controller(
             subtitle = masterSubtitleText(chain),
             isFirst = false,
             isLast = true,
-            expanded = masterAnchorExpanded,
+            initiallyExpanded = masterAnchorExpanded,
             onSubtitleViewReady = { masterSubtitleView = it },
-            onToggleExpand = {
-                masterAnchorExpanded = !masterAnchorExpanded
-                rebuild()
-            },
+            onExpandedChanged = { masterAnchorExpanded = it },
             drawer = { drawer ->
                 if (selectedScope == EffectChainScopeTarget.Global) {
                     drawer.addView(buildSliderRow(
@@ -718,7 +772,7 @@ private class Controller(
                         temp = temp.copy(masterVolumeDb = v)
                         masterSubtitleView?.text = masterSubtitleText(currentChain())
                         applyTemp(temp)
-                    })
+                    }.first)
                 } else {
                     drawer.addView(buildSliderRow(
                         label = "Gain",
@@ -730,53 +784,125 @@ private class Controller(
                         enabled = true
                     ) { v ->
                         val next = currentChain().withMasterGainDb(v)
-                        mutateCurrentChainNoRebuild(next)
+                        mutateCurrentChainInPlace(next)
                         masterSubtitleView?.text = masterSubtitleText(next)
-                    })
+                    }.first)
                 }
                 drawer.addView(spacer(dp(12)))
                 drawer.addView(buildSwitchRow(
                     title = "Mono downmix",
-                    checked = chain.master.mono,
+                    checked = currentChain().master.mono,
                     enabled = true
                 ) { checked ->
-                    mutateCurrentChain(currentChain().withMasterMono(checked))
-                })
+                    val next = currentChain().withMasterMono(checked)
+                    mutateCurrentChainInPlace(next)
+                    masterSubtitleView?.text = masterSubtitleText(next)
+                }.first)
             }
         ))
     }
 
-    private fun buildNodesContainer(chain: EffectChain): LinearLayout {
-        val nodesContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
-        }
-        val gapPx = dp(2)
-        val liveNodes = chain.nodes.toMutableList()
-        val cardViews = ArrayList<MaterialCardView>(liveNodes.size)
-
-        liveNodes.forEachIndexed { index, node ->
-            val card = buildNodeCard(
-                nodeUid = node.uid,
-                initialIndex = index,
-                node = node,
-                totalNodes = liveNodes.size,
-                nodesContainer = nodesContainer,
-                liveNodes = liveNodes,
-                cardViews = cardViews,
-                gapPx = gapPx
-            )
-            card.layoutParams = LinearLayout.LayoutParams(
+    private fun refreshNodesContainerAnimated() {
+        val nodesContainer = nodesContainerView ?: return
+        val nextNodes = currentChain().nodes
+        nodesContainer.removeAllViews()
+        liveNodesList.clear()
+        liveNodeCards.clear()
+        liveNodesList.addAll(nextNodes)
+        liveNodesList.forEachIndexed { index, node ->
+            val handle = buildNodeCardHandle(node, nodesContainer)
+            handle.card.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 if (index > 0) topMargin = gapPx
             }
-            cardViews.add(card)
-            nodesContainer.addView(card)
+            liveNodeCards.add(handle)
+            nodesContainer.addView(handle.card)
         }
-        return nodesContainer
+        (nodesContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.topMargin = if (liveNodeCards.isNotEmpty()) gapPx else 0
+            nodesContainer.layoutParams = lp
+        }
+        updateAllNodeHandleStates()
+    }
+
+    private fun updateAllNodeHandleStates() {
+        val count = liveNodeCards.size
+        liveNodeCards.forEach { it.updateHandleState(count) }
+    }
+
+    private fun appendNodeAnimated(newNode: EffectNode) {
+        val nodesContainer = nodesContainerView ?: run {
+            val chain = currentChain()
+            mutateCurrentChain(chain.copy(nodes = chain.nodes + newNode))
+            return
+        }
+        expandedNodeUids.add(newNode.uid)
+        val chain = currentChain()
+        mutateCurrentChainInPlace(chain.copy(nodes = chain.nodes + newNode))
+
+        val isFirstNode = liveNodeCards.isEmpty()
+        val handle = buildNodeCardHandle(newNode, nodesContainer)
+        handle.card.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = if (isFirstNode) 0 else gapPx
+        }
+        liveNodesList.add(newNode)
+        liveNodeCards.add(handle)
+        nodesContainer.addView(handle.card)
+        if (isFirstNode) {
+            (nodesContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.topMargin = gapPx
+                nodesContainer.layoutParams = lp
+            }
+        }
+        updateAllNodeHandleStates()
+        animateExpand(handle.card, durationMs = 220L)
+    }
+
+    private fun removeNodeAnimated(nodeUid: Long) {
+        if (!exitingNodeUids.add(nodeUid)) return
+        val handle = liveNodeCards.firstOrNull { it.uid == nodeUid } ?: run {
+            exitingNodeUids.remove(nodeUid)
+            val idx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
+            if (idx >= 0) mutateCurrentChain(currentChain().removeNodeAt(idx))
+            return
+        }
+        val nodesContainer = nodesContainerView ?: return
+        animateCollapse(handle.card, durationMs = 200L, collapseTopMargin = true) {
+            exitingNodeUids.remove(nodeUid)
+            expandedNodeUids.remove(nodeUid)
+            val cardIdx = liveNodeCards.indexOfFirst { it.uid == nodeUid }
+            if (cardIdx >= 0) {
+                liveNodeCards.removeAt(cardIdx)
+                liveNodesList.removeAt(cardIdx)
+                nodesContainer.removeView(handle.card)
+            }
+            liveNodeCards.forEachIndexed { idx, remaining ->
+                (remaining.card.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    val wanted = if (idx > 0) gapPx else 0
+                    if (lp.topMargin != wanted) {
+                        lp.topMargin = wanted
+                        remaining.card.layoutParams = lp
+                    }
+                }
+            }
+            (nodesContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val wanted = if (liveNodeCards.isNotEmpty()) gapPx else 0
+                if (lp.topMargin != wanted) {
+                    lp.topMargin = wanted
+                    nodesContainer.layoutParams = lp
+                }
+            }
+            updateAllNodeHandleStates()
+            val chainIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
+            if (chainIdx >= 0) {
+                mutateCurrentChainInPlace(currentChain().removeNodeAt(chainIdx))
+            }
+        }
     }
 
     private fun buildScopeRow(): View {
@@ -941,9 +1067,9 @@ private class Controller(
         subtitle: String,
         isFirst: Boolean,
         isLast: Boolean,
-        expanded: Boolean,
+        initiallyExpanded: Boolean,
         onSubtitleViewReady: (TextView) -> Unit,
-        onToggleExpand: () -> Unit,
+        onExpandedChanged: (Boolean) -> Unit,
         drawer: (LinearLayout) -> Unit
     ): View {
         val card = groupedCard(isFirst = isFirst, isLast = isLast)
@@ -956,6 +1082,7 @@ private class Controller(
         }
         card.addView(column)
 
+        var expanded = initiallyExpanded
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -993,25 +1120,47 @@ private class Controller(
         onSubtitleViewReady(subtitleView)
         texts.addView(subtitleView)
         header.addView(texts)
-        header.addView(ImageView(context).apply {
+        val chevron = ImageView(context).apply {
             setImageResource(R.drawable.ic_keyboard_arrow_down)
             setTintCompat(onSurfaceVariant)
             rotation = if (expanded) 180f else 0f
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(10) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        })
-        header.setOnClickListener { onToggleExpand() }
+        }
+        header.addView(chevron)
         column.addView(header)
 
-        if (expanded) {
-            val drawerColumn = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), 0, dp(16), dp(12))
+        val drawerColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(12))
+            visibility = if (expanded) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        drawerColumn.addView(divider(outlineVariant, 0.45f))
+        drawerColumn.addView(spacer(dp(12)))
+        drawer(drawerColumn)
+        column.addView(drawerColumn)
+
+        header.setOnClickListener {
+            expanded = !expanded
+            onExpandedChanged(expanded)
+            chevron.animate()
+                .rotation(if (expanded) 180f else 0f)
+                .setDuration(200L)
+                .setInterpolator(fastOutSlowIn)
+                .start()
+            header.foreground = rippleOverlayDrawable(
+                topRadius = if (isFirst) radiusPanel else radiusInner,
+                bottomRadius = if (isLast && !expanded) radiusPanel else radiusInner
+            )
+            if (expanded) {
+                animateExpand(drawerColumn, durationMs = 200L)
+            } else {
+                animateCollapse(drawerColumn, durationMs = 180L)
             }
-            drawerColumn.addView(divider(outlineVariant, 0.45f))
-            drawerColumn.addView(spacer(dp(12)))
-            drawer(drawerColumn)
-            column.addView(drawerColumn)
         }
         return card
     }
@@ -1058,20 +1207,14 @@ private class Controller(
         return card
     }
 
-    private fun buildNodeCard(
-        nodeUid: Long,
-        initialIndex: Int,
-        node: EffectNode,
-        totalNodes: Int,
-        nodesContainer: LinearLayout,
-        liveNodes: MutableList<EffectNode>,
-        cardViews: MutableList<MaterialCardView>,
-        gapPx: Int
-    ): MaterialCardView {
-        val descriptor = findEffectDescriptor(node.id, temp.availableEffects)
-        val versionLabel = effectVersionLabel(node.id)
+    private fun buildNodeCardHandle(
+        initialNode: EffectNode,
+        nodesContainer: LinearLayout
+    ): NodeCardHandle {
+        val nodeUid = initialNode.uid
+        val descriptor = findEffectDescriptor(initialNode.id, temp.availableEffects)
+        val versionLabel = effectVersionLabel(initialNode.id)
         val expanded = nodeUid in expandedNodeUids
-        val contentAlpha = if (node.enabled) 1f else 0.45f
         val card = groupedCard(
             isFirst = false,
             isLast = false,
@@ -1091,106 +1234,13 @@ private class Controller(
         val handleFrame = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(dp(28), dp(34))
         }
-        val handle = ImageView(context).apply {
+        val handleIcon = ImageView(context).apply {
             setImageResource(R.drawable.ic_drag_handle)
-            setTintCompat(
-                if (totalNodes > 1) onSurfaceVariant
-                else ColorUtils.setAlphaComponent(onSurfaceVariant, 82)
-            )
+            setTintCompat(onSurfaceVariant)
             layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
             contentDescription = "Drag to reorder"
         }
-        handleFrame.addView(handle)
-
-        val bodyContainer = if (expanded) {
-            LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), 0, dp(16), dp(12))
-            }
-        } else null
-
-        if (totalNodes > 1) {
-            var lastRawY = 0f
-            var dragOffsetY = 0f
-            var dragSwapRemainderY = 0f
-            var activeDrag = false
-            val baseBorderWidth = dpf(1.5f).roundToInt()
-
-            handleFrame.setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        activeDrag = true
-                        lastRawY = event.rawY
-                        dragOffsetY = 0f
-                        dragSwapRemainderY = 0f
-                        scroll.requestDisallowInterceptTouchEvent(true)
-                        if (nodeUid in expandedNodeUids) {
-                            expandedNodeUids.remove(nodeUid)
-                            bodyContainer?.visibility = View.GONE
-                        }
-                        card.animate().cancel()
-                        card.bringToFront()
-                        card.cardElevation = dpf(4f)
-                        card.strokeWidth = baseBorderWidth
-                        card.strokeColor = primary
-                        handle.setTintCompat(primary)
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (!activeDrag) return@setOnTouchListener false
-                        val dy = event.rawY - lastRawY
-                        lastRawY = event.rawY
-                        dragOffsetY += dy
-                        dragSwapRemainderY += dy
-
-                        var curIdx = liveNodes.indexOfFirst { it.uid == nodeUid }
-                        while (curIdx >= 0 && curIdx < liveNodes.lastIndex) {
-                            val nextCard = cardViews[curIdx + 1]
-                            val step = nextCard.height + gapPx
-                            if (step <= 0 || dragSwapRemainderY < step * 0.62f) break
-                            swapNodesInPlace(curIdx, curIdx + 1, liveNodes, cardViews, nodesContainer, gapPx, -step * 0.42f)
-                            dragSwapRemainderY -= step
-                            dragOffsetY -= step
-                            curIdx++
-                        }
-                        while (curIdx > 0) {
-                            val prevCard = cardViews[curIdx - 1]
-                            val step = prevCard.height + gapPx
-                            if (step <= 0 || dragSwapRemainderY > -step * 0.62f) break
-                            swapNodesInPlace(curIdx, curIdx - 1, liveNodes, cardViews, nodesContainer, gapPx, step * 0.42f)
-                            dragSwapRemainderY += step
-                            dragOffsetY += step
-                            curIdx--
-                        }
-                        card.translationY = dragOffsetY
-                        true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (!activeDrag) return@setOnTouchListener false
-                        activeDrag = false
-                        scroll.requestDisallowInterceptTouchEvent(false)
-                        card.strokeWidth = 0
-                        card.cardElevation = 0f
-                        handle.setTintCompat(onSurfaceVariant)
-                        val changed = liveNodes != currentChain().nodes
-                        card.animate()
-                            .translationY(0f)
-                            .setDuration(160L)
-                            .setInterpolator(DecelerateInterpolator())
-                            .withEndAction {
-                                if (changed) {
-                                    mutateCurrentChain(currentChain().copy(nodes = liveNodes.toList()))
-                                } else if (bodyContainer != null && bodyContainer.visibility == View.GONE) {
-                                    rebuild()
-                                }
-                            }
-                            .start()
-                        true
-                    }
-                    else -> false
-                }
-            }
-        }
+        handleFrame.addView(handleIcon)
         header.addView(handleFrame)
 
         val titleArea = LinearLayout(context).apply {
@@ -1207,10 +1257,10 @@ private class Controller(
         val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            alpha = contentAlpha
+            alpha = if (initialNode.enabled) 1f else 0.45f
         }
         texts.addView(TextView(context).apply {
-            text = descriptor?.displayName ?: node.id
+            text = descriptor?.displayName ?: initialNode.id
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
             setTextColor(onSurface)
             SiliconTypeface.applyWeight(this, 600, "title-small", 500)
@@ -1218,7 +1268,7 @@ private class Controller(
             ellipsize = TextUtils.TruncateAt.END
         })
         val subtitleView = TextView(context).apply {
-            text = formatEffectNodeSubtitle(node, descriptor, versionLabel)
+            text = formatEffectNodeSubtitle(initialNode, descriptor, versionLabel)
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(onSurfaceVariant)
@@ -1227,17 +1277,14 @@ private class Controller(
         }
         texts.addView(subtitleView)
         titleArea.addView(texts)
-        titleArea.addView(ImageView(context).apply {
+        val chevron = ImageView(context).apply {
             setImageResource(R.drawable.ic_keyboard_arrow_down)
             setTintCompat(onSurfaceVariant)
             rotation = if (expanded) 180f else 0f
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(8) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        })
-        titleArea.setOnClickListener {
-            if (expanded) expandedNodeUids.remove(nodeUid) else expandedNodeUids.add(nodeUid)
-            rebuild()
         }
+        titleArea.addView(chevron)
         header.addView(titleArea)
 
         header.addView(View(context).apply {
@@ -1247,133 +1294,321 @@ private class Controller(
             }
             setBackgroundColor(ColorUtils.setAlphaComponent(onSurfaceVariant, 89))
         })
-        header.addView(MaterialSwitch(context).apply {
-            isChecked = node.enabled
-            setOnCheckedChangeListener { _, checked ->
-                val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
-                if (curIdx >= 0) {
-                    mutateCurrentChain(currentChain().setNodeEnabledAt(curIdx, checked))
-                }
-            }
-        })
+
+        val switchView = MaterialSwitch(context).apply {
+            isChecked = initialNode.enabled
+        }
+        header.addView(switchView)
         column.addView(header)
 
-        if (expanded && bodyContainer != null) {
-            val enumLabelUpdaters = ArrayList<(EffectNode) -> Unit>()
-            val refreshNodeHeaderAndEnums: (EffectNode) -> Unit = { updatedNode ->
-                subtitleView.text = formatEffectNodeSubtitle(updatedNode, descriptor, versionLabel)
-                enumLabelUpdaters.forEach { it(updatedNode) }
-            }
-            bodyContainer.addView(divider(outlineVariant, 0.45f))
-            bodyContainer.addView(spacer(dp(12)))
-            descriptor?.params.orEmpty().forEach { param ->
-                val rawValue = node.params[param.id] ?: param.defaultValue
-                bodyContainer.addView(buildParamControl(
-                    nodeUid = nodeUid,
-                    index = initialIndex,
-                    node = node,
-                    param = param,
-                    rawValue = rawValue,
-                    enumLabelUpdaters = enumLabelUpdaters,
-                    onSubtitleRefresh = refreshNodeHeaderAndEnums
-                ))
-                bodyContainer.addView(spacer(dp(12)))
-            }
-            if (descriptor?.supportsDryWet == true && descriptor.params.none { it.id == "mix" }) {
-                val mixPercent = ((node.params["mix"] ?: 1f) * 100f).roundToInt().coerceIn(0, 100)
-                bodyContainer.addView(buildSliderRow(
-                    label = "Mix",
-                    value = mixPercent.toFloat(),
-                    min = 0f,
-                    max = 100f,
-                    step = 5f,
-                    valueText = { "${it.roundToInt()}%" },
-                    enabled = node.enabled
-                ) { pct ->
-                    val updated = mutateNodeParamNoRebuild(nodeUid, "mix", (pct / 100f).coerceIn(0f, 1f))
-                    if (updated != null) refreshNodeHeaderAndEnums(updated)
-                })
-                bodyContainer.addView(spacer(dp(12)))
-            }
-            bodyContainer.addView(buildSwitchRow(
-                title = "Mono downmix",
-                checked = node.options.mono,
-                enabled = node.enabled
-            ) { mono ->
-                val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
-                if (curIdx >= 0) {
-                    mutateCurrentChain(currentChain().setNodeMonoAt(curIdx, mono))
-                }
-            })
-            bodyContainer.addView(spacer(dp(12)))
-            bodyContainer.addView(divider(outlineVariant, 0.25f))
-            bodyContainer.addView(spacer(dp(12)))
+        val drawerBody = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(12))
+            visibility = if (expanded) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val paramBindings = HashMap<String, SliderControlBinding>()
+        val enumLabelUpdaters = ArrayList<(EffectNode) -> Unit>()
+        val enabledUpdaters = ArrayList<(Boolean) -> Unit>()
 
-            val removeRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END
+        val refreshNodeHeaderAndEnums: (EffectNode) -> Unit = { updatedNode ->
+            subtitleView.text = formatEffectNodeSubtitle(updatedNode, descriptor, versionLabel)
+            enumLabelUpdaters.forEach { it(updatedNode) }
+        }
+
+        val syncAllParamControls: (EffectNode) -> Unit = { updatedNode ->
+            refreshNodeHeaderAndEnums(updatedNode)
+            descriptor?.params.orEmpty().forEach { param ->
+                val valNow = updatedNode.params[param.id] ?: param.defaultValue
+                paramBindings[param.id]?.setValue?.invoke(valNow)
             }
-            val btnRemove = MaterialButton(outlinedButtonContext).apply {
-                text = "Remove"
-                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
-                SiliconTypeface.applyWeight(this, 600)
-                setTextColor(errorColor)
-                backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-                rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(errorColor, 31))
-                cornerRadius = dp(12)
-                insetTop = 0
-                insetBottom = 0
-                minimumHeight = 0
-                minHeight = 0
-                minWidth = 0
-                minimumWidth = 0
-                setPadding(dp(14), 0, dp(14), 0)
-                strokeWidth = dp(1)
-                strokeColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(errorColor, 97))
-                stateListAnimator = null
-                elevation = 0f
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(32)
-                )
-                setOnClickListener {
-                    val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
-                    expandedNodeUids.remove(nodeUid)
-                    if (curIdx >= 0) {
-                        mutateCurrentChain(currentChain().removeNodeAt(curIdx))
+        }
+
+        drawerBody.addView(divider(outlineVariant, 0.45f))
+        drawerBody.addView(spacer(dp(12)))
+        descriptor?.params.orEmpty().forEach { param ->
+            val rawValue = initialNode.params[param.id] ?: param.defaultValue
+            val built = buildParamControl(
+                nodeUid = nodeUid,
+                effectId = initialNode.id,
+                param = param,
+                rawValue = rawValue,
+                initiallyEnabled = initialNode.enabled,
+                enumLabelUpdaters = enumLabelUpdaters,
+                onSubtitleRefresh = refreshNodeHeaderAndEnums,
+                onEnumOptionSelected = syncAllParamControls
+            )
+            drawerBody.addView(built.first)
+            drawerBody.addView(spacer(dp(12)))
+            built.second?.let { paramBindings[param.id] = it }
+            enabledUpdaters.add(built.third)
+        }
+        if (descriptor?.supportsDryWet == true && descriptor.params.none { it.id == "mix" }) {
+            val mixPercent = ((initialNode.params["mix"] ?: 1f) * 100f).roundToInt().coerceIn(0, 100)
+            val mixRow = buildSliderRow(
+                label = "Mix",
+                value = mixPercent.toFloat(),
+                min = 0f,
+                max = 100f,
+                step = 5f,
+                valueText = { "${it.roundToInt()}%" },
+                enabled = initialNode.enabled
+            ) { pct ->
+                val updated = mutateNodeParamNoRebuild(nodeUid, "mix", (pct / 100f).coerceIn(0f, 1f))
+                if (updated != null) refreshNodeHeaderAndEnums(updated)
+            }
+            drawerBody.addView(mixRow.first)
+            drawerBody.addView(spacer(dp(12)))
+            paramBindings["mix"] = SliderControlBinding(
+                setValue = { v -> mixRow.second.setValue((v * 100f).roundToInt().coerceIn(0, 100).toFloat()) },
+                setEnabled = mixRow.second.setEnabled
+            )
+            enabledUpdaters.add(mixRow.second.setEnabled)
+        }
+        val monoSwitch = buildSwitchRow(
+            title = "Mono downmix",
+            checked = initialNode.options.mono,
+            enabled = initialNode.enabled
+        ) { mono ->
+            val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
+            if (curIdx >= 0) {
+                mutateCurrentChainInPlace(currentChain().setNodeMonoAt(curIdx, mono))
+            }
+        }
+        drawerBody.addView(monoSwitch.first)
+        enabledUpdaters.add(monoSwitch.second)
+        drawerBody.addView(spacer(dp(12)))
+        drawerBody.addView(divider(outlineVariant, 0.25f))
+        drawerBody.addView(spacer(dp(12)))
+
+        val removeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val btnRemove = MaterialButton(outlinedButtonContext).apply {
+            text = "Remove"
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
+            SiliconTypeface.applyWeight(this, 600)
+            setTextColor(errorColor)
+            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+            rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(errorColor, 31))
+            cornerRadius = dp(12)
+            insetTop = 0
+            insetBottom = 0
+            minimumHeight = 0
+            minHeight = 0
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(14), 0, dp(14), 0)
+            strokeWidth = dp(1)
+            strokeColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(errorColor, 97))
+            stateListAnimator = null
+            elevation = 0f
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(32)
+            )
+            setOnClickListener { removeNodeAnimated(nodeUid) }
+        }
+        removeRow.addView(btnRemove)
+        drawerBody.addView(removeRow)
+        column.addView(drawerBody)
+
+        val handle = NodeCardHandle(
+            uid = nodeUid,
+            card = card,
+            handleView = handleIcon,
+            handleFrame = handleFrame,
+            drawerBody = drawerBody,
+            chevron = chevron,
+            textsContainer = texts,
+            subtitleView = subtitleView,
+            switchView = switchView,
+            isExpanded = expanded
+        )
+
+        val setExpandedState: (Boolean, Boolean) -> Unit = { nextExpanded, animate ->
+            if (handle.isExpanded != nextExpanded) {
+                handle.isExpanded = nextExpanded
+                if (nextExpanded) expandedNodeUids.add(nodeUid) else expandedNodeUids.remove(nodeUid)
+                if (animate) {
+                    chevron.animate()
+                        .rotation(if (nextExpanded) 180f else 0f)
+                        .setDuration(200L)
+                        .setInterpolator(fastOutSlowIn)
+                        .start()
+                    if (nextExpanded) {
+                        animateExpand(drawerBody, durationMs = 200L)
+                    } else {
+                        animateCollapse(drawerBody, durationMs = 180L)
+                    }
+                } else {
+                    chevron.animate().cancel()
+                    chevron.rotation = if (nextExpanded) 180f else 0f
+                    (drawerBody.tag as? ValueAnimator)?.cancel()
+                    drawerBody.tag = null
+                    drawerBody.visibility = if (nextExpanded) View.VISIBLE else View.GONE
+                    drawerBody.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    drawerBody.alpha = 1f
+                }
+            }
+        }
+
+        titleArea.setOnClickListener {
+            setExpandedState(!handle.isExpanded, true)
+        }
+
+        switchView.setOnCheckedChangeListener { _, checked ->
+            val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
+            if (curIdx >= 0) {
+                val next = currentChain().setNodeEnabledAt(curIdx, checked)
+                mutateCurrentChainInPlace(next)
+                val updated = next.nodes.firstOrNull { it.uid == nodeUid }
+                if (updated != null) {
+                    val liveIdx = liveNodesList.indexOfFirst { it.uid == nodeUid }
+                    if (liveIdx >= 0) liveNodesList[liveIdx] = updated
+                    subtitleView.text = formatEffectNodeSubtitle(updated, descriptor, versionLabel)
+                }
+            }
+            texts.animate()
+                .alpha(if (checked) 1f else 0.45f)
+                .setDuration(150L)
+                .setInterpolator(fastOutSlowIn)
+                .start()
+            enabledUpdaters.forEach { it(checked) }
+        }
+
+        val disabledHandleTint = ColorUtils.setAlphaComponent(onSurfaceVariant, 82)
+        val borderWidthPx = dpf(1.5f).roundToInt()
+        var currentHandleTint = disabledHandleTint
+        var tintAnim: ValueAnimator? = null
+
+        fun animateHandleTint(targetColor: Int) {
+            if (currentHandleTint == targetColor) return
+            tintAnim?.cancel()
+            val startColor = currentHandleTint
+            tintAnim = ValueAnimator.ofArgb(startColor, targetColor).apply {
+                duration = 120L
+                interpolator = fastOutSlowIn
+                addUpdateListener { anim ->
+                    val c = anim.animatedValue as Int
+                    currentHandleTint = c
+                    handleIcon.setTintCompat(c)
+                }
+                start()
+            }
+        }
+
+        handle.updateHandleState = { totalNodes ->
+            val reorderEnabled = totalNodes > 1
+            if (reorderEnabled) {
+                animateHandleTint(onSurfaceVariant)
+                var lastRawY = 0f
+                var dragOffsetY = 0f
+                var dragSwapRemainderY = 0f
+                var activeDrag = false
+
+                handleFrame.setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            activeDrag = true
+                            lastRawY = event.rawY
+                            dragOffsetY = 0f
+                            dragSwapRemainderY = 0f
+                            scroll.requestDisallowInterceptTouchEvent(true)
+                            if (handle.isExpanded) {
+                                setExpandedState(false, false)
+                            }
+                            card.animate().cancel()
+                            card.bringToFront()
+                            card.cardElevation = dpf(4f)
+                            card.strokeWidth = borderWidthPx
+                            card.strokeColor = primary
+                            animateHandleTint(primary)
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (!activeDrag) return@setOnTouchListener false
+                            val dy = event.rawY - lastRawY
+                            lastRawY = event.rawY
+                            dragOffsetY += dy
+                            dragSwapRemainderY += dy
+
+                            var curIdx = liveNodesList.indexOfFirst { it.uid == nodeUid }
+                            while (curIdx >= 0 && curIdx < liveNodesList.lastIndex) {
+                                val nextCard = liveNodeCards[curIdx + 1].card
+                                val step = nextCard.height + gapPx
+                                if (step <= 0 || dragSwapRemainderY < step * 0.62f) break
+                                swapNodesInPlace(curIdx, curIdx + 1, nodesContainer, -step * 0.42f)
+                                dragSwapRemainderY -= step
+                                dragOffsetY -= step
+                                curIdx++
+                            }
+                            while (curIdx > 0) {
+                                val prevCard = liveNodeCards[curIdx - 1].card
+                                val step = prevCard.height + gapPx
+                                if (step <= 0 || dragSwapRemainderY > -step * 0.62f) break
+                                swapNodesInPlace(curIdx, curIdx - 1, nodesContainer, step * 0.42f)
+                                dragSwapRemainderY += step
+                                dragOffsetY += step
+                                curIdx--
+                            }
+                            card.translationY = dragOffsetY
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (!activeDrag) return@setOnTouchListener false
+                            activeDrag = false
+                            scroll.requestDisallowInterceptTouchEvent(false)
+                            card.strokeWidth = 0
+                            card.cardElevation = 0f
+                            animateHandleTint(if (liveNodeCards.size > 1) onSurfaceVariant else disabledHandleTint)
+                            val changed = liveNodesList != currentChain().nodes
+                            if (changed) {
+                                mutateCurrentChainInPlace(currentChain().copy(nodes = liveNodesList.toList()))
+                            }
+                            card.animate()
+                                .translationY(0f)
+                                .setDuration(160L)
+                                .setInterpolator(DecelerateInterpolator())
+                                .start()
+                            true
+                        }
+                        else -> false
                     }
                 }
+            } else {
+                handleFrame.setOnTouchListener(null)
+                animateHandleTint(disabledHandleTint)
             }
-            removeRow.addView(btnRemove)
-            bodyContainer.addView(removeRow)
-            column.addView(bodyContainer)
         }
-        return card
+        handleIcon.setTintCompat(disabledHandleTint)
+        return handle
     }
 
     private fun swapNodesInPlace(
         fromIdx: Int,
         toIdx: Int,
-        liveNodes: MutableList<EffectNode>,
-        cardViews: MutableList<MaterialCardView>,
         nodesContainer: LinearLayout,
-        gapPx: Int,
         displacedStartY: Float
     ) {
-        val movedNode = liveNodes.removeAt(fromIdx)
-        liveNodes.add(toIdx, movedNode)
-        val movedCard = cardViews.removeAt(fromIdx)
-        cardViews.add(toIdx, movedCard)
-        val displacedCard = cardViews[fromIdx]
+        val movedNode = liveNodesList.removeAt(fromIdx)
+        liveNodesList.add(toIdx, movedNode)
+        val movedHandle = liveNodeCards.removeAt(fromIdx)
+        liveNodeCards.add(toIdx, movedHandle)
+        val displacedCard = liveNodeCards[fromIdx].card
 
-        nodesContainer.removeView(movedCard)
-        nodesContainer.addView(movedCard, toIdx)
-        cardViews.forEachIndexed { idx, cv ->
-            (cv.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+        nodesContainer.removeView(movedHandle.card)
+        nodesContainer.addView(movedHandle.card, toIdx)
+        liveNodeCards.forEachIndexed { idx, h ->
+            (h.card.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
                 val wanted = if (idx > 0) gapPx else 0
                 if (lp.topMargin != wanted) {
                     lp.topMargin = wanted
-                    cv.layoutParams = lp
+                    h.card.layoutParams = lp
                 }
             }
         }
@@ -1384,7 +1619,7 @@ private class Controller(
             .setDuration(160L)
             .setInterpolator(DecelerateInterpolator())
             .start()
-        movedCard.bringToFront()
+        movedHandle.card.bringToFront()
     }
 
     private fun buildAddEffectCard(): View {
@@ -1401,10 +1636,6 @@ private class Controller(
             minimumHeight = dp(48)
             background = rippleDrawable(Color.TRANSPARENT, radiusControlCompact)
             setPadding(0, dp(6), 0, dp(6))
-            setOnClickListener {
-                showAddEffectMenu = !showAddEffectMenu
-                rebuild()
-            }
         }
         toggleRow.addView(ImageView(context).apply {
             setImageResource(R.drawable.ic_add)
@@ -1420,65 +1651,72 @@ private class Controller(
         })
         column.addView(toggleRow)
 
-        if (showAddEffectMenu) {
-            val listCard = MaterialCardView(context).apply {
-                radius = radiusCard
-                cardElevation = 0f
-                strokeWidth = dp(1)
-                strokeColor = outlineVariant
-                setCardBackgroundColor(surfaceContainerHighest)
+        val listCard = MaterialCardView(context).apply {
+            radius = radiusCard
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            strokeColor = outlineVariant
+            setCardBackgroundColor(surfaceContainerHighest)
+            visibility = if (showAddEffectMenu) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(4)
+            }
+        }
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        temp.availableEffects.forEachIndexed { idx, descriptor ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                background = rippleDrawable(Color.TRANSPARENT, radiusControlCompact)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = dp(4)
-                    bottomMargin = dp(4)
+                    if (idx > 0) topMargin = gapPx
+                }
+                setOnClickListener {
+                    val newNode = createDefaultEffectNode(descriptor.id, temp.availableEffects)
+                        ?: return@setOnClickListener
+                    showAddEffectMenu = false
+                    animateCollapse(listCard, durationMs = 150L)
+                    appendNodeAnimated(newNode)
                 }
             }
-            val list = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(6), dp(6), dp(6), dp(6))
+            row.addView(TextView(context).apply {
+                text = descriptor.displayName
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                setTextColor(onSurface)
+                SiliconTypeface.applyWeight(this, 500)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_add)
+                setTintCompat(primary)
+                contentDescription = "Add ${descriptor.displayName}"
+                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+            })
+            list.addView(row)
+        }
+        listCard.addView(list)
+        column.addView(listCard)
+
+        toggleRow.setOnClickListener {
+            showAddEffectMenu = !showAddEffectMenu
+            if (showAddEffectMenu) {
+                animateExpand(listCard, durationMs = 180L)
+            } else {
+                animateCollapse(listCard, durationMs = 150L)
             }
-            temp.availableEffects.forEachIndexed { idx, descriptor ->
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    isClickable = true
-                    isFocusable = true
-                    background = rippleDrawable(Color.TRANSPARENT, radiusControlCompact)
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        if (idx > 0) topMargin = dp(2)
-                    }
-                    setOnClickListener {
-                        val newNode = createDefaultEffectNode(descriptor.id, temp.availableEffects)
-                            ?: return@setOnClickListener
-                        expandedNodeUids.add(newNode.uid)
-                        showAddEffectMenu = false
-                        val chain = currentChain()
-                        mutateCurrentChain(chain.copy(nodes = chain.nodes + newNode))
-                    }
-                }
-                row.addView(TextView(context).apply {
-                    text = descriptor.displayName
-                    TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
-                    setTextColor(onSurface)
-                    SiliconTypeface.applyWeight(this, 500)
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                row.addView(ImageView(context).apply {
-                    setImageResource(R.drawable.ic_add)
-                    setTintCompat(primary)
-                    contentDescription = "Add ${descriptor.displayName}"
-                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
-                })
-                list.addView(row)
-            }
-            listCard.addView(list)
-            column.addView(listCard)
         }
         card.addView(column)
         return card
@@ -1486,53 +1724,61 @@ private class Controller(
 
     private fun buildParamControl(
         nodeUid: Long,
-        index: Int,
-        node: EffectNode,
+        effectId: String,
         param: EffectParamDescriptor,
         rawValue: Float,
+        initiallyEnabled: Boolean,
         enumLabelUpdaters: MutableList<(EffectNode) -> Unit>,
-        onSubtitleRefresh: (EffectNode) -> Unit
-    ): View {
+        onSubtitleRefresh: (EffectNode) -> Unit,
+        onEnumOptionSelected: (EffectNode) -> Unit
+    ): Triple<View, SliderControlBinding?, (Boolean) -> Unit> {
         return when (param.type) {
-            EffectParamType.Bool -> buildSwitchRow(
-                title = param.label,
-                checked = rawValue >= 0.5f,
-                enabled = node.enabled
-            ) { checked ->
-                val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }.takeIf { it >= 0 } ?: index
-                mutateCurrentChain(
-                    currentChain().setNodeParamAt(
-                        index = curIdx,
-                        paramId = param.id,
-                        value = if (checked) 1f else 0f,
-                        descriptors = temp.availableEffects
-                    )
+            EffectParamType.Bool -> {
+                var updatingFromModel = false
+                val pair = buildSwitchRow(
+                    title = param.label,
+                    checked = rawValue >= 0.5f,
+                    enabled = initiallyEnabled
+                ) { checked ->
+                    if (updatingFromModel) return@buildSwitchRow
+                    val updated = mutateNodeParamNoRebuild(nodeUid, param.id, if (checked) 1f else 0f)
+                    if (updated != null) onSubtitleRefresh(updated)
+                }
+                val switch = pair.first.findViewWithTag<MaterialSwitch>("switch")
+                val binding = SliderControlBinding(
+                    setValue = { v ->
+                        updatingFromModel = true
+                        switch?.isChecked = v >= 0.5f
+                        updatingFromModel = false
+                    },
+                    setEnabled = pair.second
                 )
+                Triple(pair.first, binding, pair.second)
             }
 
             EffectParamType.Enum -> {
-                val intVal = rawValue.roundToInt()
                 val maxIdx = (param.enumCount - 1).coerceAtLeast(param.maxValue.roundToInt()).coerceAtLeast(0)
-                val names = when (node.id) {
+                val names = when (effectId) {
                     EffectNodeIds.OPENMPT_REVERB -> reverbPresetNames
                     EffectNodeIds.CHIPGOODIZER -> chipgoodizerPresetNames
                     else -> (0..maxIdx).map { "Option $it" }
                 }
-                val safeValue = intVal.coerceIn(0, (names.size - 1).coerceAtLeast(0))
-                val contentAlpha = if (node.enabled) 1f else 0.38f
+                var isEnabled = initiallyEnabled
+                val safeValue = rawValue.roundToInt().coerceIn(0, (names.size - 1).coerceAtLeast(0))
                 val column = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                 }
-                column.addView(TextView(context).apply {
+                val titleLabel = TextView(context).apply {
                     text = param.label
                     TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
-                    setTextColor(ColorUtils.setAlphaComponent(onSurface, (contentAlpha * 255f).roundToInt()))
+                    setTextColor(onSurface)
                     SiliconTypeface.applyWeight(this, 500)
-                })
+                }
+                column.addView(titleLabel)
                 column.addView(spacer(dp(4)))
                 val field = FrameLayout(context).apply {
-                    isClickable = node.enabled
-                    isFocusable = node.enabled
+                    isClickable = isEnabled
+                    isFocusable = isEnabled
                     background = outlinedRippleDrawable(
                         fillColor = surfaceContainerHigh,
                         strokeColor = outlineVariant,
@@ -1556,11 +1802,17 @@ private class Controller(
                 val enumValueView = TextView(context).apply {
                     text = "$safeValue - ${names.getOrElse(safeValue) { "$safeValue" }}"
                     TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
-                    setTextColor(ColorUtils.setAlphaComponent(onSurface, (contentAlpha * 255f).roundToInt()))
+                    setTextColor(onSurface)
                     SiliconTypeface.applyWeight(this, 500)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val enumChevron = ImageView(context).apply {
+                    setImageResource(R.drawable.ic_keyboard_arrow_down)
+                    setTintCompat(onSurfaceVariant)
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 enumLabelUpdaters.add { updatedNode ->
                     val nextIdx = (updatedNode.params[param.id] ?: param.defaultValue)
@@ -1569,31 +1821,31 @@ private class Controller(
                     enumValueView.text = "$nextIdx - ${names.getOrElse(nextIdx) { "$nextIdx" }}"
                 }
                 fieldRow.addView(enumValueView)
-                fieldRow.addView(ImageView(context).apply {
-                    setImageResource(R.drawable.ic_keyboard_arrow_down)
-                    setTintCompat(ColorUtils.setAlphaComponent(onSurfaceVariant, (contentAlpha * 255f).roundToInt()))
-                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
+                fieldRow.addView(enumChevron)
                 field.addView(fieldRow)
-                if (node.enabled) {
-                    field.setOnClickListener {
-                        menuAnchor = field
-                        showMenu(names.mapIndexed { i, n -> "$i - $n" }) { which ->
-                            val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }.takeIf { it >= 0 } ?: index
-                            mutateCurrentChain(
-                                currentChain().setNodeParamAt(
-                                    index = curIdx,
-                                    paramId = param.id,
-                                    value = which.toFloat(),
-                                    descriptors = temp.availableEffects
-                                )
-                            )
+                field.setOnClickListener {
+                    if (!isEnabled) return@setOnClickListener
+                    menuAnchor = field
+                    showMenu(names.mapIndexed { i, n -> "$i - $n" }) { which ->
+                        val updated = mutateNodeParamNoRebuild(nodeUid, param.id, which.toFloat())
+                        if (updated != null) {
+                            onEnumOptionSelected(updated)
                         }
                     }
                 }
                 column.addView(field)
-                column
+
+                val setEnabled: (Boolean) -> Unit = { enabledNow ->
+                    isEnabled = enabledNow
+                    field.isClickable = enabledNow
+                    field.isFocusable = enabledNow
+                    val alpha = if (enabledNow) 1f else 0.38f
+                    titleLabel.alpha = alpha
+                    enumValueView.alpha = alpha
+                    enumChevron.alpha = alpha
+                }
+                setEnabled(initiallyEnabled)
+                Triple(column, null, setEnabled)
             }
 
             EffectParamType.Int -> {
@@ -1602,11 +1854,11 @@ private class Controller(
                 val stepInt = param.step.roundToInt().coerceAtLeast(1)
                 val currentInt = rawValue.roundToInt().coerceIn(minInt, maxInt)
                 val cleanLabel = when {
-                    node.id == EffectNodeIds.OPENMPT_SURROUND && param.id == "delayMs" -> "Delay"
-                    node.id == EffectNodeIds.OPENMPT_BITCRUSH && param.id == "bits" -> "Bit depth"
+                    effectId == EffectNodeIds.OPENMPT_SURROUND && param.id == "delayMs" -> "Delay"
+                    effectId == EffectNodeIds.OPENMPT_BITCRUSH && param.id == "bits" -> "Bit depth"
                     else -> param.label
                 }
-                buildSliderRow(
+                val pair = buildSliderRow(
                     label = cleanLabel,
                     value = currentInt.toFloat(),
                     min = minInt.toFloat(),
@@ -1615,23 +1867,24 @@ private class Controller(
                     valueText = { v ->
                         val vInt = v.roundToInt()
                         when {
-                            node.id == EffectNodeIds.OPENMPT_BITCRUSH && param.id == "bits" -> "$vInt-bit"
+                            effectId == EffectNodeIds.OPENMPT_BITCRUSH && param.id == "bits" -> "$vInt-bit"
                             param.id.endsWith("Ms") -> "$vInt ms"
                             else -> "$vInt"
                         }
                     },
-                    enabled = node.enabled
+                    enabled = initiallyEnabled
                 ) { v ->
                     val updated = mutateNodeParamNoRebuild(nodeUid, param.id, v.roundToInt().toFloat())
                     if (updated != null) onSubtitleRefresh(updated)
                 }
+                Triple(pair.first, pair.second, pair.second.setEnabled)
             }
 
             EffectParamType.Float -> {
                 val step = if (param.step > 0f) param.step else 0.5f
                 val clamped = rawValue.coerceIn(param.minValue, param.maxValue)
-                val cleanLabel = if (node.id == EffectNodeIds.GAIN && param.id == "gainDb") "Gain" else param.label
-                buildSliderRow(
+                val cleanLabel = if (effectId == EffectNodeIds.GAIN && param.id == "gainDb") "Gain" else param.label
+                val pair = buildSliderRow(
                     label = cleanLabel,
                     value = clamped,
                     min = param.minValue,
@@ -1647,11 +1900,12 @@ private class Controller(
                             String.format(Locale.US, "%.1f", v)
                         }
                     },
-                    enabled = node.enabled
+                    enabled = initiallyEnabled
                 ) { v ->
                     val updated = mutateNodeParamNoRebuild(nodeUid, param.id, v)
                     if (updated != null) onSubtitleRefresh(updated)
                 }
+                Triple(pair.first, pair.second, pair.second.setEnabled)
             }
         }
     }
@@ -1666,8 +1920,13 @@ private class Controller(
             value = value,
             descriptors = temp.availableEffects
         )
-        mutateCurrentChainNoRebuild(next)
-        return next.nodes.firstOrNull { it.uid == nodeUid }
+        mutateCurrentChainInPlace(next)
+        val updated = next.nodes.firstOrNull { it.uid == nodeUid }
+        if (updated != null) {
+            val liveIdx = liveNodesList.indexOfFirst { it.uid == nodeUid }
+            if (liveIdx >= 0) liveNodesList[liveIdx] = updated
+        }
+        return updated
     }
 
     private fun selectPreset(presetId: String) {
@@ -1938,15 +2197,16 @@ private class Controller(
         onChange: (Boolean) -> Unit
     ): View {
         val card = groupedCard(isFirst = isFirst, isLast = isLast)
-        val row = buildSwitchRow(
-            title = title,
-            checked = checked,
-            enabled = enabled,
-            horizontalPaddingDp = 16,
-            verticalPaddingDp = 10,
-            onChange = onChange
+        card.addView(
+            buildSwitchRow(
+                title = title,
+                checked = checked,
+                enabled = enabled,
+                horizontalPaddingDp = 16,
+                verticalPaddingDp = 10,
+                onChange = onChange
+            ).first
         )
-        card.addView(row)
         return card
     }
 
@@ -1957,7 +2217,8 @@ private class Controller(
         horizontalPaddingDp: Int = 0,
         verticalPaddingDp: Int = 0,
         onChange: (Boolean) -> Unit
-    ): View {
+    ): Pair<View, (Boolean) -> Unit> {
+        var isEnabled = enabled
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1970,9 +2231,7 @@ private class Controller(
             alpha = if (enabled) 1f else 0.38f
             isClickable = enabled
             isFocusable = enabled
-            if (enabled) {
-                background = rippleDrawable(Color.TRANSPARENT, radiusControlCompact)
-            }
+            background = rippleDrawable(Color.TRANSPARENT, radiusControlCompact)
         }
         row.addView(TextView(context).apply {
             text = title
@@ -1984,15 +2243,27 @@ private class Controller(
             }
         })
         val switch = MaterialSwitch(context).apply {
-            isEnabled = enabled
+            tag = "switch"
+            this.isEnabled = enabled
             isChecked = checked
             setOnCheckedChangeListener { _, value -> onChange(value) }
         }
         row.addView(switch)
-        if (enabled) {
-            row.setOnClickListener { switch.toggle() }
+        row.setOnClickListener {
+            if (isEnabled) switch.toggle()
         }
-        return row
+        val setEnabled: (Boolean) -> Unit = { nextEnabled ->
+            isEnabled = nextEnabled
+            row.isClickable = nextEnabled
+            row.isFocusable = nextEnabled
+            switch.isEnabled = nextEnabled
+            row.animate()
+                .alpha(if (nextEnabled) 1f else 0.38f)
+                .setDuration(150L)
+                .setInterpolator(fastOutSlowIn)
+                .start()
+        }
+        return row to setEnabled
     }
 
     private fun buildSliderRow(
@@ -2004,11 +2275,11 @@ private class Controller(
         valueText: (Float) -> String,
         enabled: Boolean,
         onValueChange: (Float) -> Unit
-    ): View {
+    ): Pair<View, SliderControlBinding> {
+        var isEnabled = enabled
         val wrapper = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        val contentAlphaInt = if (enabled) 255 else (0.38f * 255f).roundToInt()
         val range = max - min
         val safeStep = if (step > 0f) step else 0.5f
 
@@ -2025,19 +2296,22 @@ private class Controller(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        topRow.addView(TextView(context).apply {
+        val labelView = TextView(context).apply {
             text = label
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
-            setTextColor(ColorUtils.setAlphaComponent(onSurface, contentAlphaInt))
+            setTextColor(onSurface)
+            alpha = if (enabled) 1f else 0.38f
             SiliconTypeface.applyWeight(this, 500)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
+        }
         val valueLabel = TextView(context).apply {
             text = valueText(initial)
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
-            setTextColor(ColorUtils.setAlphaComponent(primary, contentAlphaInt))
+            setTextColor(primary)
+            alpha = if (enabled) 1f else 0.38f
             SiliconTypeface.applyWeight(this, 700)
         }
+        topRow.addView(labelView)
         topRow.addView(valueLabel)
         wrapper.addView(topRow)
 
@@ -2049,7 +2323,7 @@ private class Controller(
             }
 
             val slider = ExpressiveSeekSliderView(context).apply {
-                isEnabled = enabled
+                this.isEnabled = enabled
                 valueFrom = min
                 valueTo = max
                 keyStep = safeStep
@@ -2067,8 +2341,8 @@ private class Controller(
             lateinit var iconInc: ImageView
 
             fun updateStepButtons() {
-                val decEnabled = enabled && current > min + 0.0001f
-                val incEnabled = enabled && current < max - 0.0001f
+                val decEnabled = isEnabled && current > min + 0.0001f
+                val incEnabled = isEnabled && current < max - 0.0001f
                 btnDec.isEnabled = decEnabled
                 btnInc.isEnabled = incEnabled
                 btnDec.isClickable = decEnabled
@@ -2079,23 +2353,23 @@ private class Controller(
                 iconInc.setTintCompat(if (incEnabled) onSurface else onSurfaceVariant)
             }
 
-            fun applyValue(next: Float) {
+            fun applyValue(next: Float, notify: Boolean) {
                 val snapped = snap(next)
                 current = snapped
                 slider.value = snapped
                 valueLabel.text = valueText(snapped)
                 updateStepButtons()
-                onValueChange(snapped)
+                if (notify) onValueChange(snapped)
             }
 
             val decPair = stepIconButton(R.drawable.ic_remove, "Decrease $label") {
-                if (enabled) applyValue(current - safeStep)
+                if (isEnabled) applyValue(current - safeStep, notify = true)
             }
             btnDec = decPair.first
             iconDec = decPair.second
 
             val incPair = stepIconButton(R.drawable.ic_add, "Increase $label") {
-                if (enabled) applyValue(current + safeStep)
+                if (isEnabled) applyValue(current + safeStep, notify = true)
             }
             btnInc = incPair.first
             iconInc = incPair.second
@@ -2123,14 +2397,136 @@ private class Controller(
             sliderRow.addView(slider)
             sliderRow.addView(btnInc)
             wrapper.addView(sliderRow)
+
+            val binding = SliderControlBinding(
+                setValue = { v -> applyValue(v, notify = false) },
+                setEnabled = { nextEnabled ->
+                    isEnabled = nextEnabled
+                    slider.isEnabled = nextEnabled
+                    val targetAlpha = if (nextEnabled) 1f else 0.38f
+                    labelView.animate().alpha(targetAlpha).setDuration(150L).setInterpolator(fastOutSlowIn).start()
+                    valueLabel.animate().alpha(targetAlpha).setDuration(150L).setInterpolator(fastOutSlowIn).start()
+                    updateStepButtons()
+                }
+            )
+            return wrapper to binding
         } else {
-            wrapper.addView(TextView(context).apply {
+            val tv = TextView(context).apply {
                 text = valueText(initial)
                 TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
                 setTextColor(onSurfaceVariant)
+            }
+            wrapper.addView(tv)
+            val binding = SliderControlBinding(
+                setValue = { v -> tv.text = valueText(snap(v)) },
+                setEnabled = { nextEnabled ->
+                    val targetAlpha = if (nextEnabled) 1f else 0.38f
+                    labelView.alpha = targetAlpha
+                    valueLabel.alpha = targetAlpha
+                    tv.alpha = targetAlpha
+                }
+            )
+            return wrapper to binding
+        }
+    }
+
+    private fun animateExpand(view: View, durationMs: Long = 200L, onEnd: (() -> Unit)? = null) {
+        (view.tag as? ValueAnimator)?.cancel()
+        view.visibility = View.VISIBLE
+        val parentWidth = (view.parent as? View)?.width?.takeIf { it > 0 }
+            ?: (content.width - content.paddingLeft - content.paddingRight).coerceAtLeast(1)
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(parentWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val targetHeight = view.measuredHeight
+        if (targetHeight <= 0) {
+            view.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            view.alpha = 1f
+            onEnd?.invoke()
+            return
+        }
+        view.layoutParams.height = 0
+        view.alpha = 0f
+        view.requestLayout()
+        val animator = ValueAnimator.ofInt(0, targetHeight).apply {
+            duration = durationMs
+            interpolator = fastOutSlowIn
+            addUpdateListener { anim ->
+                val h = anim.animatedValue as Int
+                val lp = view.layoutParams
+                lp.height = h
+                view.layoutParams = lp
+                view.alpha = (anim.animatedFraction * 1.2f).coerceIn(0f, 1f)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) {
+                    view.tag = null
+                    if (!cancelled) {
+                        view.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                        view.alpha = 1f
+                        view.requestLayout()
+                        onEnd?.invoke()
+                    }
+                }
             })
         }
-        return wrapper
+        view.tag = animator
+        animator.start()
+    }
+
+    private fun animateCollapse(
+        view: View,
+        durationMs: Long = 180L,
+        collapseTopMargin: Boolean = false,
+        onEnd: (() -> Unit)? = null
+    ) {
+        (view.tag as? ValueAnimator)?.cancel()
+        val startHeight = view.height
+        if (startHeight <= 0 || view.visibility != View.VISIBLE) {
+            view.visibility = View.GONE
+            view.alpha = 0f
+            onEnd?.invoke()
+            return
+        }
+        val startAlpha = view.alpha
+        val startTopMargin = (view.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = fastOutSlowIn
+            addUpdateListener { anim ->
+                val f = anim.animatedFraction
+                val lp = view.layoutParams
+                lp.height = (startHeight * (1f - f)).roundToInt()
+                if (collapseTopMargin && lp is ViewGroup.MarginLayoutParams) {
+                    lp.topMargin = (startTopMargin * (1f - f)).roundToInt()
+                }
+                view.layoutParams = lp
+                view.alpha = (startAlpha * (1f - f * 1.25f)).coerceIn(0f, 1f)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) {
+                    view.tag = null
+                    if (!cancelled) {
+                        view.visibility = View.GONE
+                        val lp = view.layoutParams
+                        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                        if (collapseTopMargin && lp is ViewGroup.MarginLayoutParams) {
+                            lp.topMargin = startTopMargin
+                        }
+                        view.layoutParams = lp
+                        view.alpha = 1f
+                        onEnd?.invoke()
+                    }
+                }
+            })
+        }
+        view.tag = animator
+        animator.start()
     }
 
     private fun stepIconButton(
