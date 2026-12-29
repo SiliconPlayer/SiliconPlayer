@@ -67,6 +67,8 @@ internal object SettingsRoutesBuilder {
         fun onShowAboutEntity(entity: AboutEntity)
         fun onShowMessage(message: String)
         fun onRefresh()
+        fun onAudioPipelineChanged() {}
+        fun onPlaybackServiceSettingsChanged() {}
     }
 
     fun buildRoot(
@@ -197,6 +199,7 @@ internal object SettingsRoutesBuilder {
             checked = prefs.getBoolean(AppPreferenceKeys.RESPOND_HEADPHONE_MEDIA_BUTTONS, true),
             onCheckedChange = { c ->
                 prefs.edit().putBoolean(AppPreferenceKeys.RESPOND_HEADPHONE_MEDIA_BUTTONS, c).apply()
+                callbacks.onPlaybackServiceSettingsChanged()
                 callbacks.onRefresh()
             }
         )
@@ -207,6 +210,7 @@ internal object SettingsRoutesBuilder {
             checked = prefs.getBoolean(AppPreferenceKeys.PAUSE_ON_HEADPHONE_DISCONNECT, true),
             onCheckedChange = { c ->
                 prefs.edit().putBoolean(AppPreferenceKeys.PAUSE_ON_HEADPHONE_DISCONNECT, c).apply()
+                callbacks.onPlaybackServiceSettingsChanged()
                 callbacks.onRefresh()
             }
         )
@@ -247,6 +251,7 @@ internal object SettingsRoutesBuilder {
             checked = prefs.getBoolean(AppPreferenceKeys.AUDIO_OUTPUT_LIMITER_ENABLED, false),
             onCheckedChange = { c ->
                 prefs.edit().putBoolean(AppPreferenceKeys.AUDIO_OUTPUT_LIMITER_ENABLED, c).apply()
+                callbacks.onAudioPipelineChanged()
                 callbacks.onRefresh()
             }
         )
@@ -270,6 +275,7 @@ internal object SettingsRoutesBuilder {
                     selectedKey = clipperMode.storageValue
                 ) { picked ->
                     prefs.edit().putString(AppPreferenceKeys.AUDIO_LOOKAHEAD_CLIPPER_MODE, picked).apply()
+                    callbacks.onAudioPipelineChanged()
                     callbacks.onRefresh()
                 }
             }
@@ -302,14 +308,13 @@ internal object SettingsRoutesBuilder {
                     selectedKey = backendPref.storageValue
                 ) { picked ->
                     prefs.edit().putString(AppPreferenceKeys.AUDIO_BACKEND_PREFERENCE, picked).apply()
+                    callbacks.onAudioPipelineChanged()
                     callbacks.onRefresh()
                 }
             }
         )
 
-        val perfMode = AudioPerformanceMode.fromStorage(
-            prefs.getString(AppPreferenceKeys.AUDIO_PERFORMANCE_MODE, null)
-        )
+        val perfMode = com.flopster101.siliconplayer.ui.xml.shell.resolveAudioPerformanceMode(prefs, backendPref)
         rows += SettingsRowItem.Navigation(
             id = "audio_perf_mode",
             title = "${backendPref.label} performance mode",
@@ -326,15 +331,19 @@ internal object SettingsRoutesBuilder {
                     ),
                     selectedKey = perfMode.storageValue
                 ) { picked ->
-                    prefs.edit().putString(AppPreferenceKeys.AUDIO_PERFORMANCE_MODE, picked).apply()
+                    val editor = prefs.edit()
+                        .putString(AppPreferenceKeys.audioPerformanceModeForBackend(backendPref), picked)
+                    if (backendPref == AudioBackendPreference.AAudio || backendPref == AudioBackendPreference.Auto) {
+                        editor.putString(AppPreferenceKeys.AUDIO_PERFORMANCE_MODE, picked)
+                    }
+                    editor.apply()
+                    callbacks.onAudioPipelineChanged()
                     callbacks.onRefresh()
                 }
             }
         )
 
-        val bufferPreset = AudioBufferPreset.fromStorage(
-            prefs.getString(AppPreferenceKeys.AUDIO_BUFFER_PRESET, null)
-        )
+        val bufferPreset = com.flopster101.siliconplayer.ui.xml.shell.resolveAudioBufferPreset(prefs, backendPref)
         rows += SettingsRowItem.Navigation(
             id = "audio_buffer_preset",
             title = "${backendPref.label} buffer preset",
@@ -347,7 +356,13 @@ internal object SettingsRoutesBuilder {
                     options = AudioBufferPreset.entries.map { it.storageValue to it.label },
                     selectedKey = bufferPreset.storageValue
                 ) { picked ->
-                    prefs.edit().putString(AppPreferenceKeys.AUDIO_BUFFER_PRESET, picked).apply()
+                    val editor = prefs.edit()
+                        .putString(AppPreferenceKeys.audioBufferPresetForBackend(backendPref), picked)
+                    if (backendPref == AudioBackendPreference.AAudio || backendPref == AudioBackendPreference.Auto) {
+                        editor.putString(AppPreferenceKeys.AUDIO_BUFFER_PRESET, picked)
+                    }
+                    editor.apply()
+                    callbacks.onAudioPipelineChanged()
                     callbacks.onRefresh()
                 }
             }
@@ -372,6 +387,7 @@ internal object SettingsRoutesBuilder {
                     selectedKey = resampler.storageValue
                 ) { picked ->
                     prefs.edit().putString(AppPreferenceKeys.AUDIO_RESAMPLER_PREFERENCE, picked).apply()
+                    callbacks.onAudioPipelineChanged()
                     callbacks.onRefresh()
                 }
             }
@@ -384,6 +400,7 @@ internal object SettingsRoutesBuilder {
             checked = prefs.getBoolean(AppPreferenceKeys.AUDIO_ALLOW_BACKEND_FALLBACK, true),
             onCheckedChange = { c ->
                 prefs.edit().putBoolean(AppPreferenceKeys.AUDIO_ALLOW_BACKEND_FALLBACK, c).apply()
+                callbacks.onAudioPipelineChanged()
                 callbacks.onRefresh()
             }
         )
@@ -408,6 +425,7 @@ internal object SettingsRoutesBuilder {
                     selectedKey = multiChannel.storageValue
                 ) { picked ->
                     prefs.edit().putString(AppPreferenceKeys.AUDIO_MULTI_CHANNEL_OUTPUT_MODE, picked).apply()
+                    callbacks.onAudioPipelineChanged()
                     callbacks.onRefresh()
                 }
             }

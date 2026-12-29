@@ -602,6 +602,14 @@ class SettingsHostXmlFragment : Fragment() {
         override fun onRefresh() {
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         }
+
+        override fun onAudioPipelineChanged() {
+            com.flopster101.siliconplayer.ui.xml.shell.applyAudioPipelineSettingsToNative(prefs)
+        }
+
+        override fun onPlaybackServiceSettingsChanged() {
+            context?.let { com.flopster101.siliconplayer.PlaybackService.refreshSettings(it) }
+        }
     }
 
     override fun onCreateView(
