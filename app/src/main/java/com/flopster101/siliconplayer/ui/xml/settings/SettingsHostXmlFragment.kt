@@ -69,6 +69,8 @@ import java.io.File
 import java.util.Collections
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -82,7 +84,6 @@ class SettingsHostXmlFragment : Fragment() {
         fun onExportSettingsRequested() {}
         fun onImportSettingsRequested() {}
         fun onResetSettingsRequested() {}
-        fun onTriggerLibraryScan() {}
         fun onImportProjectMPack() {}
     }
 
@@ -444,7 +445,7 @@ class SettingsHostXmlFragment : Fragment() {
         }
 
         override fun onTriggerLibraryScan() {
-            hostBridge?.onTriggerLibraryScan()
+            context?.let(LibraryRepository::requestScan)
         }
 
         override fun onOpenDirectoryPicker(title: String, onPicked: (String) -> Unit) {
@@ -592,7 +593,18 @@ class SettingsHostXmlFragment : Fragment() {
 
         applyBottomPadding()
         renderCurrentRoute(restoreScroll = false, animateDirection = 0)
-        refreshLibraryState()
+        viewLifecycleOwner.lifecycleScope.launch {
+            LibraryRepository.scanState
+                .map { it.isScanning to it.lastSyncedAtMs }
+                .distinctUntilChanged()
+                .collect { (isScanning, _) ->
+                    libraryState = libraryState.copy(isScanning = isScanning)
+                    if (isLibraryRoute()) {
+                        renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                    }
+                    if (!isScanning) refreshLibraryState()
+                }
+        }
     }
 
     override fun onDestroyView() {
@@ -636,6 +648,11 @@ class SettingsHostXmlFragment : Fragment() {
         if (_binding != null) applyBottomPadding()
     }
 
+    private fun isLibraryRoute(): Boolean {
+        val route = backStack.lastOrNull()?.route
+        return route == SettingsRoute.Library || route == SettingsRoute.LibraryScanner
+    }
+
     private fun refreshLibraryState() {
         val ctx = context ?: return
         viewLifecycleOwner.lifecycleScope.launch {
@@ -649,16 +666,14 @@ class SettingsHostXmlFragment : Fragment() {
                 SettingsRoutesBuilder.LibraryState(
                     sources = sources.ifEmpty { libraryState.sources },
                     deduplicateSources = dedup,
-                    isScanning = LibraryRepository.scanState.value.isScanning,
                     scanRoots = roots,
                     autoScanEnabled = autoScan,
                     scannerExtensions = exts
                 )
             }
             if (!isAdded || _binding == null) return@launch
-            libraryState = loaded
-            val cur = backStack.lastOrNull()?.route
-            if (cur == SettingsRoute.Library || cur == SettingsRoute.LibraryScanner) {
+            libraryState = loaded.copy(isScanning = LibraryRepository.scanState.value.isScanning)
+            if (isLibraryRoute()) {
                 renderCurrentRoute(restoreScroll = false, animateDirection = 0)
             }
         }
