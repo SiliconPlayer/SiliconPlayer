@@ -162,6 +162,7 @@ import com.flopster101.siliconplayer.SettingsRoute
 import com.flopster101.siliconplayer.VisualizationFullscreenMode
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.isVisualizationModeSelectable
+import com.flopster101.siliconplayer.playlistContainsTrack
 import com.flopster101.siliconplayer.parseEnabledVisualizationModes
 import com.flopster101.siliconplayer.selectableVisualizationModes
 import com.flopster101.siliconplayer.ui.screens.FullscreenTickerPrefs
@@ -1771,6 +1772,19 @@ class MainXmlShellHost(
     }
 
     private fun showAddToPlaylistDialog(entry: PlaylistTrackEntry) {
+        showPlaylistEntriesDialog(
+            entries = listOf(entry),
+            dialogTitle = "Add to playlist",
+            initialNewPlaylistTitle = null
+        )
+    }
+
+    private fun showPlaylistEntriesDialog(
+        entries: List<PlaylistTrackEntry>,
+        dialogTitle: String,
+        initialNewPlaylistTitle: String?
+    ) {
+        if (entries.isEmpty()) return
         val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val initialState = readPlaylistLibraryState(prefs)
         var sheetHandle: AddToPlaylistSheetHandle? = null
@@ -1792,15 +1806,22 @@ class MainXmlShellHost(
             context = activity,
             playlists = initialState.playlists,
             favorites = initialState.favorites,
-            pendingSources = setOf(entry.source),
+            pendingSources = entries.mapTo(linkedSetOf()) { it.source },
+            dialogTitle = dialogTitle,
+            initialNewPlaylistTitle = initialNewPlaylistTitle,
             onConfirm = { playlistId, newTitle ->
                 val latest = readPlaylistLibraryState(prefs)
                 when {
                     playlistId == FAVORITES_PLAYLIST_ID -> {
-                        val updated = upsertFavoriteTrack(latest, entry)
+                        var updated = latest
+                        entries.forEach { entry ->
+                            updated = upsertFavoriteTrack(updated, entry)
+                        }
                         commitState(updated)
-                        if (activeTrackSourceId?.let { samePath(it, entry.source) } == true ||
-                            activeTrackPath?.let { samePath(it, entry.source) } == true
+                        if (entries.any { entry ->
+                                activeTrackSourceId?.let { samePath(it, entry.source) } == true ||
+                                    activeTrackPath?.let { samePath(it, entry.source) } == true
+                            }
                         ) {
                             activeTrackIsFavorited = true
                             pushPlaybackUiState(lastKnownPlaying)
@@ -1809,14 +1830,14 @@ class MainXmlShellHost(
                     }
                     playlistId != null -> {
                         val targetTitle = latest.playlists.firstOrNull { it.id == playlistId }?.title ?: "playlist"
-                        val updated = appendStoredPlaylistEntries(latest, playlistId, listOf(entry))
+                        val updated = appendStoredPlaylistEntries(latest, playlistId, entries)
                         commitState(updated)
                         Toast.makeText(activity, "Added to $targetTitle", Toast.LENGTH_SHORT).show()
                     }
                     else -> {
                         val created = StoredPlaylist(
                             title = newTitle,
-                            entries = listOf(entry),
+                            entries = entries,
                             updatedAtMs = System.currentTimeMillis()
                         )
                         val updated = latest.copy(playlists = latest.playlists + created)
@@ -1826,6 +1847,7 @@ class MainXmlShellHost(
                 }
             },
             onRemoveFromPlaylist = { playlistId ->
+                val entry = entries.firstOrNull() ?: return@showAddToPlaylistSheet
                 val latest = readPlaylistLibraryState(prefs)
                 if (playlistId == FAVORITES_PLAYLIST_ID) {
                     val matchId = latest.favorites.firstOrNull {
@@ -4461,12 +4483,19 @@ class MainXmlShellHost(
                 }
                 playQueueEntry(entry)
             },
+            onSaveAsPlaylist = {
+                showPlaylistEntriesDialog(
+                    entries = playlist.entries,
+                    dialogTitle = "Save playlist",
+                    initialNewPlaylistTitle = playlist.title
+                )
+            },
             onEntryAddTrackToPlaylist = { entry -> showAddToPlaylistDialog(entry) },
             onEntryToggleFavorite = { entry ->
                 toggleFavoriteSource(entry.source, entry.title, entry.artist)
             },
             isEntryFavorite = { entry ->
-                readPlaylistLibraryState(prefs).favorites.any { samePath(it.source, entry.source) }
+                playlistContainsTrack(readPlaylistLibraryState(prefs).favorites, entry.source, entry.subtuneIndex)
             }
         )
     }

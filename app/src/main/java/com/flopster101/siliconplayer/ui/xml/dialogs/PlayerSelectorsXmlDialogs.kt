@@ -223,7 +223,7 @@ internal object PlayerSelectorsXmlDialogs {
 
         val headerCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(palette.dp(24), palette.dp(24), palette.dp(24), palette.dp(16))
+            setPadding(palette.dp(24), palette.dp(20), palette.dp(24), palette.dp(14))
         }
         headerCol.addView(TextView(context).apply {
             text = resolvedPrimaryTitle
@@ -231,21 +231,23 @@ internal object PlayerSelectorsXmlDialogs {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
             setTextColor(palette.onSurface)
             SiliconTypeface.applyWeight(this, 400, "headline-small", 400)
+            includeFontPadding = false
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.MARQUEE
             marqueeRepeatLimit = -1
             isSelected = true
-            isHorizontalFadingEdgeEnabled = true
+            isHorizontalFadingEdgeEnabled = false
         })
         if (resolvedSecondaryTitle != null) {
             headerCol.addView(TextView(context).apply {
                 text = resolvedSecondaryTitle
                 TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
                 setTextColor(palette.onSurfaceVariant)
+                includeFontPadding = false
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = palette.dp(8) }
+                ).apply { topMargin = palette.dp(6) }
             })
         }
         root.addView(headerCol)
@@ -312,7 +314,7 @@ internal object PlayerSelectorsXmlDialogs {
                     gravity = Gravity.CENTER_VERTICAL
                     isClickable = true
                     isFocusable = true
-                    background = xmlRippleDrawable(palette.rippleColor, rowBgColor, palette.dpf(16f))
+                    background = xmlRippleDrawable(palette.rippleColor, rowBgColor, palette.dpf(24f))
                     setPadding(palette.dp(8), palette.dp(10), palette.dp(8), palette.dp(10))
                     setOnClickListener {
                         dialog.dismiss()
@@ -321,7 +323,7 @@ internal object PlayerSelectorsXmlDialogs {
                 }
 
                 val chipCard = MaterialCardView(context).apply {
-                    radius = palette.dpf(16f)
+                    radius = palette.dpf(23f)
                     cardElevation = 0f
                     strokeWidth = 0
                     setCardBackgroundColor(
@@ -441,7 +443,12 @@ internal object PlayerSelectorsXmlDialogs {
                                     )
                                 }
                             }
-                            SiliconPopupMenu.show(anchor, menuItems)
+                            SiliconPopupMenu.show(
+                                anchor = anchor,
+                                entries = menuItems,
+                                minWidthDp = 112,
+                                materialDropdownStyle = true
+                            )
                         }
                     }
                     row.addView(moreBtn)
@@ -495,7 +502,7 @@ internal object PlayerSelectorsXmlDialogs {
         val footer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(palette.dp(24), palette.dp(20), palette.dp(24), palette.dp(20))
+            setPadding(palette.dp(24), palette.dp(16), palette.dp(24), palette.dp(20))
         }
         if (onSaveAsPlaylist != null) {
             val tonalCtx = ContextThemeWrapper(context, com.google.android.material.R.style.Widget_Material3_Button_TonalButton)
@@ -518,6 +525,10 @@ internal object PlayerSelectorsXmlDialogs {
                 setPadding(palette.dp(12), 0, palette.dp(12), 0)
                 stateListAnimator = null
                 elevation = 0f
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    palette.dp(40)
+                )
                 setOnClickListener {
                     dialog.dismiss()
                     onSaveAsPlaylist()
@@ -544,7 +555,7 @@ internal object PlayerSelectorsXmlDialogs {
             elevation = 0f
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                palette.dp(40)
             ).apply {
                 if (onSaveAsPlaylist != null) marginStart = palette.dp(8)
             }

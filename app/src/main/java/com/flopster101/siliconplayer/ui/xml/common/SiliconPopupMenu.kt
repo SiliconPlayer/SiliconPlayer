@@ -19,10 +19,6 @@ import androidx.core.widget.ImageViewCompat
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 
-/**
- * Rounded MD3 popup menu with leading vector icons, section labels, dividers,
- * automatic vertical flip above anchor when near screen bottom, and scroll clamping.
- */
 object SiliconPopupMenu {
 
     sealed class Entry {
@@ -40,7 +36,12 @@ object SiliconPopupMenu {
         ) : Entry()
     }
 
-    fun show(anchor: View, entries: List<Entry>, minWidthDp: Int = 216): PopupWindow {
+    fun show(
+        anchor: View,
+        entries: List<Entry>,
+        minWidthDp: Int = 216,
+        materialDropdownStyle: Boolean = false
+    ): PopupWindow {
         val context = anchor.context
         val density = context.resources.displayMetrics.density
         val surfaceContainer = MaterialColors.getColor(
@@ -71,15 +72,16 @@ object SiliconPopupMenu {
         val card = MaterialCardView(context).apply {
             setCardBackgroundColor(surfaceContainer)
             radius = 16f * density
-            cardElevation = 6f * density
+            cardElevation = (if (materialDropdownStyle) 3f else 6f) * density
             strokeWidth = 0
-            useCompatPadding = true
+            useCompatPadding = !materialDropdownStyle
         }
 
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             minimumWidth = (minWidthDp * density).toInt()
-            setPadding(0, dp(6, density), 0, dp(6, density))
+            val vPad = dp(if (materialDropdownStyle) 8 else 6, density)
+            setPadding(0, vPad, 0, vPad)
         }
 
         val scrollView = ScrollView(context).apply {
@@ -103,7 +105,7 @@ object SiliconPopupMenu {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             isOutsideTouchable = true
             isClippingEnabled = true
-            elevation = 8f * density
+            elevation = (if (materialDropdownStyle) 3f else 8f) * density
         }
 
         entries.forEach { entry ->
@@ -139,8 +141,10 @@ object SiliconPopupMenu {
                     val row = LinearLayout(context).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        minimumHeight = dp(46, density)
-                        setPadding(dp(16, density), dp(9, density), dp(16, density), dp(9, density))
+                        minimumHeight = dp(if (materialDropdownStyle) 48 else 46, density)
+                        val hPad = dp(if (materialDropdownStyle) 12 else 16, density)
+                        val rVPad = dp(if (materialDropdownStyle) 0 else 9, density)
+                        setPadding(hPad, rVPad, hPad, rVPad)
                         background = resolveSelectableItemBackground(context)
                         isClickable = entry.enabled
                         isFocusable = entry.enabled
@@ -163,7 +167,7 @@ object SiliconPopupMenu {
                     if (entry.iconRes != null) {
                         val iv = ImageView(context).apply {
                             layoutParams = LinearLayout.LayoutParams(dp(20, density), dp(20, density)).apply {
-                                marginEnd = dp(14, density)
+                                marginEnd = dp(if (materialDropdownStyle) 12 else 14, density)
                             }
                             setImageResource(entry.iconRes)
                             ImageViewCompat.setImageTintList(this, ColorStateList.valueOf(iconColor))
@@ -180,8 +184,20 @@ object SiliconPopupMenu {
                     }
                     val titleView = TextView(context).apply {
                         text = entry.label
-                        setTextAppearance(resolveAttr(context, com.google.android.material.R.attr.textAppearanceBodyLarge))
+                        setTextAppearance(
+                            resolveAttr(
+                                context,
+                                if (materialDropdownStyle) {
+                                    com.google.android.material.R.attr.textAppearanceLabelLarge
+                                } else {
+                                    com.google.android.material.R.attr.textAppearanceBodyLarge
+                                }
+                            )
+                        )
                         setTextColor(contentColor)
+                        if (materialDropdownStyle) {
+                            SiliconTypeface.applyWeight(this, 500)
+                        }
                         maxLines = 1
                         ellipsize = android.text.TextUtils.TruncateAt.END
                     }
@@ -245,7 +261,8 @@ object SiliconPopupMenu {
         val popupHeight = desiredHeight.coerceAtMost(availableHeight)
 
         val maxX = (visibleFrame.right - desiredWidth - marginPx).coerceAtLeast(visibleFrame.left + marginPx)
-        val x = anchorLoc[0].coerceIn(visibleFrame.left + marginPx, maxX)
+        val desiredX = if (materialDropdownStyle) anchorLoc[0] + anchor.width - desiredWidth else anchorLoc[0]
+        val x = desiredX.coerceIn(visibleFrame.left + marginPx, maxX)
         val y = if (flipUp) {
             (anchorLoc[1] - popupHeight - dp(2, density)).coerceAtLeast(visibleFrame.top + marginPx)
         } else {
@@ -256,8 +273,8 @@ object SiliconPopupMenu {
         popup.width = desiredWidth
         popup.height = popupHeight
 
-        // Scale from the anchor edge so the menu visibly grows out of the
-        // button instead of expanding around its own center.
+        val rootLoc = IntArray(2)
+        anchor.rootView.getLocationOnScreen(rootLoc)
         val anchorCenterX = anchorLoc[0] + anchor.width / 2f
         card.pivotX = (anchorCenterX - x).coerceIn(0f, desiredWidth.toFloat())
         card.pivotY = if (flipUp) popupHeight.toFloat() else 0f
@@ -266,7 +283,12 @@ object SiliconPopupMenu {
         card.scaleX = 0.82f
         card.scaleY = 0.82f
         card.translationY = startOffset
-        popup.showAtLocation(anchor.rootView, Gravity.NO_GRAVITY, x, y)
+        popup.showAtLocation(
+            anchor.rootView,
+            Gravity.NO_GRAVITY,
+            x - rootLoc[0],
+            y - rootLoc[1]
+        )
         card.animate()
             .alpha(1f)
             .scaleX(1f)
