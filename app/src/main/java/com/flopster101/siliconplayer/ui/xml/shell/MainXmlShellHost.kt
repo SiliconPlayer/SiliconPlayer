@@ -1132,7 +1132,7 @@ class MainXmlShellHost(
                     }
                 }
                 MainView.Network -> (fm.findFragmentByTag(tagFor(MainView.Network)) as? NetworkBrowserXmlFragment)?.refreshNodes()
-                MainView.Playlists -> (fm.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshData()
+                MainView.Playlists -> libraryFragment()?.onLibraryOpened()
                 MainView.Settings -> Unit
             }
             updateChildBottomInsets()

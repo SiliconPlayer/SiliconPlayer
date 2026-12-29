@@ -665,6 +665,14 @@ internal class LibraryXmlFragment : Fragment() {
             .start()
     }
 
+    fun onLibraryOpened() {
+        val ctx = context ?: return
+        refreshData()
+        viewLifecycleOwner.lifecycleScope.launch {
+            LibraryRepository.maybeStartAutoScan(ctx)
+        }
+    }
+
     fun refreshData() {
         val ctx = context ?: return
         refreshJob?.cancel()
