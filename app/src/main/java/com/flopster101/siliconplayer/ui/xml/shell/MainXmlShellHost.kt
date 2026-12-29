@@ -185,6 +185,7 @@ import com.flopster101.siliconplayer.platform.AndroidAppPreferences
 import com.flopster101.siliconplayer.readPluginVolumeForDecoder
 import com.flopster101.siliconplayer.writePluginVolumeForDecoder
 import com.flopster101.siliconplayer.audio.EffectChainScopeTarget
+import com.flopster101.siliconplayer.audio.activeDialogPreviewChainProvider
 import com.flopster101.siliconplayer.audio.applyEffectChainToNative
 import com.flopster101.siliconplayer.audio.applySpatializerConfigToNative
 import com.flopster101.siliconplayer.audio.queryEffectDescriptors
@@ -4065,12 +4066,31 @@ class MainXmlShellHost(
             }.getOrDefault(false),
             spatializerConfig = spatializerConfig
         )
+        var previewSession = session
+        activeDialogPreviewChainProvider = {
+            resolveEffectiveEffectChain(
+                global = previewSession.globalChain,
+                core = if (previewSession.hasActiveCore) previewSession.coreChain else null,
+                playlist = if (previewSession.hasActivePlaylist) previewSession.playlistChain else null,
+                song = if (previewSession.hasActiveSong) previewSession.songChain else null,
+                bypassAll = previewSession.bypassAllEffects
+            )
+        }
         AudioEffectsXmlDialog.show(
             context = activity,
             initial = session,
-            onPreviewChanged = { temp -> applyAudioEffectsSessionToNative(temp) },
-            onConfirm = { temp -> persistAudioEffectsSession(temp) },
-            onCancel = { applyAudioEffectsForCurrentTrack() }
+            onPreviewChanged = { temp ->
+                previewSession = temp
+                applyAudioEffectsSessionToNative(temp)
+            },
+            onConfirm = { temp ->
+                activeDialogPreviewChainProvider = null
+                persistAudioEffectsSession(temp)
+            },
+            onCancel = {
+                activeDialogPreviewChainProvider = null
+                applyAudioEffectsForCurrentTrack()
+            }
         )
     }
 

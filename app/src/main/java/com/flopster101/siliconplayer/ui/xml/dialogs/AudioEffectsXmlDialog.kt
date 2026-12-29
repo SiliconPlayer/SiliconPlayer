@@ -1,22 +1,34 @@
 package com.flopster101.siliconplayer.ui.xml.dialogs
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.PopupMenu
+import androidx.core.graphics.ColorUtils
+import androidx.core.widget.TextViewCompat
 import com.flopster101.siliconplayer.AboutCatalog
+import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.audio.EffectChain
 import com.flopster101.siliconplayer.audio.EffectChainScopeTarget
 import com.flopster101.siliconplayer.audio.EffectDescriptor
@@ -29,12 +41,18 @@ import com.flopster101.siliconplayer.audio.SpatializerBackend
 import com.flopster101.siliconplayer.audio.SpatializerConfig
 import com.flopster101.siliconplayer.audio.createDefaultEffectNode
 import com.flopster101.siliconplayer.audio.findEffectDescriptor
+import com.flopster101.siliconplayer.audio.resolveInitialDialogScope
+import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.slider.Slider
+import com.google.android.material.shape.CornerFamily
+import com.google.android.material.shape.ShapeAppearanceModel
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -125,12 +143,26 @@ private class Controller(
     private val onCancel: () -> Unit
 ) {
     private val density = context.resources.displayMetrics.density
-    private fun dp(v: Int): Int = (v * density).toInt()
+    private fun dp(v: Int): Int = (v * density).roundToInt()
     private fun dpf(v: Float): Float = v * density
 
+    private val radiusInner = dpf(4f)
+    private val radiusSmall = dpf(8f)
+    private val radiusCompact = dpf(10f)
+    private val radiusControlCompact = dpf(12f)
+    private val radiusControl = dpf(14f)
+    private val radiusCard = dpf(16f)
+    private val radiusPanel = dpf(20f)
+    private val radiusSheet = dpf(28f)
+
     private val primary = appColor(androidx.appcompat.R.attr.colorPrimary)
+    private val onPrimary = matColor(com.google.android.material.R.attr.colorOnPrimary, Color.BLACK)
     private val onSurface = matColor(com.google.android.material.R.attr.colorOnSurface, Color.WHITE)
     private val onSurfaceVariant = matColor(com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
+    private val surfaceContainer = matColorOr(
+        com.google.android.material.R.attr.colorSurfaceContainer,
+        com.google.android.material.R.attr.colorSurface
+    )
     private val surfaceContainerLow = matColorOr(
         com.google.android.material.R.attr.colorSurfaceContainerLow,
         com.google.android.material.R.attr.colorSurfaceVariant
@@ -147,11 +179,26 @@ private class Controller(
     private val onSecondaryContainer = matColor(com.google.android.material.R.attr.colorOnSecondaryContainer, Color.WHITE)
     private val tertiaryContainer = matColor(com.google.android.material.R.attr.colorTertiaryContainer, Color.DKGRAY)
     private val onTertiaryContainer = matColor(com.google.android.material.R.attr.colorOnTertiaryContainer, Color.WHITE)
+    private val outline = matColor(com.google.android.material.R.attr.colorOutline, Color.GRAY)
     private val outlineVariant = matColor(com.google.android.material.R.attr.colorOutlineVariant, Color.DKGRAY)
     private val errorColor = appColor(androidx.appcompat.R.attr.colorError)
+    private val rippleColor = resolveRippleColor()
+
+    private val tonalContext = ContextThemeWrapper(
+        context,
+        com.google.android.material.R.style.Widget_Material3_Button_TonalButton
+    )
+    private val textButtonContext = ContextThemeWrapper(
+        context,
+        com.google.android.material.R.style.Widget_Material3_Button_TextButton
+    )
+    private val outlinedButtonContext = ContextThemeWrapper(
+        context,
+        com.google.android.material.R.style.Widget_Material3_Button_OutlinedButton
+    )
 
     private var temp: AudioEffectsXmlSession = initial
-    private var selectedScope: EffectChainScopeTarget = initial.selectedScope
+    private var selectedScope: EffectChainScopeTarget
     private val customSavedChains = HashMap<EffectChainScopeTarget, EffectChain>()
     private val selectedPresetIds = HashMap<EffectChainScopeTarget, String>()
     private val expandedNodeUids = HashSet<Long>()
@@ -159,11 +206,15 @@ private class Controller(
     private var masterAnchorExpanded = false
     private var showAddEffectMenu = false
 
-    private lateinit var scroll: ScrollView
+    private lateinit var scroll: MaxHeightScrollView
     private lateinit var content: LinearLayout
     private lateinit var dialog: AlertDialog
     private var confirmed = false
     private var dismissed = false
+    private var menuAnchor: View? = null
+    private var presetDropdownLabelView: TextView? = null
+    private var deletePresetButtonView: FrameLayout? = null
+    private var deletePresetIconView: ImageView? = null
 
     init {
         customSavedChains[EffectChainScopeTarget.Global] = initial.globalChain
@@ -174,25 +225,16 @@ private class Controller(
         selectedPresetIds[EffectChainScopeTarget.Core] = inferPresetId(initial.coreChain)
         selectedPresetIds[EffectChainScopeTarget.Playlist] = inferPresetId(initial.playlistChain)
         selectedPresetIds[EffectChainScopeTarget.Song] = inferPresetId(initial.songChain)
-        selectedScope = resolveInitialScope()
-    }
-
-    private fun resolveInitialScope(): EffectChainScopeTarget {
-        val saved = initial.selectedScope
-        return when {
-            initial.hasActiveSong && initial.songChain != null -> EffectChainScopeTarget.Song
-            initial.hasActivePlaylist && initial.playlistChain != null -> EffectChainScopeTarget.Playlist
-            initial.hasActiveCore && initial.coreChain != null -> EffectChainScopeTarget.Core
-            isScopeAvailable(saved) -> saved
-            else -> EffectChainScopeTarget.Global
-        }
-    }
-
-    private fun isScopeAvailable(target: EffectChainScopeTarget): Boolean = when (target) {
-        EffectChainScopeTarget.Global -> true
-        EffectChainScopeTarget.Core -> temp.hasActiveCore
-        EffectChainScopeTarget.Playlist -> temp.hasActivePlaylist
-        EffectChainScopeTarget.Song -> temp.hasActiveSong
+        selectedScope = resolveInitialDialogScope(
+            savedScope = initial.selectedScope,
+            hasActiveCore = initial.hasActiveCore,
+            hasActivePlaylist = initial.hasActivePlaylist,
+            hasActiveSong = initial.hasActiveSong,
+            coreChain = initial.coreChain,
+            playlistChain = initial.playlistChain,
+            songChain = initial.songChain
+        )
+        temp = temp.copy(selectedScope = selectedScope)
     }
 
     private fun inferPresetId(chain: EffectChain?): String {
@@ -265,64 +307,183 @@ private class Controller(
         rebuild()
     }
 
-    private fun commitLightThenRebuild() {
+    private fun mutateCurrentChainNoRebuild(next: EffectChain) {
+        customSavedChains[selectedScope] = next
+        selectedPresetIds[selectedScope] = if (next == EffectChain.Empty) PRESET_EMPTY_ID else PRESET_CUSTOM_ID
+        commitScopeChain(next)
+        presetDropdownLabelView?.text = currentPresetLabel()
+        updateDeletePresetButtonState()
         applyTemp(temp)
-        rebuild()
+    }
+
+    private fun updateDeletePresetButtonState() {
+        val btn = deletePresetButtonView ?: return
+        val icon = deletePresetIconView ?: return
+        val deleteEnabled = canDeleteCurrentPreset()
+        btn.isEnabled = deleteEnabled
+        btn.isClickable = deleteEnabled
+        btn.isFocusable = deleteEnabled
+        btn.background = if (deleteEnabled) {
+            rippleDrawable(surfaceContainerLow, radiusControl)
+        } else {
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radiusControl
+                setColor(surfaceContainerLow)
+            }
+        }
+        if (deleteEnabled) {
+            btn.setOnClickListener { onDeletePresetClicked() }
+        } else {
+            btn.setOnClickListener(null)
+        }
+        val deleteTint = if (deleteEnabled) errorColor else ColorUtils.setAlphaComponent(onSurfaceVariant, 89)
+        icon.setTintCompat(deleteTint)
+    }
+
+    private fun ImageView.setTintCompat(color: Int) {
+        imageTintList = ColorStateList.valueOf(color)
+    }
+
+    private fun inputSubtitleText(chain: EffectChain): String {
+        val gain = when (selectedScope) {
+            EffectChainScopeTarget.Core -> temp.pluginVolumeDb
+            EffectChainScopeTarget.Song -> temp.songVolumeDb
+            else -> chain.input.gainDb
+        }
+        return buildString {
+            append("Dry signal • ")
+            append(if (chain.input.mono) "Mono downmix" else "Stereo")
+            append(" • ")
+            append(formatDbLabel(gain))
+        }
+    }
+
+    private fun masterSubtitleText(chain: EffectChain): String {
+        val gain = if (selectedScope == EffectChainScopeTarget.Global) {
+            temp.masterVolumeDb
+        } else {
+            chain.master.gainDb
+        }
+        return buildString {
+            append("Final output • ")
+            append(if (chain.master.mono) "Mono downmix" else "Stereo")
+            append(" • ")
+            append(formatDbLabel(gain))
+        }
     }
 
     fun open(): AlertDialog {
+        val dialogRoot = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radiusSheet
+                setColor(surfaceContainer)
+            }
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(6))
+        }
+        val titleView = TextView(context).apply {
+            text = "Audio effects"
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(onSurface)
+            SiliconTypeface.applyWeight(this, 700, "title-large", 500)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headerRow.addView(titleView)
+        headerRow.addView(buildResetHeaderButton { confirmResetScope() })
+        dialogRoot.addView(headerRow)
+
         scroll = MaxHeightScrollView(context).apply {
             maxHeightPx = scrollMaxHeightPx(context)
             isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
         }
         content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(16))
+            setPadding(dp(20), dp(8), dp(20), dp(8))
         }
         scroll.addView(
             content,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
-        rebuild()
+        dialogRoot.addView(
+            scroll,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
 
-        val titleRow = LinearLayout(context).apply {
+        val footerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(20), dp(12), dp(4))
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(18))
         }
-        titleRow.addView(TextView(context).apply {
-            text = "Audio effects"
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
-            setTextColor(onSurface)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val btnReset = MaterialButton(
-            context, null, com.google.android.material.R.style.Widget_Material3_Button_TextButton
-        ).apply {
-            text = "Reset"
+        val btnCancel = MaterialButton(textButtonContext).apply {
+            text = "Cancel"
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+            SiliconTypeface.applyWeight(this, 500)
+            setTextColor(primary)
+            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+            rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(primary, 31))
+            cornerRadius = dp(12)
             insetTop = 0
             insetBottom = 0
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            setPadding(dp(12), 0, dp(12), 0)
+            stateListAnimator = null
+            elevation = 0f
+            setOnClickListener { dialog.cancel() }
         }
-        titleRow.addView(btnReset)
-
-        dialog = MaterialAlertDialogBuilder(context)
-            .setCustomTitle(titleRow)
-            .setView(scroll)
-            .setPositiveButton("Done", null)
-            .setNegativeButton("Cancel", null)
-            .create()
-
-        btnReset.setOnClickListener { confirmResetScope() }
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val btnDone = MaterialButton(tonalContext).apply {
+            text = "Done"
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+            SiliconTypeface.applyWeight(this, 500)
+            setTextColor(onSecondaryContainer)
+            backgroundTintList = ColorStateList.valueOf(secondaryContainer)
+            setIconResource(R.drawable.ic_check)
+            iconSize = dp(18)
+            iconPadding = dp(8)
+            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+            iconTint = ColorStateList.valueOf(onSecondaryContainer)
+            cornerRadius = dp(12)
+            insetTop = 0
+            insetBottom = 0
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            setPadding(dp(20), 0, dp(24), 0)
+            stateListAnimator = null
+            elevation = 0f
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) }
+            setOnClickListener {
                 confirmed = true
-                onConfirm(temp)
+                onConfirm(temp.copy(selectedScope = selectedScope))
                 dialog.dismiss()
             }
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                dialog.cancel()
-            }
         }
+        footerRow.addView(btnCancel)
+        footerRow.addView(btnDone)
+        dialogRoot.addView(footerRow)
+
+        rebuild()
+
+        dialog = MaterialAlertDialogBuilder(context)
+            .setView(dialogRoot)
+            .create()
+
         dialog.setOnDismissListener {
             if (dismissed) return@setOnDismissListener
             dismissed = true
@@ -335,7 +496,39 @@ private class Controller(
             }
         }
         dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            val widthPx = computeAdaptiveDialogWidthPx(context)
+            setLayout(widthPx, WindowManager.LayoutParams.WRAP_CONTENT)
+        }
         return dialog
+    }
+
+    private fun buildResetHeaderButton(onClick: () -> Unit): View {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = rippleDrawable(Color.TRANSPARENT, radiusSmall)
+            setOnClickListener { onClick() }
+        }
+        row.addView(ImageView(context).apply {
+            setImageResource(R.drawable.ic_refresh)
+            setTintCompat(onSurface)
+            layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(4) }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        row.addView(TextView(context).apply {
+            text = "Reset"
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(onSurface)
+            SiliconTypeface.applyWeight(this, 500)
+        })
+        return row
     }
 
     private fun rebuild() {
@@ -351,16 +544,23 @@ private class Controller(
 
     private fun buildInto(root: LinearLayout) {
         root.addView(buildScopeRow())
-        root.addView(spacer(dp(10)))
-        root.addView(buildPresetRow())
-
         root.addView(spacer(dp(8)))
-        root.addView(buildSwitchRow("Bypass all effects", temp.bypassAllEffects, true) { checked ->
+        root.addView(buildPresetRow())
+        root.addView(spacer(dp(12)))
+
+        val isGlobal = selectedScope == EffectChainScopeTarget.Global
+        root.addView(buildSwitchCard(
+            title = "Bypass all effects",
+            checked = temp.bypassAllEffects,
+            enabled = true,
+            isFirst = true,
+            isLast = isGlobal
+        ) { checked ->
             temp = temp.copy(bypassAllEffects = checked)
             applyTemp(temp)
             rebuild()
         })
-        if (selectedScope != EffectChainScopeTarget.Global) {
+        if (!isGlobal) {
             val overrideLabel = when (selectedScope) {
                 EffectChainScopeTarget.Core -> "Use custom chain for this core"
                 EffectChainScopeTarget.Playlist -> "Use custom chain for this playlist"
@@ -368,7 +568,14 @@ private class Controller(
                 else -> ""
             }
             val overridden = scopeChainOrNull(selectedScope) != null
-            root.addView(buildSwitchRow(overrideLabel, overridden, true) { enabled ->
+            root.addView(spacer(dp(2)))
+            root.addView(buildSwitchCard(
+                title = overrideLabel,
+                checked = overridden,
+                enabled = true,
+                isFirst = false,
+                isLast = true
+            ) { enabled ->
                 val custom = customSavedChains[selectedScope] ?: EffectChain.Empty
                 commitScopeChain(if (enabled) custom.withFreshNodeUids() else null)
                 selectedPresetIds[selectedScope] = if (enabled) {
@@ -393,21 +600,15 @@ private class Controller(
     private fun buildPipeline(parent: LinearLayout) {
         val chain = currentChain()
 
+        var inputSubtitleView: TextView? = null
         parent.addView(buildAnchorCard(
             title = "Input",
             badge = "IN",
-            subtitle = buildString {
-                append("Dry signal • ")
-                append(if (chain.input.mono) "Mono downmix" else "Stereo")
-                append(" • ")
-                val gain = when (selectedScope) {
-                    EffectChainScopeTarget.Core -> temp.pluginVolumeDb
-                    EffectChainScopeTarget.Song -> temp.songVolumeDb
-                    else -> chain.input.gainDb
-                }
-                append(formatDbLabel(gain))
-            },
+            subtitle = inputSubtitleText(chain),
+            isFirst = true,
+            isLast = false,
             expanded = inputAnchorExpanded,
+            onSubtitleViewReady = { inputSubtitleView = it },
             onToggleExpand = {
                 inputAnchorExpanded = !inputAnchorExpanded
                 rebuild()
@@ -421,10 +622,10 @@ private class Controller(
                         max = 20f,
                         step = 1f,
                         valueText = { formatDbLabel(it) },
-                        enabled = temp.hasActiveCore,
-                        onCommit = { rebuild() }
+                        enabled = temp.hasActiveCore
                     ) { v ->
                         temp = temp.copy(pluginVolumeDb = v)
+                        inputSubtitleView?.text = inputSubtitleText(currentChain())
                         applyTemp(temp)
                     })
                     EffectChainScopeTarget.Song -> {
@@ -435,12 +636,13 @@ private class Controller(
                             max = 20f,
                             step = 1f,
                             valueText = { formatDbLabel(it) },
-                            enabled = temp.hasActiveSong,
-                            onCommit = { rebuild() }
+                            enabled = temp.hasActiveSong
                         ) { v ->
                             temp = temp.copy(songVolumeDb = v)
+                            inputSubtitleView?.text = inputSubtitleText(currentChain())
                             applyTemp(temp)
                         })
+                        drawer.addView(spacer(dp(12)))
                         drawer.addView(buildSwitchRow(
                             title = "Ignore core volume for this song",
                             checked = temp.ignoreCoreVolumeForSong,
@@ -457,12 +659,14 @@ private class Controller(
                         max = 20f,
                         step = 1f,
                         valueText = { formatDbLabel(it) },
-                        enabled = true,
-                        onCommit = { rebuild() }
+                        enabled = true
                     ) { v ->
-                        mutateCurrentChainNoRebuild(currentChain().withInputGainDb(v))
+                        val next = currentChain().withInputGainDb(v)
+                        mutateCurrentChainNoRebuild(next)
+                        inputSubtitleView?.text = inputSubtitleText(next)
                     })
                 }
+                drawer.addView(spacer(dp(12)))
                 drawer.addView(buildSwitchRow(
                     title = "Mono downmix",
                     checked = chain.input.mono,
@@ -474,34 +678,28 @@ private class Controller(
         ))
 
         if (temp.showSpatializer) {
-            parent.addView(spacer(dp(4)))
+            parent.addView(spacer(dp(2)))
             parent.addView(buildSpatializerCard())
         }
 
-        chain.nodes.forEachIndexed { index, node ->
-            parent.addView(spacer(dp(4)))
-            parent.addView(buildNodeCard(index, node, chain.nodes.size))
+        if (chain.nodes.isNotEmpty()) {
+            parent.addView(spacer(dp(2)))
+            parent.addView(buildNodesContainer(chain))
         }
 
-        parent.addView(spacer(dp(4)))
+        parent.addView(spacer(dp(2)))
         parent.addView(buildAddEffectCard())
 
-        parent.addView(spacer(dp(4)))
+        parent.addView(spacer(dp(2)))
+        var masterSubtitleView: TextView? = null
         parent.addView(buildAnchorCard(
             title = "Master",
             badge = "OUT",
-            subtitle = buildString {
-                append("Final output • ")
-                append(if (chain.master.mono) "Mono downmix" else "Stereo")
-                append(" • ")
-                val gain = if (selectedScope == EffectChainScopeTarget.Global) {
-                    temp.masterVolumeDb
-                } else {
-                    chain.master.gainDb
-                }
-                append(formatDbLabel(gain))
-            },
+            subtitle = masterSubtitleText(chain),
+            isFirst = false,
+            isLast = true,
             expanded = masterAnchorExpanded,
+            onSubtitleViewReady = { masterSubtitleView = it },
             onToggleExpand = {
                 masterAnchorExpanded = !masterAnchorExpanded
                 rebuild()
@@ -515,10 +713,10 @@ private class Controller(
                         max = 20f,
                         step = 1f,
                         valueText = { formatDbLabel(it) },
-                        enabled = true,
-                        onCommit = { rebuild() }
+                        enabled = true
                     ) { v ->
                         temp = temp.copy(masterVolumeDb = v)
+                        masterSubtitleView?.text = masterSubtitleText(currentChain())
                         applyTemp(temp)
                     })
                 } else {
@@ -529,12 +727,14 @@ private class Controller(
                         max = 20f,
                         step = 1f,
                         valueText = { formatDbLabel(it) },
-                        enabled = true,
-                        onCommit = { rebuild() }
+                        enabled = true
                     ) { v ->
-                        mutateCurrentChainNoRebuild(currentChain().withMasterGainDb(v))
+                        val next = currentChain().withMasterGainDb(v)
+                        mutateCurrentChainNoRebuild(next)
+                        masterSubtitleView?.text = masterSubtitleText(next)
                     })
                 }
+                drawer.addView(spacer(dp(12)))
                 drawer.addView(buildSwitchRow(
                     title = "Mono downmix",
                     checked = chain.master.mono,
@@ -546,6 +746,39 @@ private class Controller(
         ))
     }
 
+    private fun buildNodesContainer(chain: EffectChain): LinearLayout {
+        val nodesContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        val gapPx = dp(2)
+        val liveNodes = chain.nodes.toMutableList()
+        val cardViews = ArrayList<MaterialCardView>(liveNodes.size)
+
+        liveNodes.forEachIndexed { index, node ->
+            val card = buildNodeCard(
+                nodeUid = node.uid,
+                initialIndex = index,
+                node = node,
+                totalNodes = liveNodes.size,
+                nodesContainer = nodesContainer,
+                liveNodes = liveNodes,
+                cardViews = cardViews,
+                gapPx = gapPx
+            )
+            card.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (index > 0) topMargin = gapPx
+            }
+            cardViews.add(card)
+            nodesContainer.addView(card)
+        }
+        return nodesContainer
+    }
+
     private fun buildScopeRow(): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -555,8 +788,8 @@ private class Controller(
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        fieldColumn.addView(labelText("Scope"))
-        fieldColumn.addView(buildDropdownField(scopeDisplayLabel(selectedScope)) {
+        fieldColumn.addView(sectionLabel("Scope"))
+        fieldColumn.addView(buildCompactDropdownField(scopeDisplayLabel(selectedScope)) {
             val available = buildList {
                 add(EffectChainScopeTarget.Global)
                 if (temp.hasActiveCore) add(EffectChainScopeTarget.Core)
@@ -565,24 +798,35 @@ private class Controller(
             }
             showMenu(available.map { scopeDisplayLabel(it) }) { which ->
                 selectedScope = available[which]
+                temp = temp.copy(selectedScope = selectedScope)
                 applyTemp(temp)
                 rebuild()
             }
         })
         row.addView(fieldColumn)
 
-        val btnCopy = MaterialButton(
-            context, null, com.google.android.material.R.style.Widget_Material3_Button_TonalButton
-        ).apply {
+        val btnCopy = MaterialButton(tonalContext).apply {
             text = "Copy from…"
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+            SiliconTypeface.applyWeight(this, 600)
+            setTextColor(onSecondaryContainer)
+            backgroundTintList = ColorStateList.valueOf(secondaryContainer)
+            cornerRadius = dp(14)
             insetTop = 0
             insetBottom = 0
+            minHeight = 0
             minimumHeight = 0
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(14), 0, dp(14), 0)
+            stateListAnimator = null
+            elevation = 0f
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(38)
             ).apply { marginStart = dp(8) }
+            setOnClickListener { showCopyFromScopeDialog() }
         }
-        btnCopy.setOnClickListener { showCopyFromScopeDialog() }
         row.addView(btnCopy)
         return row
     }
@@ -596,8 +840,11 @@ private class Controller(
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        fieldColumn.addView(labelText("Preset"))
-        fieldColumn.addView(buildDropdownField(currentPresetLabel()) {
+        fieldColumn.addView(sectionLabel("Preset"))
+        fieldColumn.addView(buildCompactDropdownField(
+            text = currentPresetLabel(),
+            onLabelViewReady = { presetDropdownLabelView = it }
+        ) {
             val ids = buildList {
                 add(PRESET_EMPTY_ID)
                 add(PRESET_CUSTOM_ID)
@@ -614,82 +861,97 @@ private class Controller(
         })
         row.addView(fieldColumn)
 
-        val btnSave = iconActionButton(com.flopster101.siliconplayer.R.drawable.ic_save, "Save preset") {
-            onSavePresetClicked()
-        }
-        btnSave.isEnabled = true
-        btnSave.layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(4) }
+        val btnSave = compactActionIconButton(
+            drawableRes = R.drawable.ic_save,
+            description = "Save preset",
+            enabled = true,
+            tint = onSurfaceVariant
+        ) { onSavePresetClicked() }
+        btnSave.layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) }
         row.addView(btnSave)
 
-        val btnDelete = iconActionButton(
-            com.flopster101.siliconplayer.R.drawable.ic_delete,
-            "Delete preset",
-            tint = errorColor
-        ) { onDeletePresetClicked() }
-        btnDelete.isEnabled = canDeleteCurrentPreset()
-        btnDelete.alpha = if (btnDelete.isEnabled) 1f else 0.38f
-        btnDelete.layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+        val deleteIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_delete_outline)
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val btnDelete = FrameLayout(context).apply {
+            contentDescription = "Delete preset"
+            addView(deleteIcon)
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) }
+        }
+        deletePresetButtonView = btnDelete
+        deletePresetIconView = deleteIcon
+        updateDeletePresetButtonState()
         row.addView(btnDelete)
         return row
     }
 
-    private fun buildDropdownField(text: String, onClick: () -> Unit): View {
-        val card = MaterialCardView(context).apply {
-            radius = dpf(12f)
-            cardElevation = 0f
-            setStrokeWidth(dp(1))
-            setStrokeColor(outlineVariant)
-            setCardBackgroundColor(surfaceContainerHigh)
+    private fun buildCompactDropdownField(
+        text: String,
+        onLabelViewReady: ((TextView) -> Unit)? = null,
+        onClick: () -> Unit
+    ): View {
+        val frame = FrameLayout(context).apply {
             isClickable = true
             isFocusable = true
+            background = rippleDrawable(surfaceContainerLow, radiusControl)
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)
-            ).apply { topMargin = dp(4) }
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(38)
+            )
         }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(8), 0)
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            setPadding(dp(14), 0, dp(14), 0)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        row.addView(TextView(context).apply {
+        val labelView = TextView(context).apply {
             this.text = text
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
             setTextColor(onSurface)
-            typeface = Typeface.create(typeface, Typeface.BOLD)
+            SiliconTypeface.applyWeight(this, 500)
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
+        }
+        onLabelViewReady?.invoke(labelView)
+        row.addView(labelView)
         row.addView(ImageView(context).apply {
-            setImageResource(com.flopster101.siliconplayer.R.drawable.ic_keyboard_arrow_down)
-            setColorFilter(onSurfaceVariant)
+            setImageResource(R.drawable.ic_keyboard_arrow_down)
+            setTintCompat(onSurfaceVariant)
             layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
-        card.addView(row)
-        card.setOnClickListener {
-            menuAnchor = card
+        frame.addView(row)
+        frame.setOnClickListener {
+            menuAnchor = frame
             onClick()
         }
-        return card
+        return frame
     }
 
     private fun buildAnchorCard(
         title: String,
         badge: String,
         subtitle: String,
+        isFirst: Boolean,
+        isLast: Boolean,
         expanded: Boolean,
+        onSubtitleViewReady: (TextView) -> Unit,
         onToggleExpand: () -> Unit,
         drawer: (LinearLayout) -> Unit
     ): View {
-        val card = baseCard()
+        val card = groupedCard(isFirst = isFirst, isLast = isLast)
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
         card.addView(column)
@@ -700,6 +962,10 @@ private class Controller(
             setPadding(dp(16), dp(12), dp(16), dp(12))
             isClickable = true
             isFocusable = true
+            foreground = rippleOverlayDrawable(
+                topRadius = if (isFirst) radiusPanel else radiusInner,
+                bottomRadius = if (isLast && !expanded) radiusPanel else radiusInner
+            )
         }
         header.addView(badgeView(badge, secondaryContainer, onSecondaryContainer))
         val texts = LinearLayout(context).apply {
@@ -710,24 +976,28 @@ private class Controller(
         }
         texts.addView(TextView(context).apply {
             text = title
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
             setTextColor(onSurface)
-            typeface = Typeface.create(typeface, Typeface.BOLD)
+            SiliconTypeface.applyWeight(this, 600, "title-small", 500)
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         })
-        texts.addView(TextView(context).apply {
+        val subtitleView = TextView(context).apply {
             text = subtitle
-            textSize = 11f
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(onSurfaceVariant)
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        })
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        onSubtitleViewReady(subtitleView)
+        texts.addView(subtitleView)
         header.addView(texts)
         header.addView(ImageView(context).apply {
-            setImageResource(com.flopster101.siliconplayer.R.drawable.ic_keyboard_arrow_down)
-            setColorFilter(onSurfaceVariant)
+            setImageResource(R.drawable.ic_keyboard_arrow_down)
+            setTintCompat(onSurfaceVariant)
             rotation = if (expanded) 180f else 0f
-            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(10) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         header.setOnClickListener { onToggleExpand() }
@@ -739,7 +1009,7 @@ private class Controller(
                 setPadding(dp(16), 0, dp(16), dp(12))
             }
             drawerColumn.addView(divider(outlineVariant, 0.45f))
-            drawerColumn.addView(spacer(dp(8)))
+            drawerColumn.addView(spacer(dp(12)))
             drawer(drawerColumn)
             column.addView(drawerColumn)
         }
@@ -747,7 +1017,7 @@ private class Controller(
     }
 
     private fun buildSpatializerCard(): View {
-        val card = baseCard()
+        val card = groupedCard(isFirst = false, isLast = false)
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -758,6 +1028,7 @@ private class Controller(
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(10)
+                marginEnd = dp(10)
             }
         }
         val backendLabel = when (temp.spatializerConfig.backend) {
@@ -767,30 +1038,45 @@ private class Controller(
         }
         texts.addView(TextView(context).apply {
             text = "Spatializer"
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
             setTextColor(onSurface)
-            typeface = Typeface.create(typeface, Typeface.BOLD)
+            SiliconTypeface.applyWeight(this, 600, "title-small", 500)
         })
         texts.addView(TextView(context).apply {
             text = if (temp.spatializerConfig.enabled) backendLabel else "$backendLabel · Bypassed"
-            textSize = 11f
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(onSurfaceVariant)
         })
         row.addView(texts)
         row.addView(TextView(context).apply {
             text = "Configured in settings"
-            textSize = 11f
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
             setTextColor(onSurfaceVariant)
         })
         card.addView(row)
         return card
     }
 
-    private fun buildNodeCard(index: Int, node: EffectNode, totalNodes: Int): View {
+    private fun buildNodeCard(
+        nodeUid: Long,
+        initialIndex: Int,
+        node: EffectNode,
+        totalNodes: Int,
+        nodesContainer: LinearLayout,
+        liveNodes: MutableList<EffectNode>,
+        cardViews: MutableList<MaterialCardView>,
+        gapPx: Int
+    ): MaterialCardView {
         val descriptor = findEffectDescriptor(node.id, temp.availableEffects)
-        val expanded = node.uid in expandedNodeUids
+        val versionLabel = effectVersionLabel(node.id)
+        val expanded = nodeUid in expandedNodeUids
         val contentAlpha = if (node.enabled) 1f else 0.45f
-        val card = baseCard(blendColors(surfaceContainerLow, secondaryContainer, 0.25f))
+        val card = groupedCard(
+            isFirst = false,
+            isLast = false,
+            background = blendColors(surfaceContainerLow, secondaryContainer, 0.25f)
+        )
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -802,76 +1088,109 @@ private class Controller(
             setPadding(dp(10), dp(11), dp(16), dp(11))
         }
 
-        val handleFrame = android.widget.FrameLayout(context).apply {
+        val handleFrame = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(dp(28), dp(34))
         }
         val handle = ImageView(context).apply {
-            setImageResource(com.flopster101.siliconplayer.R.drawable.ic_drag_handle)
-            setColorFilter(
+            setImageResource(R.drawable.ic_drag_handle)
+            setTintCompat(
                 if (totalNodes > 1) onSurfaceVariant
-                else (onSurfaceVariant and 0x00FFFFFF) or (0x52 shl 24)
+                else ColorUtils.setAlphaComponent(onSurfaceVariant, 82)
             )
-            layoutParams = android.widget.FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
             contentDescription = "Drag to reorder"
         }
+        handleFrame.addView(handle)
+
+        val bodyContainer = if (expanded) {
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), 0, dp(16), dp(12))
+            }
+        } else null
+
         if (totalNodes > 1) {
-            handle.setOnTouchListener(object : View.OnTouchListener {
-                private var lastY = 0f
-                private var accum = 0f
-                private var active = false
-                override fun onTouch(v: View, event: MotionEvent): Boolean {
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            lastY = event.rawY
-                            accum = 0f
-                            active = true
-                            v.isPressed = true
-                            return true
+            var lastRawY = 0f
+            var dragOffsetY = 0f
+            var dragSwapRemainderY = 0f
+            var activeDrag = false
+            val baseBorderWidth = dpf(1.5f).roundToInt()
+
+            handleFrame.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        activeDrag = true
+                        lastRawY = event.rawY
+                        dragOffsetY = 0f
+                        dragSwapRemainderY = 0f
+                        scroll.requestDisallowInterceptTouchEvent(true)
+                        if (nodeUid in expandedNodeUids) {
+                            expandedNodeUids.remove(nodeUid)
+                            bodyContainer?.visibility = View.GONE
                         }
-                        MotionEvent.ACTION_MOVE -> {
-                            if (!active) return false
-                            accum += event.rawY - lastY
-                            lastY = event.rawY
-                            val threshold = dpf(56f)
-                            val chain = currentChain()
-                            if (!expandedNodeUids.contains(node.uid)) {
-                                if (accum >= threshold && index < chain.nodes.lastIndex) {
-                                    active = false
-                                    v.isPressed = false
-                                    mutateCurrentChain(chain.moveNode(index, index + 1))
-                                    return true
-                                } else if (accum <= -threshold && index > 0) {
-                                    active = false
-                                    v.isPressed = false
-                                    mutateCurrentChain(chain.moveNode(index, index - 1))
-                                    return true
+                        card.animate().cancel()
+                        card.bringToFront()
+                        card.cardElevation = dpf(4f)
+                        card.strokeWidth = baseBorderWidth
+                        card.strokeColor = primary
+                        handle.setTintCompat(primary)
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!activeDrag) return@setOnTouchListener false
+                        val dy = event.rawY - lastRawY
+                        lastRawY = event.rawY
+                        dragOffsetY += dy
+                        dragSwapRemainderY += dy
+
+                        var curIdx = liveNodes.indexOfFirst { it.uid == nodeUid }
+                        while (curIdx >= 0 && curIdx < liveNodes.lastIndex) {
+                            val nextCard = cardViews[curIdx + 1]
+                            val step = nextCard.height + gapPx
+                            if (step <= 0 || dragSwapRemainderY < step * 0.62f) break
+                            swapNodesInPlace(curIdx, curIdx + 1, liveNodes, cardViews, nodesContainer, gapPx, -step * 0.42f)
+                            dragSwapRemainderY -= step
+                            dragOffsetY -= step
+                            curIdx++
+                        }
+                        while (curIdx > 0) {
+                            val prevCard = cardViews[curIdx - 1]
+                            val step = prevCard.height + gapPx
+                            if (step <= 0 || dragSwapRemainderY > -step * 0.62f) break
+                            swapNodesInPlace(curIdx, curIdx - 1, liveNodes, cardViews, nodesContainer, gapPx, step * 0.42f)
+                            dragSwapRemainderY += step
+                            dragOffsetY += step
+                            curIdx--
+                        }
+                        card.translationY = dragOffsetY
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!activeDrag) return@setOnTouchListener false
+                        activeDrag = false
+                        scroll.requestDisallowInterceptTouchEvent(false)
+                        card.strokeWidth = 0
+                        card.cardElevation = 0f
+                        handle.setTintCompat(onSurfaceVariant)
+                        val changed = liveNodes != currentChain().nodes
+                        card.animate()
+                            .translationY(0f)
+                            .setDuration(160L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .withEndAction {
+                                if (changed) {
+                                    mutateCurrentChain(currentChain().copy(nodes = liveNodes.toList()))
+                                } else if (bodyContainer != null && bodyContainer.visibility == View.GONE) {
+                                    rebuild()
                                 }
                             }
-                            return true
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            active = false
-                            v.isPressed = false
-                            return true
-                        }
-                        else -> return false
+                            .start()
+                        true
                     }
+                    else -> false
                 }
-            })
-            handle.setOnLongClickListener { v ->
-                menuAnchor = v
-                val chain = currentChain()
-                showMenu(listOfNotNull(
-                    "Move up".takeIf { index > 0 },
-                    "Move down".takeIf { index < chain.nodes.lastIndex }
-                )) { which ->
-                    val dir = if (which == 0 && index > 0) -1 else 1
-                    mutateCurrentChain(chain.moveNode(index, (index + dir).coerceIn(0, chain.nodes.lastIndex)))
-                }
-                true
             }
         }
-        handleFrame.addView(handle)
         header.addView(handleFrame)
 
         val titleArea = LinearLayout(context).apply {
@@ -882,6 +1201,8 @@ private class Controller(
             }
             isClickable = true
             isFocusable = true
+            background = rippleDrawable(Color.TRANSPARENT, radiusCompact)
+            setPadding(0, dp(2), 0, dp(2))
         }
         val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -890,29 +1211,31 @@ private class Controller(
         }
         texts.addView(TextView(context).apply {
             text = descriptor?.displayName ?: node.id
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
             setTextColor(onSurface)
-            typeface = Typeface.create(typeface, Typeface.BOLD)
+            SiliconTypeface.applyWeight(this, 600, "title-small", 500)
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            ellipsize = TextUtils.TruncateAt.END
         })
-        texts.addView(TextView(context).apply {
-            text = formatEffectNodeSubtitle(node, descriptor, effectVersionLabel(node.id))
-            textSize = 11f
+        val subtitleView = TextView(context).apply {
+            text = formatEffectNodeSubtitle(node, descriptor, versionLabel)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(onSurfaceVariant)
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        })
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        texts.addView(subtitleView)
         titleArea.addView(texts)
         titleArea.addView(ImageView(context).apply {
-            setImageResource(com.flopster101.siliconplayer.R.drawable.ic_keyboard_arrow_down)
-            setColorFilter(onSurfaceVariant)
+            setImageResource(R.drawable.ic_keyboard_arrow_down)
+            setTintCompat(onSurfaceVariant)
             rotation = if (expanded) 180f else 0f
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(8) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         titleArea.setOnClickListener {
-            if (expanded) expandedNodeUids.remove(node.uid) else expandedNodeUids.add(node.uid)
+            if (expanded) expandedNodeUids.remove(nodeUid) else expandedNodeUids.add(nodeUid)
             rebuild()
         }
         header.addView(titleArea)
@@ -922,91 +1245,150 @@ private class Controller(
                 marginStart = dp(8)
                 marginEnd = dp(12)
             }
-            setBackgroundColor((onSurfaceVariant and 0x00FFFFFF) or (0x59 shl 24))
+            setBackgroundColor(ColorUtils.setAlphaComponent(onSurfaceVariant, 89))
         })
         header.addView(MaterialSwitch(context).apply {
             isChecked = node.enabled
             setOnCheckedChangeListener { _, checked ->
-                mutateCurrentChain(currentChain().setNodeEnabledAt(index, checked))
+                val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
+                if (curIdx >= 0) {
+                    mutateCurrentChain(currentChain().setNodeEnabledAt(curIdx, checked))
+                }
             }
         })
         column.addView(header)
 
-        if (expanded) {
-            val body = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), 0, dp(16), dp(12))
+        if (expanded && bodyContainer != null) {
+            val enumLabelUpdaters = ArrayList<(EffectNode) -> Unit>()
+            val refreshNodeHeaderAndEnums: (EffectNode) -> Unit = { updatedNode ->
+                subtitleView.text = formatEffectNodeSubtitle(updatedNode, descriptor, versionLabel)
+                enumLabelUpdaters.forEach { it(updatedNode) }
             }
-            body.addView(divider(outlineVariant, 0.45f))
-            body.addView(spacer(dp(8)))
+            bodyContainer.addView(divider(outlineVariant, 0.45f))
+            bodyContainer.addView(spacer(dp(12)))
             descriptor?.params.orEmpty().forEach { param ->
                 val rawValue = node.params[param.id] ?: param.defaultValue
-                body.addView(buildParamControl(index, node, param, rawValue))
-                body.addView(spacer(dp(8)))
+                bodyContainer.addView(buildParamControl(
+                    nodeUid = nodeUid,
+                    index = initialIndex,
+                    node = node,
+                    param = param,
+                    rawValue = rawValue,
+                    enumLabelUpdaters = enumLabelUpdaters,
+                    onSubtitleRefresh = refreshNodeHeaderAndEnums
+                ))
+                bodyContainer.addView(spacer(dp(12)))
             }
             if (descriptor?.supportsDryWet == true && descriptor.params.none { it.id == "mix" }) {
                 val mixPercent = ((node.params["mix"] ?: 1f) * 100f).roundToInt().coerceIn(0, 100)
-                body.addView(buildSliderRow(
+                bodyContainer.addView(buildSliderRow(
                     label = "Mix",
                     value = mixPercent.toFloat(),
                     min = 0f,
                     max = 100f,
                     step = 5f,
                     valueText = { "${it.roundToInt()}%" },
-                    enabled = node.enabled,
-                    onCommit = { rebuild() }
+                    enabled = node.enabled
                 ) { pct ->
-                    mutateNodeParamNoRebuild(index, "mix", (pct / 100f).coerceIn(0f, 1f))
+                    val updated = mutateNodeParamNoRebuild(nodeUid, "mix", (pct / 100f).coerceIn(0f, 1f))
+                    if (updated != null) refreshNodeHeaderAndEnums(updated)
                 })
-                body.addView(spacer(dp(8)))
+                bodyContainer.addView(spacer(dp(12)))
             }
-            body.addView(buildSwitchRow(
+            bodyContainer.addView(buildSwitchRow(
                 title = "Mono downmix",
                 checked = node.options.mono,
                 enabled = node.enabled
             ) { mono ->
-                mutateCurrentChain(currentChain().setNodeMonoAt(index, mono))
+                val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
+                if (curIdx >= 0) {
+                    mutateCurrentChain(currentChain().setNodeMonoAt(curIdx, mono))
+                }
             })
-            body.addView(spacer(dp(8)))
-            body.addView(divider(outlineVariant, 0.25f))
-            body.addView(spacer(dp(8)))
+            bodyContainer.addView(spacer(dp(12)))
+            bodyContainer.addView(divider(outlineVariant, 0.25f))
+            bodyContainer.addView(spacer(dp(12)))
 
             val removeRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
             }
-            val btnRemove = MaterialButton(
-                context, null, com.google.android.material.R.style.Widget_Material3_Button_OutlinedButton
-            ).apply {
+            val btnRemove = MaterialButton(outlinedButtonContext).apply {
                 text = "Remove"
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
+                SiliconTypeface.applyWeight(this, 600)
                 setTextColor(errorColor)
+                backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+                rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(errorColor, 31))
+                cornerRadius = dp(12)
                 insetTop = 0
                 insetBottom = 0
                 minimumHeight = 0
+                minHeight = 0
                 minWidth = 0
                 minimumWidth = 0
                 setPadding(dp(14), 0, dp(14), 0)
                 strokeWidth = dp(1)
-                strokeColor = android.content.res.ColorStateList.valueOf(
-                    (errorColor and 0x00FFFFFF) or (0x61 shl 24)
-                )
+                strokeColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(errorColor, 97))
+                stateListAnimator = null
+                elevation = 0f
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(32)
                 )
-            }
-            btnRemove.setOnClickListener {
-                expandedNodeUids.remove(node.uid)
-                mutateCurrentChain(currentChain().removeNodeAt(index))
+                setOnClickListener {
+                    val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }
+                    expandedNodeUids.remove(nodeUid)
+                    if (curIdx >= 0) {
+                        mutateCurrentChain(currentChain().removeNodeAt(curIdx))
+                    }
+                }
             }
             removeRow.addView(btnRemove)
-            body.addView(removeRow)
-            column.addView(body)
+            bodyContainer.addView(removeRow)
+            column.addView(bodyContainer)
         }
         return card
     }
 
+    private fun swapNodesInPlace(
+        fromIdx: Int,
+        toIdx: Int,
+        liveNodes: MutableList<EffectNode>,
+        cardViews: MutableList<MaterialCardView>,
+        nodesContainer: LinearLayout,
+        gapPx: Int,
+        displacedStartY: Float
+    ) {
+        val movedNode = liveNodes.removeAt(fromIdx)
+        liveNodes.add(toIdx, movedNode)
+        val movedCard = cardViews.removeAt(fromIdx)
+        cardViews.add(toIdx, movedCard)
+        val displacedCard = cardViews[fromIdx]
+
+        nodesContainer.removeView(movedCard)
+        nodesContainer.addView(movedCard, toIdx)
+        cardViews.forEachIndexed { idx, cv ->
+            (cv.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val wanted = if (idx > 0) gapPx else 0
+                if (lp.topMargin != wanted) {
+                    lp.topMargin = wanted
+                    cv.layoutParams = lp
+                }
+            }
+        }
+        displacedCard.animate().cancel()
+        displacedCard.translationY = displacedStartY
+        displacedCard.animate()
+            .translationY(0f)
+            .setDuration(160L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+        movedCard.bringToFront()
+    }
+
     private fun buildAddEffectCard(): View {
-        val card = baseCard()
+        val card = groupedCard(isFirst = false, isLast = false)
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(6), dp(16), dp(6))
@@ -1016,35 +1398,38 @@ private class Controller(
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
-            setPadding(0, dp(10), 0, dp(10))
+            minimumHeight = dp(48)
+            background = rippleDrawable(Color.TRANSPARENT, radiusControlCompact)
+            setPadding(0, dp(6), 0, dp(6))
+            setOnClickListener {
+                showAddEffectMenu = !showAddEffectMenu
+                rebuild()
+            }
         }
         toggleRow.addView(ImageView(context).apply {
-            setImageResource(com.flopster101.siliconplayer.R.drawable.ic_add)
-            setColorFilter(primary)
+            setImageResource(R.drawable.ic_add)
+            setTintCompat(primary)
             layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(6) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         toggleRow.addView(TextView(context).apply {
             text = "Add effect"
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
             setTextColor(primary)
-            typeface = Typeface.create(typeface, Typeface.BOLD)
+            SiliconTypeface.applyWeight(this, 600, "title-small", 500)
         })
-        toggleRow.setOnClickListener {
-            showAddEffectMenu = !showAddEffectMenu
-            rebuild()
-        }
         column.addView(toggleRow)
 
         if (showAddEffectMenu) {
             val listCard = MaterialCardView(context).apply {
-                radius = dpf(16f)
+                radius = radiusCard
                 cardElevation = 0f
-                setStrokeWidth(dp(1))
-                setStrokeColor(outlineVariant)
+                strokeWidth = dp(1)
+                strokeColor = outlineVariant
                 setCardBackgroundColor(surfaceContainerHighest)
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
                     topMargin = dp(4)
                     bottomMargin = dp(4)
@@ -1054,34 +1439,42 @@ private class Controller(
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(6), dp(6), dp(6), dp(6))
             }
-            temp.availableEffects.forEach { descriptor ->
+            temp.availableEffects.forEachIndexed { idx, descriptor ->
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     isClickable = true
                     isFocusable = true
+                    background = rippleDrawable(Color.TRANSPARENT, radiusControlCompact)
                     setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        if (idx > 0) topMargin = dp(2)
+                    }
+                    setOnClickListener {
+                        val newNode = createDefaultEffectNode(descriptor.id, temp.availableEffects)
+                            ?: return@setOnClickListener
+                        expandedNodeUids.add(newNode.uid)
+                        showAddEffectMenu = false
+                        val chain = currentChain()
+                        mutateCurrentChain(chain.copy(nodes = chain.nodes + newNode))
+                    }
                 }
                 row.addView(TextView(context).apply {
                     text = descriptor.displayName
-                    androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                    TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
                     setTextColor(onSurface)
-                    typeface = Typeface.create(typeface, Typeface.BOLD)
+                    SiliconTypeface.applyWeight(this, 500)
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 row.addView(ImageView(context).apply {
-                    setImageResource(com.flopster101.siliconplayer.R.drawable.ic_add)
-                    setColorFilter(primary)
+                    setImageResource(R.drawable.ic_add)
+                    setTintCompat(primary)
                     contentDescription = "Add ${descriptor.displayName}"
                     layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
                 })
-                row.setOnClickListener {
-                    val newNode = createDefaultEffectNode(descriptor.id, temp.availableEffects) ?: return@setOnClickListener
-                    expandedNodeUids.add(newNode.uid)
-                    showAddEffectMenu = false
-                    val chain = currentChain()
-                    mutateCurrentChain(chain.copy(nodes = chain.nodes + newNode))
-                }
                 list.addView(row)
             }
             listCard.addView(list)
@@ -1092,10 +1485,13 @@ private class Controller(
     }
 
     private fun buildParamControl(
+        nodeUid: Long,
         index: Int,
         node: EffectNode,
         param: EffectParamDescriptor,
-        rawValue: Float
+        rawValue: Float,
+        enumLabelUpdaters: MutableList<(EffectNode) -> Unit>,
+        onSubtitleRefresh: (EffectNode) -> Unit
     ): View {
         return when (param.type) {
             EffectParamType.Bool -> buildSwitchRow(
@@ -1103,9 +1499,10 @@ private class Controller(
                 checked = rawValue >= 0.5f,
                 enabled = node.enabled
             ) { checked ->
+                val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }.takeIf { it >= 0 } ?: index
                 mutateCurrentChain(
                     currentChain().setNodeParamAt(
-                        index = index,
+                        index = curIdx,
                         paramId = param.id,
                         value = if (checked) 1f else 0f,
                         descriptors = temp.availableEffects
@@ -1122,24 +1519,80 @@ private class Controller(
                     else -> (0..maxIdx).map { "Option $it" }
                 }
                 val safeValue = intVal.coerceIn(0, (names.size - 1).coerceAtLeast(0))
+                val contentAlpha = if (node.enabled) 1f else 0.38f
                 val column = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    alpha = if (node.enabled) 1f else 0.38f
                 }
-                column.addView(labelText(param.label))
-                column.addView(buildDropdownField("$safeValue - ${names.getOrElse(safeValue) { "$safeValue" }}") {
-                    if (!node.enabled) return@buildDropdownField
-                    showMenu(names.mapIndexed { i, n -> "$i - $n" }) { which ->
-                        mutateCurrentChain(
-                            currentChain().setNodeParamAt(
-                                index = index,
-                                paramId = param.id,
-                                value = which.toFloat(),
-                                descriptors = temp.availableEffects
-                            )
-                        )
-                    }
+                column.addView(TextView(context).apply {
+                    text = param.label
+                    TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                    setTextColor(ColorUtils.setAlphaComponent(onSurface, (contentAlpha * 255f).roundToInt()))
+                    SiliconTypeface.applyWeight(this, 500)
                 })
+                column.addView(spacer(dp(4)))
+                val field = FrameLayout(context).apply {
+                    isClickable = node.enabled
+                    isFocusable = node.enabled
+                    background = outlinedRippleDrawable(
+                        fillColor = surfaceContainerHigh,
+                        strokeColor = outlineVariant,
+                        strokeWidthPx = dp(1),
+                        cornerRadiusPx = radiusControl
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(36)
+                    )
+                }
+                val fieldRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), 0, dp(12), 0)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+                val enumValueView = TextView(context).apply {
+                    text = "$safeValue - ${names.getOrElse(safeValue) { "$safeValue" }}"
+                    TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                    setTextColor(ColorUtils.setAlphaComponent(onSurface, (contentAlpha * 255f).roundToInt()))
+                    SiliconTypeface.applyWeight(this, 500)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                enumLabelUpdaters.add { updatedNode ->
+                    val nextIdx = (updatedNode.params[param.id] ?: param.defaultValue)
+                        .roundToInt()
+                        .coerceIn(0, (names.size - 1).coerceAtLeast(0))
+                    enumValueView.text = "$nextIdx - ${names.getOrElse(nextIdx) { "$nextIdx" }}"
+                }
+                fieldRow.addView(enumValueView)
+                fieldRow.addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_keyboard_arrow_down)
+                    setTintCompat(ColorUtils.setAlphaComponent(onSurfaceVariant, (contentAlpha * 255f).roundToInt()))
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                field.addView(fieldRow)
+                if (node.enabled) {
+                    field.setOnClickListener {
+                        menuAnchor = field
+                        showMenu(names.mapIndexed { i, n -> "$i - $n" }) { which ->
+                            val curIdx = currentChain().nodes.indexOfFirst { it.uid == nodeUid }.takeIf { it >= 0 } ?: index
+                            mutateCurrentChain(
+                                currentChain().setNodeParamAt(
+                                    index = curIdx,
+                                    paramId = param.id,
+                                    value = which.toFloat(),
+                                    descriptors = temp.availableEffects
+                                )
+                            )
+                        }
+                    }
+                }
+                column.addView(field)
                 column
             }
 
@@ -1152,11 +1605,6 @@ private class Controller(
                     node.id == EffectNodeIds.OPENMPT_SURROUND && param.id == "delayMs" -> "Delay"
                     node.id == EffectNodeIds.OPENMPT_BITCRUSH && param.id == "bits" -> "Bit depth"
                     else -> param.label
-                }
-                val valueText = when {
-                    node.id == EffectNodeIds.OPENMPT_BITCRUSH && param.id == "bits" -> "$currentInt-bit"
-                    param.id.endsWith("Ms") -> "$currentInt ms"
-                    else -> "$currentInt"
                 }
                 buildSliderRow(
                     label = cleanLabel,
@@ -1172,10 +1620,10 @@ private class Controller(
                             else -> "$vInt"
                         }
                     },
-                    enabled = node.enabled,
-                    onCommit = { rebuild() }
+                    enabled = node.enabled
                 ) { v ->
-                    mutateNodeParamNoRebuild(index, param.id, v.roundToInt().toFloat())
+                    val updated = mutateNodeParamNoRebuild(nodeUid, param.id, v.roundToInt().toFloat())
+                    if (updated != null) onSubtitleRefresh(updated)
                 }
             }
 
@@ -1199,26 +1647,27 @@ private class Controller(
                             String.format(Locale.US, "%.1f", v)
                         }
                     },
-                    enabled = node.enabled,
-                    onCommit = { rebuild() }
+                    enabled = node.enabled
                 ) { v ->
-                    mutateNodeParamNoRebuild(index, param.id, v)
+                    val updated = mutateNodeParamNoRebuild(nodeUid, param.id, v)
+                    if (updated != null) onSubtitleRefresh(updated)
                 }
             }
         }
     }
 
-    private fun mutateNodeParamNoRebuild(index: Int, paramId: String, value: Float) {
-        selectedPresetIds[selectedScope] = PRESET_CUSTOM_ID
-        val next = currentChain().setNodeParamAt(
-            index = index,
+    private fun mutateNodeParamNoRebuild(nodeUid: Long, paramId: String, value: Float): EffectNode? {
+        val chain = currentChain()
+        val curIdx = chain.nodes.indexOfFirst { it.uid == nodeUid }
+        if (curIdx < 0) return null
+        val next = chain.setNodeParamAt(
+            index = curIdx,
             paramId = paramId,
             value = value,
             descriptors = temp.availableEffects
         )
-        customSavedChains[selectedScope] = next
-        commitScopeChain(next)
-        applyTemp(temp)
+        mutateCurrentChainNoRebuild(next)
+        return next.nodes.firstOrNull { it.uid == nodeUid }
     }
 
     private fun selectPreset(presetId: String) {
@@ -1255,23 +1704,56 @@ private class Controller(
             if (temp.hasActiveSong && selectedScope != EffectChainScopeTarget.Song) add(EffectChainScopeTarget.Song)
         }
         if (otherScopes.isEmpty()) return
-        val labels = otherScopes.mapIndexed { index, scope ->
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(4))
+        }
+        lateinit var subDialog: AlertDialog
+        otherScopes.forEachIndexed { idx, scope ->
             val count = chainForScope(scope).nodes.size
             val countText = when (count) {
                 0 -> "Empty"
                 1 -> "1 effect"
                 else -> "$count effects"
             }
-            "${scopeDisplayLabel(scope)}  ($countText) [${index + 1}]"
-        }.toTypedArray()
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Copy chain from")
-            .setItems(labels) { d, which ->
-                val scope = otherScopes.getOrNull(which) ?: return@setItems
-                d.dismiss()
-                mutateCurrentChain(chainForScope(scope).withFreshNodeUids())
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                background = rippleDrawable(surfaceContainer, radiusControlCompact)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) topMargin = dp(6)
+                }
+                setOnClickListener {
+                    subDialog.dismiss()
+                    mutateCurrentChain(chainForScope(scope).withFreshNodeUids())
+                }
             }
-            .setNegativeButton("Cancel", null)
+            row.addView(TextView(context).apply {
+                text = scopeDisplayLabel(scope)
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                SiliconTypeface.applyWeight(this, 500)
+                setTextColor(onSurface)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(12)
+                }
+            })
+            row.addView(TextView(context).apply {
+                text = countText
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+                setTextColor(onSurfaceVariant)
+            })
+            list.addView(row)
+        }
+        subDialog = MaterialAlertDialogBuilder(context)
+            .setTitle("Copy chain from")
+            .setView(list)
+            .setPositiveButton("Cancel", null)
             .show()
     }
 
@@ -1282,7 +1764,7 @@ private class Controller(
             showSaveNewPresetDialog()
             return
         }
-        MaterialAlertDialogBuilder(context)
+        val d = MaterialAlertDialogBuilder(context)
             .setTitle("Save preset")
             .setMessage("Overwrite \"${activePreset.name}\" or save as a new preset?")
             .setPositiveButton("Overwrite") { _, _ ->
@@ -1302,21 +1784,40 @@ private class Controller(
             }
             .setNegativeButton("Cancel", null)
             .show()
+        styleSubDialogConfirmTonal(d.getButton(AlertDialog.BUTTON_POSITIVE))
     }
 
     private fun showSaveNewPresetDialog() {
-        val input = EditText(context).apply {
+        val inputLayout = TextInputLayout(
+            context,
+            null,
+            com.google.android.material.R.attr.textInputOutlinedStyle
+        ).apply {
             hint = "Preset name"
+            setBoxCornerRadii(radiusControl, radiusControl, radiusControl, radiusControl)
+        }
+        val input = TextInputEditText(inputLayout.context).apply {
             inputType = InputType.TYPE_CLASS_TEXT
             setSingleLine(true)
         }
+        inputLayout.addView(
+            input,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
         val container = LinearLayout(context).apply {
             setPadding(dp(24), dp(8), dp(24), 0)
-            addView(input, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
+            addView(
+                inputLayout,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
-        MaterialAlertDialogBuilder(context)
+        val d = MaterialAlertDialogBuilder(context)
             .setTitle("New preset")
             .setView(container)
             .setPositiveButton("Save") { _, _ ->
@@ -1335,6 +1836,7 @@ private class Controller(
             }
             .setNegativeButton("Cancel", null)
             .show()
+        styleSubDialogConfirmTonal(d.getButton(AlertDialog.BUTTON_POSITIVE))
     }
 
     private fun onDeletePresetClicked() {
@@ -1348,7 +1850,7 @@ private class Controller(
         } else {
             "Delete preset \"${activePreset?.name ?: ""}\"?"
         }
-        MaterialAlertDialogBuilder(context)
+        val d = MaterialAlertDialogBuilder(context)
             .setTitle(dialogTitle)
             .setMessage(prompt)
             .setPositiveButton(if (isCustom) "Clear" else "Delete") { _, _ ->
@@ -1374,6 +1876,7 @@ private class Controller(
             }
             .setNegativeButton("Cancel", null)
             .show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(errorColor)
     }
 
     private fun confirmResetScope() {
@@ -1389,18 +1892,10 @@ private class Controller(
             .setMessage("Reset $label?")
             .setPositiveButton("Reset") { _, _ ->
                 when (scopeKey) {
-                    "scope_core" -> {
-                        temp = temp.copy(pluginVolumeDb = 0f, coreChain = null)
-                    }
-                    "scope_playlist" -> {
-                        temp = temp.copy(playlistChain = null)
-                    }
-                    "scope_song" -> {
-                        temp = temp.copy(songVolumeDb = 0f, ignoreCoreVolumeForSong = false, songChain = null)
-                    }
-                    else -> {
-                        temp = temp.copy(masterVolumeDb = 0f, globalChain = EffectChain.Empty)
-                    }
+                    "scope_core" -> temp = temp.copy(pluginVolumeDb = 0f, coreChain = null)
+                    "scope_playlist" -> temp = temp.copy(playlistChain = null)
+                    "scope_song" -> temp = temp.copy(songVolumeDb = 0f, ignoreCoreVolumeForSong = false, songChain = null)
+                    else -> temp = temp.copy(masterVolumeDb = 0f, globalChain = EffectChain.Empty)
                 }
                 customSavedChains[selectedScope] = EffectChain.Empty
                 selectedPresetIds[selectedScope] = PRESET_EMPTY_ID
@@ -1411,12 +1906,18 @@ private class Controller(
             .show()
     }
 
-    private var menuAnchor: View? = null
+    private fun styleSubDialogConfirmTonal(button: android.widget.Button?) {
+        val mb = button as? MaterialButton ?: return
+        mb.backgroundTintList = ColorStateList.valueOf(secondaryContainer)
+        mb.setTextColor(onSecondaryContainer)
+        mb.cornerRadius = dp(12)
+        mb.setPadding(dp(16), mb.paddingTop, dp(16), mb.paddingBottom)
+    }
 
     private fun showMenu(labels: List<String>, onSelect: (Int) -> Unit) {
         if (labels.isEmpty()) return
         val anchor = menuAnchor ?: content
-        val popup = androidx.appcompat.widget.PopupMenu(context, anchor)
+        val popup = PopupMenu(context, anchor)
         labels.forEachIndexed { index, label ->
             popup.menu.add(0, index, index, label)
         }
@@ -1428,25 +1929,56 @@ private class Controller(
         menuAnchor = null
     }
 
+    private fun buildSwitchCard(
+        title: String,
+        checked: Boolean,
+        enabled: Boolean,
+        isFirst: Boolean,
+        isLast: Boolean,
+        onChange: (Boolean) -> Unit
+    ): View {
+        val card = groupedCard(isFirst = isFirst, isLast = isLast)
+        val row = buildSwitchRow(
+            title = title,
+            checked = checked,
+            enabled = enabled,
+            horizontalPaddingDp = 16,
+            verticalPaddingDp = 10,
+            onChange = onChange
+        )
+        card.addView(row)
+        return card
+    }
+
     private fun buildSwitchRow(
         title: String,
         checked: Boolean,
         enabled: Boolean = true,
+        horizontalPaddingDp: Int = 0,
+        verticalPaddingDp: Int = 0,
         onChange: (Boolean) -> Unit
     ): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setPadding(
+                dp(horizontalPaddingDp),
+                dp(verticalPaddingDp),
+                dp(horizontalPaddingDp),
+                dp(verticalPaddingDp)
+            )
             alpha = if (enabled) 1f else 0.38f
             isClickable = enabled
             isFocusable = enabled
+            if (enabled) {
+                background = rippleDrawable(Color.TRANSPARENT, radiusControlCompact)
+            }
         }
         row.addView(TextView(context).apply {
             text = title
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
             setTextColor(onSurface)
-            typeface = Typeface.create(typeface, Typeface.BOLD)
+            SiliconTypeface.applyWeight(this, 600, "title-small", 500)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(12)
             }
@@ -1471,21 +2003,19 @@ private class Controller(
         step: Float,
         valueText: (Float) -> String,
         enabled: Boolean,
-        onCommit: (() -> Unit)? = null,
         onValueChange: (Float) -> Unit
     ): View {
         val wrapper = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            alpha = if (enabled) 1f else 0.38f
-            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
+        val contentAlphaInt = if (enabled) 255 else (0.38f * 255f).roundToInt()
         val range = max - min
-        val rawStep = if (step > 0f) step else 0.5f
+        val safeStep = if (step > 0f) step else 0.5f
+
         fun snap(v: Float): Float {
             val clamped = v.coerceIn(min, max)
-            if (step <= 0f) return clamped
-            val offsets = ((clamped - min) / rawStep).roundToInt()
-            return (min + offsets * rawStep).coerceIn(min, max)
+            val snapped = ((clamped / safeStep).roundToInt() * safeStep)
+            return snapped.coerceIn(min, max)
         }
 
         val initial = snap(value)
@@ -1497,83 +2027,98 @@ private class Controller(
         }
         topRow.addView(TextView(context).apply {
             text = label
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
-            setTextColor(onSurface)
-            typeface = Typeface.create(typeface, Typeface.BOLD)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            setTextColor(ColorUtils.setAlphaComponent(onSurface, contentAlphaInt))
+            SiliconTypeface.applyWeight(this, 500)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         val valueLabel = TextView(context).apply {
             text = valueText(initial)
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
-            setTextColor(primary)
-            typeface = Typeface.create(typeface, Typeface.BOLD)
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
+            setTextColor(ColorUtils.setAlphaComponent(primary, contentAlphaInt))
+            SiliconTypeface.applyWeight(this, 700)
         }
         topRow.addView(valueLabel)
         wrapper.addView(topRow)
 
         if (range > 0.001f) {
+            wrapper.addView(spacer(dp(4)))
             val sliderRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(2), 0, 0)
             }
-            val useStep = if (step > 0f) {
-                val steps = range / rawStep
-                val rounded = steps.roundToInt()
-                if (rounded in 1..500 && abs(steps - rounded.toFloat()) < 0.001f) rawStep else 0f
-            } else 0f
 
-            val slider = Slider(context).apply {
+            val slider = ExpressiveSeekSliderView(context).apply {
                 isEnabled = enabled
-                valueFrom = 0f
-                valueTo = range
-                if (useStep > 0f) stepSize = useStep
-                val offset = (initial - min).coerceIn(0f, range)
-                this.value = if (useStep > 0f) {
-                    ((offset / useStep).roundToInt() * useStep).coerceIn(0f, range)
-                } else {
-                    offset
-                }
+                valueFrom = min
+                valueTo = max
+                keyStep = safeStep
+                this.value = initial
+                setTrackColors(active = primary, inactive = surfaceContainerHighest, thumb = primary)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = dp(4)
-                    marginEnd = dp(4)
+                    marginStart = dp(8)
+                    marginEnd = dp(8)
                 }
-                addOnChangeListener { _, raw, fromUser ->
-                    if (!fromUser) return@addOnChangeListener
-                    val actual = snap(min + raw)
-                    current = actual
-                    valueLabel.text = valueText(actual)
-                    onValueChange(actual)
-                }
-                addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
-                    override fun onStartTrackingTouch(slider: Slider) = Unit
-                    override fun onStopTrackingTouch(slider: Slider) {
-                        onCommit?.invoke()
-                    }
-                })
+            }
+
+            lateinit var btnDec: View
+            lateinit var btnInc: View
+            lateinit var iconDec: ImageView
+            lateinit var iconInc: ImageView
+
+            fun updateStepButtons() {
+                val decEnabled = enabled && current > min + 0.0001f
+                val incEnabled = enabled && current < max - 0.0001f
+                btnDec.isEnabled = decEnabled
+                btnInc.isEnabled = incEnabled
+                btnDec.isClickable = decEnabled
+                btnInc.isClickable = incEnabled
+                btnDec.alpha = if (decEnabled) 1f else 0.38f
+                btnInc.alpha = if (incEnabled) 1f else 0.38f
+                iconDec.setTintCompat(if (decEnabled) onSurface else onSurfaceVariant)
+                iconInc.setTintCompat(if (incEnabled) onSurface else onSurfaceVariant)
             }
 
             fun applyValue(next: Float) {
                 val snapped = snap(next)
                 current = snapped
+                slider.value = snapped
                 valueLabel.text = valueText(snapped)
-                val offset = (snapped - min).coerceIn(0f, range)
-                slider.value = if (useStep > 0f) {
-                    ((offset / useStep).roundToInt() * useStep).coerceIn(0f, range)
-                } else {
-                    offset
-                }
+                updateStepButtons()
                 onValueChange(snapped)
             }
 
-            val btnDec = stepButton("−") {
-                if (enabled) applyValue(current - rawStep)
+            val decPair = stepIconButton(R.drawable.ic_remove, "Decrease $label") {
+                if (enabled) applyValue(current - safeStep)
             }
-            btnDec.isEnabled = enabled && current > min + 0.0001f
-            val btnInc = stepButton("+") {
-                if (enabled) applyValue(current + rawStep)
+            btnDec = decPair.first
+            iconDec = decPair.second
+
+            val incPair = stepIconButton(R.drawable.ic_add, "Increase $label") {
+                if (enabled) applyValue(current + safeStep)
             }
-            btnInc.isEnabled = enabled && current < max - 0.0001f
+            btnInc = incPair.first
+            iconInc = incPair.second
+
+            slider.listener = object : ExpressiveSeekSliderView.Listener {
+                override fun onStartTrackingTouch(slider: ExpressiveSeekSliderView) = Unit
+                override fun onValueChanged(slider: ExpressiveSeekSliderView, value: Float, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val snapped = snap(value)
+                    slider.value = snapped
+                    if (snapped != current) {
+                        current = snapped
+                        valueLabel.text = valueText(snapped)
+                        updateStepButtons()
+                        onValueChange(snapped)
+                    }
+                }
+                override fun onStopTrackingTouch(slider: ExpressiveSeekSliderView) {
+                    slider.value = current
+                }
+            }
+
+            updateStepButtons()
             sliderRow.addView(btnDec)
             sliderRow.addView(slider)
             sliderRow.addView(btnInc)
@@ -1581,104 +2126,199 @@ private class Controller(
         } else {
             wrapper.addView(TextView(context).apply {
                 text = valueText(initial)
-                textSize = 12f
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
                 setTextColor(onSurfaceVariant)
             })
         }
         return wrapper
     }
 
-    private fun stepButton(text: String, onClick: () -> Unit): MaterialButton =
-        MaterialButton(
-            context, null, com.google.android.material.R.style.Widget_Material3_Button_OutlinedButton
-        ).apply {
-            this.text = text
-            textSize = 16f
-            insetTop = 0
-            insetBottom = 0
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(0, 0, 0, 0)
-            cornerRadius = dp(8)
-            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
-            setOnClickListener { onClick() }
-        }
-
-    private fun iconActionButton(
+    private fun stepIconButton(
         drawableRes: Int,
         description: String,
-        tint: Int = onSurfaceVariant,
         onClick: () -> Unit
-    ): MaterialButton {
-        val outValue = android.util.TypedValue()
-        context.theme.resolveAttribute(
-            android.R.attr.selectableItemBackgroundBorderless, outValue, true
-        )
-        return MaterialButton(
-            context, null, com.google.android.material.R.style.Widget_Material3_Button_IconButton
-        ).apply {
-            setIconResource(drawableRes)
-            iconTint = android.content.res.ColorStateList.valueOf(tint)
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            iconPadding = 0
-            insetTop = 0
-            insetBottom = 0
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(0, 0, 0, 0)
+    ): Pair<View, ImageView> {
+        val frame = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+            background = outlinedRippleDrawable(
+                fillColor = Color.TRANSPARENT,
+                strokeColor = outline,
+                strokeWidthPx = dp(1),
+                cornerRadiusPx = radiusSmall
+            )
             contentDescription = description
+            isClickable = true
+            isFocusable = true
             setOnClickListener { onClick() }
         }
+        val icon = ImageView(context).apply {
+            setImageResource(drawableRes)
+            setTintCompat(onSurface)
+            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        frame.addView(icon)
+        return frame to icon
     }
 
-    private fun labelText(text: String): TextView = TextView(context).apply {
+    private fun compactActionIconButton(
+        drawableRes: Int,
+        description: String,
+        enabled: Boolean,
+        tint: Int,
+        onClick: () -> Unit
+    ): View {
+        val frame = FrameLayout(context).apply {
+            isEnabled = enabled
+            isClickable = enabled
+            isFocusable = enabled
+            contentDescription = description
+            background = if (enabled) {
+                rippleDrawable(surfaceContainerLow, radiusControl)
+            } else {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = radiusControl
+                    setColor(surfaceContainerLow)
+                }
+            }
+            if (enabled) {
+                setOnClickListener { onClick() }
+            }
+        }
+        frame.addView(ImageView(context).apply {
+            setImageResource(drawableRes)
+            setTintCompat(tint)
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        return frame
+    }
+
+    private fun sectionLabel(text: String): TextView = TextView(context).apply {
         this.text = text
-        textSize = 11f
-        setTextColor(onSurfaceVariant)
+        TextViewCompat.setTextAppearance(this, R.style.TextAppearance_SiliconPlayer_SectionLabel)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(primary)
+        SiliconTypeface.applyWeight(this, 600, "label-large", 500)
+        setPadding(dp(4), 0, dp(4), dp(4))
     }
 
     private fun badgeView(text: String, bg: Int, fg: Int): TextView = TextView(context).apply {
         this.text = text
-        textSize = 10f
-        typeface = Typeface.create(typeface, Typeface.BOLD)
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+        SiliconTypeface.applyWeight(this, 700)
         setTextColor(fg)
         gravity = Gravity.CENTER
         setPadding(dp(7), dp(3), dp(7), dp(3))
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpf(6f)
+            cornerRadius = radiusCompact
             setColor(bg)
         }
     }
 
-    private fun baseCard(background: Int = surfaceContainerLow): MaterialCardView =
-        MaterialCardView(context).apply {
-            radius = dpf(16f)
+    private fun groupedCard(
+        isFirst: Boolean,
+        isLast: Boolean,
+        background: Int = surfaceContainerLow
+    ): MaterialCardView {
+        val top = if (isFirst) radiusPanel else radiusInner
+        val bottom = if (isLast) radiusPanel else radiusInner
+        return MaterialCardView(context).apply {
             cardElevation = 0f
             strokeWidth = 0
             setCardBackgroundColor(background)
+            shapeAppearanceModel = ShapeAppearanceModel.builder()
+                .setTopLeftCorner(CornerFamily.ROUNDED, top)
+                .setTopRightCorner(CornerFamily.ROUNDED, top)
+                .setBottomLeftCorner(CornerFamily.ROUNDED, bottom)
+                .setBottomRightCorner(CornerFamily.ROUNDED, bottom)
+                .build()
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
+    }
+
+    private fun rippleDrawable(fillColor: Int, cornerRadiusPx: Float): RippleDrawable {
+        val content = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = cornerRadiusPx
+            setColor(fillColor)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = cornerRadiusPx
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+    }
+
+    private fun rippleOverlayDrawable(topRadius: Float, bottomRadius: Float): RippleDrawable {
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = floatArrayOf(
+                topRadius, topRadius,
+                topRadius, topRadius,
+                bottomRadius, bottomRadius,
+                bottomRadius, bottomRadius
+            )
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask)
+    }
+
+    private fun outlinedRippleDrawable(
+        fillColor: Int,
+        strokeColor: Int,
+        strokeWidthPx: Int,
+        cornerRadiusPx: Float
+    ): RippleDrawable {
+        val content = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = cornerRadiusPx
+            setColor(fillColor)
+            setStroke(strokeWidthPx, strokeColor)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = cornerRadiusPx
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+    }
 
     private fun divider(color: Int, alpha: Float): View = View(context).apply {
         val a = (Color.alpha(color) * alpha).roundToInt().coerceIn(0, 255)
-        setBackgroundColor((color and 0x00FFFFFF) or (a shl 24))
+        setBackgroundColor(ColorUtils.setAlphaComponent(color, a))
         layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(1)
         )
     }
 
     private fun spacer(heightPx: Int): View = View(context).apply {
         layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, heightPx
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            heightPx
         )
     }
+
+    private fun resolveRippleColor(): Int {
+        val tv = TypedValue()
+        return if (context.theme.resolveAttribute(android.R.attr.colorControlHighlight, tv, true)) {
+            if (tv.resourceId != 0) context.getColorCompat(tv.resourceId) else tv.data
+        } else {
+            ColorUtils.setAlphaComponent(onSurface, 31)
+        }
+    }
+
+    private fun Context.getColorCompat(resId: Int): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) getColor(resId)
+        else @Suppress("DEPRECATION") resources.getColor(resId)
 
     private fun appColor(attr: Int): Int =
         MaterialColors.getColor(context, attr, Color.BLACK)
@@ -1692,23 +2332,8 @@ private class Controller(
             ?.takeIf { it != 0 }
             ?: matColor(fallbackAttr, Color.DKGRAY)
 
-    private fun blendColors(a: Int, b: Int, fraction: Float): Int {
-        val f = fraction.coerceIn(0f, 1f)
-        val aA = Color.alpha(a)
-        val aR = Color.red(a)
-        val aG = Color.green(a)
-        val aB = Color.blue(a)
-        val bA = Color.alpha(b)
-        val bR = Color.red(b)
-        val bG = Color.green(b)
-        val bB = Color.blue(b)
-        return Color.argb(
-            (aA + (bA - aA) * f).roundToInt(),
-            (aR + (bR - aR) * f).roundToInt(),
-            (aG + (bG - aG) * f).roundToInt(),
-            (aB + (bB - aB) * f).roundToInt()
-        )
-    }
+    private fun blendColors(a: Int, b: Int, fraction: Float): Int =
+        ColorUtils.blendARGB(a, b, fraction.coerceIn(0f, 1f))
 
     private fun formatDbLabel(valueDb: Float): String {
         val clean = if (abs(valueDb) < 0.05f) 0f else valueDb
@@ -1781,13 +2406,29 @@ private class Controller(
         }
         return parts.joinToString(" • ")
     }
+}
 
-    private fun mutateCurrentChainNoRebuild(next: EffectChain) {
-        customSavedChains[selectedScope] = next
-        selectedPresetIds[selectedScope] = if (next == EffectChain.Empty) PRESET_EMPTY_ID else PRESET_CUSTOM_ID
-        commitScopeChain(next)
-        applyTemp(temp)
+private fun computeAdaptiveDialogWidthPx(context: Context): Int {
+    val config = context.resources.configuration
+    val density = context.resources.displayMetrics.density
+    val screenWidthPx = context.resources.displayMetrics.widthPixels
+    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    if (!isLandscape) {
+        return (screenWidthPx * 0.92f).roundToInt().coerceAtMost((520f * density).roundToInt())
     }
+    val screenWidthDp = config.screenWidthDp
+    val fraction = when {
+        screenWidthDp >= 1400 -> 0.50f
+        screenWidthDp >= 1100 -> 0.56f
+        screenWidthDp >= 840 -> 0.62f
+        else -> 0.68f
+    }
+    val maxWidthDp = when {
+        screenWidthDp >= 1400 -> 900f
+        screenWidthDp >= 1100 -> 860f
+        else -> 800f
+    }
+    return (screenWidthPx * fraction).roundToInt().coerceAtMost((maxWidthDp * density).roundToInt())
 }
 
 private fun scrollMaxHeightPx(context: Context): Float {
