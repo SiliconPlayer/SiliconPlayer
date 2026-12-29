@@ -231,9 +231,10 @@ internal class SettingsListAdapter(
             SiliconTypeface.applyWeight(binding.descriptionText, 400)
             SiliconTypeface.applyWeight(binding.badgeText, 600)
             SiliconTypeface.applyWeight(binding.errorText, 500)
-            binding.switchWidget.setOnCheckedChangeListener { _, isChecked ->
+            binding.switchWidget.setOnCheckedChangeListener { view, isChecked ->
                 if (!suppressSwitchCallback) {
-                    boundItem?.onCheckedChange(isChecked)
+                    val callback = boundItem?.onCheckedChange ?: return@setOnCheckedChangeListener
+                    view.post { callback(isChecked) }
                 }
             }
             binding.cardContainer.setOnClickListener {
@@ -297,9 +298,10 @@ internal class SettingsListAdapter(
             SiliconTypeface.applyWeight(binding.titleText, 500)
             SiliconTypeface.applyWeight(binding.descriptionText, 400)
             SiliconTypeface.applyWeight(binding.badgeText, 600)
-            binding.switchWidget.setOnCheckedChangeListener { _, isChecked ->
+            binding.switchWidget.setOnCheckedChangeListener { view, isChecked ->
                 if (!suppressSwitchCallback) {
-                    boundItem?.onCheckedChange(isChecked)
+                    val callback = boundItem?.onCheckedChange ?: return@setOnCheckedChangeListener
+                    view.post { callback(isChecked) }
                 }
             }
             binding.cardContainer.setOnClickListener {
@@ -333,9 +335,10 @@ internal class SettingsListAdapter(
             SiliconTypeface.applyWeight(binding.coreNameText, 500)
             SiliconTypeface.applyWeight(binding.priorityBadgeText, 500)
             SiliconTypeface.applyWeight(binding.extensionsText, 400)
-            binding.coreSwitch.setOnCheckedChangeListener { _, isChecked ->
+            binding.coreSwitch.setOnCheckedChangeListener { view, isChecked ->
                 if (!suppressSwitchCallback) {
-                    boundItem?.onToggle(isChecked)
+                    val callback = boundItem?.onToggle ?: return@setOnCheckedChangeListener
+                    view.post { callback(isChecked) }
                 }
             }
             binding.cardContainer.setOnClickListener {
