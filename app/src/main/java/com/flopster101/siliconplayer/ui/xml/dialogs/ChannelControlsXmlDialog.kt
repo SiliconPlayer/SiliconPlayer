@@ -1,22 +1,32 @@
 package com.flopster101.siliconplayer.ui.xml.dialogs
 
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.graphics.ColorUtils
 import androidx.core.widget.TextViewCompat
+import androidx.dynamicanimation.animation.FloatValueHolder
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.flopster101.siliconplayer.NativeBridge
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
-import com.google.android.material.color.MaterialColors
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 
 object ChannelControlsXmlDialog {
 
@@ -27,7 +37,28 @@ object ChannelControlsXmlDialog {
         val available: Boolean = true
     )
 
+    private class ChipHandle(
+        val root: FrameLayout,
+        val label: TextView,
+        val bgDrawable: GradientDrawable,
+        val maskDrawable: GradientDrawable,
+        var currentBgColor: Int,
+        var currentFgColor: Int,
+        var currentCornerPx: Float,
+        var currentItem: ChannelItem,
+        var pressed: Boolean = false,
+        var bgAnim: ValueAnimator? = null,
+        var fgAnim: ValueAnimator? = null,
+        val cornerSpring: SpringAnimation
+    )
+
     private val paulaRegex = Regex("^Paula ([LR])(\\d+)$")
+
+    private val helpPoints = listOf(
+        "Tap a channel to mute or unmute it. Long press to solo it, muting every other channel.",
+        "Unavailable channels stay dimmed and update while this dialog is open.",
+        "A core may have its own configurable channels, or only master channels."
+    )
 
     private fun sortForDisplay(items: List<ChannelItem>): List<ChannelItem> {
         if (items.isEmpty() || items.any { !paulaRegex.matches(it.name) }) return items
@@ -41,103 +72,20 @@ object ChannelControlsXmlDialog {
         )
     }
 
-    private class MaxHeightScrollView(context: Context) : ScrollView(context) {
-        var maxHeightPx: Int = Int.MAX_VALUE
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            super.onMeasure(
-                widthMeasureSpec,
-                MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
-            )
-        }
-    }
-
     fun show(context: Context, onDismiss: () -> Unit = {}): AlertDialog {
-        val density = context.resources.displayMetrics.density
-        val dp = { value: Int -> (value * density).toInt() }
-
-        val primaryContainer = MaterialColors.getColor(
-            context, com.google.android.material.R.attr.colorPrimaryContainer, 0
+        val palette = XmlDialogPalette(context)
+        val fastOutSlowIn = FastOutSlowInInterpolator()
+        val unavailableBg = ColorUtils.setAlphaComponent(
+            palette.surfaceContainerLow,
+            (0.45f * 255f).toInt()
         )
-        val onPrimaryContainer = MaterialColors.getColor(
-            context, com.google.android.material.R.attr.colorOnPrimaryContainer, 0
+        val unavailableFg = ColorUtils.setAlphaComponent(
+            palette.onSurfaceVariant,
+            (0.70f * 255f).toInt()
         )
-        val surfaceContainerLow = runCatching {
-            MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurfaceContainerLow, 0)
-        }.getOrDefault(
-            MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurfaceVariant, 0)
-        )
-        val onSurfaceVariant = MaterialColors.getColor(
-            context, com.google.android.material.R.attr.colorOnSurfaceVariant, 0
-        )
-        val alphaLowSurface = (surfaceContainerLow and 0x00FFFFFF) or (0x73 shl 24)
-        val alphaDimContent = (onSurfaceVariant and 0x00FFFFFF) or (0xB3 shl 24)
-
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(8))
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        val masterContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        val decoderSection = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        root.addView(sectionLabel(context, dp, "Master channels"))
-        root.addView(masterContainer, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) })
-
-        root.addView(decoderSection, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(14) })
-        decoderSection.addView(sectionLabel(context, dp, "Core channels"))
-        val decoderScroll = MaxHeightScrollView(context).apply {
-            maxHeightPx = dp(176)
-            isFillViewport = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-        }
-        val decoderGrid = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        decoderScroll.addView(decoderGrid, ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        decoderSection.addView(decoderScroll)
-
-        val actionsRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(14), 0, 0)
-        }
-        val btnUnmuteAll = MaterialButton(
-            context, null, com.google.android.material.R.style.Widget_Material3_Button_TextButton
-        ).apply {
-            text = "Unmute all"
-            insetTop = 0
-            insetBottom = 0
-        }
-        val btnHelp = MaterialButton(
-            context, null, com.google.android.material.R.style.Widget_Material3_Button_TextButton
-        ).apply {
-            text = "Help"
-            insetTop = 0
-            insetBottom = 0
-        }
-        actionsRow.addView(btnUnmuteAll)
-        actionsRow.addView(btnHelp)
-        root.addView(actionsRow)
+        val activeCornerPx = palette.dpf(20f)
+        val inactiveCornerPx = palette.dpf(10f)
+        val pressedCornerPx = palette.dpf(8f)
 
         var masterChannels = listOf(
             ChannelItem("Left", 0, false, true),
@@ -179,83 +127,251 @@ object ChannelControlsXmlDialog {
             decoderChannels = sortForDisplay(rawItems)
         }
 
-        lateinit var rebuild: () -> Unit
+        val masterContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val decoderSection = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = palette.dp(16) }
+        }
+        decoderSection.addView(createDialogSectionLabel(context, palette, "Core channels", bottomPaddingDp = 8))
+        val decoderScroll = MaxHeightScrollView(context).apply {
+            maxHeightPx = palette.dpf(176f)
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+        }
+        val decoderGrid = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        decoderScroll.addView(
+            decoderGrid,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        decoderSection.addView(decoderScroll)
 
+        var masterHandles = emptyList<ChipHandle>()
+        var decoderHandles = emptyList<ChipHandle>()
+        var masterSignature = emptyList<Pair<Int, String>>()
+        var decoderSignature = emptyList<Pair<Int, String>>()
+
+        fun targetBg(item: ChannelItem): Int = when {
+            !item.available -> unavailableBg
+            !item.muted -> palette.primaryContainer
+            else -> palette.surfaceContainerLow
+        }
+
+        fun targetFg(item: ChannelItem): Int = when {
+            !item.available -> unavailableFg
+            !item.muted -> palette.onPrimaryContainer
+            else -> palette.onSurfaceVariant
+        }
+
+        fun targetCorner(handle: ChipHandle): Float = when {
+            handle.pressed && handle.currentItem.available -> pressedCornerPx
+            handle.currentItem.available && !handle.currentItem.muted -> activeCornerPx
+            else -> inactiveCornerPx
+        }
+
+        fun applyChipState(handle: ChipHandle, item: ChannelItem, animate: Boolean) {
+            val isActive = item.available && !item.muted
+            handle.currentItem = item
+            handle.root.isClickable = item.available
+            handle.root.isLongClickable = item.available
+            handle.root.isFocusable = item.available
+            handle.label.text = item.name
+            SiliconTypeface.applyWeight(handle.label, if (isActive) 700 else 500)
+
+            val wantedBg = targetBg(item)
+            val wantedFg = targetFg(item)
+            val wantedCorner = targetCorner(handle)
+
+            if (animate) {
+                if (handle.currentBgColor != wantedBg) {
+                    handle.bgAnim?.cancel()
+                    val startBg = handle.currentBgColor
+                    handle.bgAnim = ValueAnimator.ofArgb(startBg, wantedBg).apply {
+                        duration = 200L
+                        interpolator = fastOutSlowIn
+                        addUpdateListener { anim ->
+                            val c = anim.animatedValue as Int
+                            handle.currentBgColor = c
+                            handle.bgDrawable.setColor(c)
+                        }
+                        start()
+                    }
+                }
+                if (handle.currentFgColor != wantedFg) {
+                    handle.fgAnim?.cancel()
+                    val startFg = handle.currentFgColor
+                    handle.fgAnim = ValueAnimator.ofArgb(startFg, wantedFg).apply {
+                        duration = 200L
+                        interpolator = fastOutSlowIn
+                        addUpdateListener { anim ->
+                            val c = anim.animatedValue as Int
+                            handle.currentFgColor = c
+                            handle.label.setTextColor(c)
+                        }
+                        start()
+                    }
+                }
+                handle.cornerSpring.animateToFinalPosition(wantedCorner)
+            } else {
+                handle.bgAnim?.cancel()
+                handle.fgAnim?.cancel()
+                handle.cornerSpring.cancel()
+                handle.currentBgColor = wantedBg
+                handle.currentFgColor = wantedFg
+                handle.currentCornerPx = wantedCorner
+                handle.bgDrawable.setColor(wantedBg)
+                handle.label.setTextColor(wantedFg)
+                handle.bgDrawable.cornerRadius = wantedCorner
+                handle.maskDrawable.cornerRadius = wantedCorner
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
         fun buildGrid(
             container: LinearLayout,
             items: List<ChannelItem>,
             onToggleMute: (ChannelItem) -> Unit,
             onSoloHold: (ChannelItem) -> Unit
-        ) {
+        ): List<ChipHandle> {
             container.removeAllViews()
+            val handles = ArrayList<ChipHandle>(items.size)
             val columns = when {
                 items.size == 4 -> 2
                 items.size <= 2 -> items.size.coerceAtLeast(1)
                 else -> 3
             }
-            items.chunked(columns).forEach { rowItems ->
+            val rows = items.chunked(columns)
+            rows.forEachIndexed { rowIndex, rowItems ->
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = dp(8) }
+                    ).apply {
+                        if (rowIndex > 0) topMargin = palette.dp(8)
+                    }
                 }
-                rowItems.forEachIndexed { index, item ->
+                rowItems.forEachIndexed { colIndex, item ->
                     val isActive = item.available && !item.muted
-                    val bg = when {
-                        !item.available -> alphaLowSurface
-                        isActive -> primaryContainer
-                        else -> surfaceContainerLow
+                    val initBg = targetBg(item)
+                    val initFg = targetFg(item)
+                    val initCorner = if (isActive) activeCornerPx else inactiveCornerPx
+                    val bgDrawable = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = initCorner
+                        setColor(initBg)
                     }
-                    val fg = when {
-                        !item.available -> alphaDimContent
-                        isActive -> onPrimaryContainer
-                        else -> onSurfaceVariant
+                    val maskDrawable = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = initCorner
+                        setColor(Color.WHITE)
                     }
-                    val corner = dp(if (isActive) 20 else 10)
-                    val card = MaterialCardView(context).apply {
-                        radius = corner.toFloat()
-                        cardElevation = 0f
-                        strokeWidth = 0
-                        setCardBackgroundColor(bg)
+                    val ripple = RippleDrawable(
+                        ColorStateList.valueOf(palette.rippleColor),
+                        bgDrawable,
+                        maskDrawable
+                    )
+                    val chip = FrameLayout(context).apply {
+                        background = ripple
                         isClickable = item.available
+                        isLongClickable = item.available
                         isFocusable = item.available
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (index > 0) marginStart = dp(8)
+                            if (colIndex > 0) marginStart = palette.dp(8)
                         }
                     }
                     val label = TextView(context).apply {
                         text = item.name
+                        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+                        SiliconTypeface.applyWeight(this, if (isActive) 700 else 500)
+                        setTextColor(initFg)
                         gravity = Gravity.CENTER
-                        setTextColor(fg)
-                        setTypeface(typeface, if (isActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                         maxLines = 1
-                        setPadding(dp(10), dp(8), dp(10), dp(8))
-                        layoutParams = ViewGroup.LayoutParams(
+                        setPadding(palette.dp(10), palette.dp(8), palette.dp(10), palette.dp(8))
+                        layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.CENTER
                         )
                     }
                     TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
                         label, 9, 14, 1, TypedValue.COMPLEX_UNIT_SP
                     )
-                    card.addView(label)
-                    if (item.available) {
-                        card.setOnClickListener { onToggleMute(item) }
-                        card.setOnLongClickListener {
-                            onSoloHold(item)
-                            true
+                    chip.addView(label)
+
+                    val cornerHolder = FloatValueHolder(initCorner)
+                    val spring = SpringAnimation(cornerHolder).apply {
+                        spring = SpringForce(initCorner).apply {
+                            dampingRatio = 0.65f
+                            stiffness = 420f
                         }
                     }
-                    row.addView(card)
+                    val handle = ChipHandle(
+                        root = chip,
+                        label = label,
+                        bgDrawable = bgDrawable,
+                        maskDrawable = maskDrawable,
+                        currentBgColor = initBg,
+                        currentFgColor = initFg,
+                        currentCornerPx = initCorner,
+                        currentItem = item,
+                        cornerSpring = spring
+                    )
+                    spring.addUpdateListener { _, value, _ ->
+                        val clamped = value.coerceAtLeast(0f)
+                        handle.currentCornerPx = clamped
+                        bgDrawable.cornerRadius = clamped
+                        maskDrawable.cornerRadius = clamped
+                    }
+
+                    chip.setOnTouchListener { _, event ->
+                        if (!handle.currentItem.available) return@setOnTouchListener false
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                handle.pressed = true
+                                handle.cornerSpring.animateToFinalPosition(pressedCornerPx)
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                handle.pressed = false
+                                handle.cornerSpring.animateToFinalPosition(targetCorner(handle))
+                            }
+                        }
+                        false
+                    }
+                    chip.setOnClickListener {
+                        if (handle.currentItem.available) onToggleMute(handle.currentItem)
+                    }
+                    chip.setOnLongClickListener {
+                        if (handle.currentItem.available) {
+                            onSoloHold(handle.currentItem)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    handles.add(handle)
+                    row.addView(chip)
                 }
                 repeat(columns - rowItems.size) {
-                    row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                    row.addView(
+                        View(context),
+                        LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = palette.dp(8) }
+                    )
                 }
                 container.addView(row)
             }
+            return handles
         }
+
+        lateinit var syncUi: (Boolean) -> Unit
 
         fun toggleMasterMute(item: ChannelItem) {
             clearMasterSoloFlags()
@@ -264,7 +380,7 @@ object ChannelControlsXmlDialog {
                 if (existing.channelIndex == item.channelIndex) existing.copy(muted = !existing.muted)
                 else existing
             }
-            rebuild()
+            syncUi(true)
         }
 
         fun soloMasterChannel(item: ChannelItem) {
@@ -278,7 +394,7 @@ object ChannelControlsXmlDialog {
             masterChannels = masterChannels.map {
                 it.copy(muted = if (isOnlyActive) false else it.channelIndex != item.channelIndex)
             }
-            rebuild()
+            syncUi(true)
         }
 
         fun toggleDecoderMute(item: ChannelItem) {
@@ -288,7 +404,7 @@ object ChannelControlsXmlDialog {
                 if (existing.channelIndex == item.channelIndex) existing.copy(muted = !existing.muted)
                 else existing
             }
-            rebuild()
+            syncUi(true)
         }
 
         fun soloDecoderChannel(item: ChannelItem) {
@@ -304,7 +420,7 @@ object ChannelControlsXmlDialog {
                 if (!channel.available) channel
                 else channel.copy(muted = if (isOnlyActive) false else channel.channelIndex != item.channelIndex)
             }
-            rebuild()
+            syncUi(true)
         }
 
         fun unmuteAll() {
@@ -315,107 +431,99 @@ object ChannelControlsXmlDialog {
             masterChannels = masterChannels.map { it.copy(muted = false) }
             runCatching { NativeBridge.clearDecoderToggleChannelMutes() }
             decoderChannels = decoderChannels.map { it.copy(muted = false) }
-            rebuild()
+            syncUi(true)
         }
 
-        rebuild = {
-            buildGrid(masterContainer, masterChannels, ::toggleMasterMute, ::soloMasterChannel)
+        syncUi = { animate ->
+            val nextMasterSig = masterChannels.map { it.channelIndex to it.name }
+            if (nextMasterSig != masterSignature) {
+                masterSignature = nextMasterSig
+                masterHandles = buildGrid(masterContainer, masterChannels, ::toggleMasterMute, ::soloMasterChannel)
+            } else {
+                masterChannels.forEachIndexed { idx, item ->
+                    masterHandles.getOrNull(idx)?.let { applyChipState(it, item, animate) }
+                }
+            }
+
             decoderSection.visibility = if (decoderChannels.isEmpty()) View.GONE else View.VISIBLE
-            buildGrid(decoderGrid, decoderChannels, ::toggleDecoderMute, ::soloDecoderChannel)
+            val nextDecoderSig = decoderChannels.map { it.channelIndex to it.name }
+            if (nextDecoderSig != decoderSignature) {
+                decoderSignature = nextDecoderSig
+                decoderHandles = buildGrid(decoderGrid, decoderChannels, ::toggleDecoderMute, ::soloDecoderChannel)
+            } else {
+                decoderChannels.forEachIndexed { idx, item ->
+                    decoderHandles.getOrNull(idx)?.let { applyChipState(it, item, animate) }
+                }
+            }
         }
 
-        loadMasterState()
-        loadDecoderState()
-        rebuild()
-
-        btnUnmuteAll.setOnClickListener { unmuteAll() }
-        btnHelp.setOnClickListener {
-            showHelp(context)
-        }
-
-        val titleView = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(20), dp(12), dp(4))
-        }
-        titleView.addView(TextView(context).apply {
-            text = "Channel controls"
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
-            setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, 0))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val titleHelp = MaterialButton(
-            context, null, com.google.android.material.R.style.Widget_Material3_Button_IconButton
-        ).apply {
-            setIconResource(com.flopster101.siliconplayer.R.drawable.ic_info)
+        val helpButton = createDialogFlatIconButton(
+            context = context,
+            palette = palette,
+            iconRes = R.drawable.ic_info,
             contentDescription = "Help"
-            insetTop = 0
-            insetBottom = 0
+        ) {
+            showFloatingHelpDialog(
+                context = context,
+                title = "Channel controls help",
+                points = helpPoints
+            )
         }
-        titleView.addView(titleHelp)
-
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setCustomTitle(titleView)
-            .setView(root)
-            .setPositiveButton("Done", null)
-            .create()
+        val unmuteButton = createDialogFlatActionButton(
+            context = context,
+            palette = palette,
+            text = "Unmute all",
+            iconRes = R.drawable.ic_refresh
+        ) { unmuteAll() }
 
         val handler = Handler(Looper.getMainLooper())
         var polling = false
+        val dialogHandle = createFloatingXmlDialog(
+            context = context,
+            palette = palette,
+            title = "Channel controls",
+            confirmText = "Done",
+            confirmIconRes = R.drawable.ic_check,
+            dismissText = null,
+            bodyMaxHeightDp = 460f,
+            headerAction = helpButton,
+            leadingFooterAction = unmuteButton,
+            onConfirmClick = { it.dismiss() },
+            onDismiss = {
+                polling = false
+                handler.removeCallbacksAndMessages(null)
+                onDismiss()
+            }
+        )
+
+        dialogHandle.bodyContainer.addView(
+            createDialogSectionLabel(context, palette, "Master channels", bottomPaddingDp = 8)
+        )
+        dialogHandle.bodyContainer.addView(masterContainer)
+        dialogHandle.bodyContainer.addView(decoderSection)
+
+        loadMasterState()
+        loadDecoderState()
+        syncUi(false)
+
         val pollRunnable = object : Runnable {
             override fun run() {
-                if (!polling || !dialog.isShowing) return
+                if (!polling || !dialogHandle.dialog.isShowing) return
                 val beforeMaster = masterChannels
                 val beforeDecoder = decoderChannels
                 loadMasterState()
                 loadDecoderState()
                 if (beforeMaster != masterChannels || beforeDecoder != decoderChannels) {
-                    rebuild()
+                    syncUi(true)
                 }
                 handler.postDelayed(this, 500L)
             }
         }
-
-        titleHelp.setOnClickListener { showHelp(context) }
-
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                dialog.dismiss()
-            }
+        dialogHandle.dialog.setOnShowListener {
             polling = true
             handler.postDelayed(pollRunnable, 500L)
         }
-        dialog.setOnDismissListener {
-            polling = false
-            handler.removeCallbacksAndMessages(null)
-            onDismiss()
-        }
-        dialog.show()
-        return dialog
-    }
-
-    private fun sectionLabel(context: Context, dp: (Int) -> Int, text: String): TextView =
-        TextView(context).apply {
-            this.text = text
-            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
-            setTextColor(
-                MaterialColors.getColor(
-                    context, com.google.android.material.R.attr.colorOnSurface, 0
-                )
-            )
-        }
-
-    private fun showHelp(context: Context) {
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Channel controls help")
-            .setMessage(
-                listOf(
-                    "Tap a channel to mute or unmute it. Long press to solo it, muting every other channel.",
-                    "Unavailable channels stay dimmed and update while this dialog is open.",
-                    "A core may have its own configurable channels, or only master channels."
-                ).joinToString("\n\n") { "• $it" }
-            )
-            .setPositiveButton("OK", null)
-            .show()
+        dialogHandle.dialog.showAdaptiveFloating()
+        return dialogHandle.dialog
     }
 }
