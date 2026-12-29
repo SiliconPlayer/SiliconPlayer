@@ -484,7 +484,8 @@ class MainXmlShellHost(
                 return
             }
             val currentFragment = activity.supportFragmentManager.findFragmentByTag(tagFor(activeView))
-            if (currentFragment is SettingsHostXmlFragment && currentFragment.popRoute()) {
+            if (currentFragment is SettingsHostXmlFragment) {
+                if (!currentFragment.popRoute()) exitSettings()
                 return
             }
             if (currentFragment is NetworkBrowserXmlFragment && currentFragment.handleBack()) {
@@ -1180,7 +1181,7 @@ class MainXmlShellHost(
                         UrlOrPathXmlDialog.show(activity) { input -> openPathOrUrl(input) }
                     }
 
-                    override fun onOpenSettings() = selectDestination(MainView.Settings)
+                    override fun onOpenSettings() = openSettingsRoute(SettingsRoute.Root)
                     override fun onOpenPlayerSurface() = setPlayerExpanded(true)
                     override fun onOpenFiles() {
                         remoteBrowserController.clearMode()
@@ -1325,7 +1326,7 @@ class MainXmlShellHost(
                     override fun onOpenUrlOrPath() {
                         UrlOrPathXmlDialog.show(activity) { input -> openPathOrUrl(input) }
                     }
-                    override fun onOpenSettings() = selectDestination(MainView.Settings)
+                    override fun onOpenSettings() = openSettingsRoute(SettingsRoute.Root)
 
                     override fun onShowEntryMenu(item: BrowserEntryUiItem, anchor: android.view.View): Boolean {
                         return remoteBrowserController.onShowEntryMenu(item, anchor)
@@ -1490,7 +1491,7 @@ class MainXmlShellHost(
                         togglePinnedHomeEntry(path, isFolder, title)
 
                     override fun onNavigateBack() = selectDestination(MainView.Home)
-                    override fun onSettingsRequested() = selectDestination(MainView.Settings)
+                    override fun onSettingsRequested() = openSettingsRoute(SettingsRoute.Library)
                     override fun onPlayTrack(path: String, title: String?, artist: String?) {
                         loadAndPlayTrack(path, title, artist)
                     }
@@ -1533,14 +1534,7 @@ class MainXmlShellHost(
 
             is SettingsHostXmlFragment -> {
                 fragment.hostBridge = object : SettingsHostXmlFragment.HostBridge {
-                    override fun onExitSettings() {
-                        val target = if (previousNonSettingsView == MainView.Settings) {
-                            MainView.Home
-                        } else {
-                            previousNonSettingsView
-                        }
-                        selectDestination(target)
-                    }
+                    override fun onExitSettings() = exitSettings()
 
                     override fun onOpenAudioEffects() {
                         showAudioEffectsDialog()
@@ -4266,24 +4260,28 @@ class MainXmlShellHost(
         )
     }
 
+    private fun exitSettings() {
+        selectDestination(previousNonSettingsView.takeUnless { it == MainView.Settings } ?: MainView.Home)
+    }
+
     private fun openSettingsRoute(route: SettingsRoute) {
         setPlayerExpanded(false)
         val fm = activity.supportFragmentManager
         val existing = fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment
         if (existing != null) {
             selectDestination(MainView.Settings)
-            existing.navigateTo(route)
+            existing.navigateTo(route, resetHistory = true)
             return
         }
         selectDestination(MainView.Settings)
         mainHandler.post {
             val settings = fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment
             if (settings != null) {
-                settings.navigateTo(route)
+                settings.navigateTo(route, resetHistory = true)
             } else {
                 mainHandler.postDelayed({
                     (fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment)
-                        ?.navigateTo(route)
+                        ?.navigateTo(route, resetHistory = true)
                 }, 80L)
             }
         }
@@ -4373,10 +4371,8 @@ class MainXmlShellHost(
             )
         }
 
-        override fun onDecoderSettings() {
-            setPlayerExpanded(false)
-            selectDestination(MainView.Settings)
-        }
+        override fun onDecoderSettings() =
+            openSettingsRoute(SettingsRoute.Root)
 
         override fun onExportAudio() {
             val path = activeTrackPath

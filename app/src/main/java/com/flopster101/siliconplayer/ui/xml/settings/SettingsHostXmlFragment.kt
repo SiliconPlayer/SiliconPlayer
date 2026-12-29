@@ -600,9 +600,13 @@ class SettingsHostXmlFragment : Fragment() {
         super.onDestroyView()
     }
 
-    fun navigateTo(route: SettingsRoute, coreName: String? = null) {
+    fun navigateTo(route: SettingsRoute, coreName: String? = null, resetHistory: Boolean = false) {
         val previous = backStack.lastOrNull()?.route ?: SettingsRoute.Root
-        saveCurrentScrollPosition()
+        if (resetHistory) {
+            backStack.clear()
+        } else {
+            saveCurrentScrollPosition()
+        }
         pluginPriorityEditMode = false
         if (route == SettingsRoute.AudioPlugins) {
             loadOrderedPluginNames()
