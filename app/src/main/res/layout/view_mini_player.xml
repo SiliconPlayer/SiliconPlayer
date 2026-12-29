@@ -28,7 +28,7 @@
         android:nextFocusRight="@id/mini_btn_stop"
         android:theme="@style/ThemeOverlay.SiliconPlayer.MiniPlayer"
         app:cardBackgroundColor="?attr/colorSurface"
-        app:cardCornerRadius="@dimen/radius_card"
+        app:cardCornerRadius="@dimen/radius_dialog"
         app:cardElevation="3dp"
         app:strokeWidth="0dp">
 
@@ -48,11 +48,15 @@
                 android:paddingEnd="8dp"
                 android:paddingBottom="10dp">
 
-                <FrameLayout
+                <com.google.android.material.card.MaterialCardView
                     android:id="@+id/mini_artwork_container"
                     android:layout_width="46dp"
                     android:layout_height="46dp"
-                    android:background="?attr/colorSurfaceVariant">
+                    app:cardBackgroundColor="?attr/colorSurfaceVariant"
+                    app:cardCornerRadius="8dp"
+                    app:cardElevation="0dp"
+                    app:cardPreventCornerOverlap="false"
+                    app:strokeWidth="0dp">
 
                     <com.google.android.material.imageview.ShapeableImageView
                         android:id="@+id/mini_artwork_image"
@@ -69,7 +73,7 @@
                         android:contentDescription="@string/mini_no_artwork_cd"
                         android:src="@drawable/ic_placeholder_music_note"
                         app:tint="?attr/colorOnSurfaceVariant" />
-                </FrameLayout>
+                </com.google.android.material.card.MaterialCardView>
 
                 <LinearLayout
                     android:layout_width="0dp"

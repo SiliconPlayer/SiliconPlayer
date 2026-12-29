@@ -120,6 +120,7 @@ class MiniPlayerViewController(
         val density = binding.root.resources.displayMetrics.density
         val cornerRatio = state.artworkCornerRadiusDp.coerceIn(0, 48) / 48f
         val cornerRadiusPx = 23f * cornerRatio * density
+        binding.miniArtworkContainer.radius = cornerRadiusPx
         binding.miniArtworkImage.shapeAppearanceModel = ShapeAppearanceModel.builder()
             .setAllCorners(CornerFamily.ROUNDED, cornerRadiusPx)
             .build()
