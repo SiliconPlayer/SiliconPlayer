@@ -20,16 +20,9 @@
             style="?attr/collapsingToolbarLayoutLargeStyle"
             android:layout_width="match_parent"
             android:layout_height="152dp"
-            android:paddingStart="4dp"
             app:contentScrim="?android:attr/colorBackground"
-            app:expandedTitleGravity="bottom|start"
-            app:expandedTitleMarginBottom="29dp"
-            app:expandedTitleMarginStart="24dp"
             app:layout_scrollFlags="scroll|exitUntilCollapsed|snap"
-            app:collapsedTitleTextAppearance="@style/TextAppearance.SiliconPlayer.HomeTitleCollapsed"
-            app:expandedTitleTextAppearance="@style/TextAppearance.SiliconPlayer.HomeTitleExpanded"
-            app:title="Silicon Player"
-            app:titleCollapseMode="scale">
+            app:titleEnabled="false">
 
             <com.google.android.material.appbar.MaterialToolbar
                 android:id="@+id/homeToolbar"
@@ -69,6 +62,24 @@
                         app:tint="?attr/colorOnSurface" />
                 </LinearLayout>
             </com.google.android.material.appbar.MaterialToolbar>
+
+            <TextView
+                android:id="@+id/tvHomeTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|start"
+                android:layout_marginStart="16dp"
+                android:background="@drawable/bg_pill_ripple"
+                android:clickable="true"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
+                android:text="Silicon Player"
+                android:textAppearance="@style/TextAppearance.SiliconPlayer.HomeTitleExpanded"
+                android:textColor="?attr/colorOnSurface" />
         </com.google.android.material.appbar.CollapsingToolbarLayout>
     </com.google.android.material.appbar.AppBarLayout>
 

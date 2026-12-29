@@ -7,7 +7,6 @@ import android.content.res.Configuration
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Paint
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.SystemClock
@@ -15,11 +14,8 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.TypefaceSpan
 import android.util.LruCache
-import android.util.TypedValue
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -29,6 +25,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -81,6 +78,7 @@ import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.writePinnedHomeEntries
 import com.flopster101.siliconplayer.writeRecentEntries
 import com.google.android.material.animation.AnimationUtils
+import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
@@ -89,7 +87,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
-import kotlin.math.abs
 
 private const val LIVE_METADATA_SWAP_DELAY_MS = 360L
 private const val RECENT_INSERT_ANIM_DURATION_MS = 360L
@@ -145,10 +142,8 @@ class HomeXmlFragment : Fragment() {
     private val introViews = mutableListOf<Pair<View, Int>>()
     private val pendingRecentAnimations = mutableListOf<Pair<View, Float>>()
     private var homeIntroPlayed: Boolean = false
-    private var titleTouchDownX: Float = 0f
-    private var titleTouchDownY: Float = 0f
-    private var titleTapTracking: Boolean = false
-    private var titleTouchDownView: Int = 0
+    private var lastTitleOffset: Int = 0
+    private var titleOffsetListener: AppBarLayout.OnOffsetChangedListener? = null
 
     private val thumbCache = object : LruCache<String, Bitmap>(4 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -165,7 +160,6 @@ class HomeXmlFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        SiliconTypeface.applyToolbarWeights(binding.homeCollapsingToolbar, 700)
         setupTitleTapToPlayer()
 
         binding.btnOpenUrl.setOnClickListener { host?.onOpenUrlOrPath() }
@@ -198,85 +192,38 @@ class HomeXmlFragment : Fragment() {
 
 
     private fun setupTitleTapToPlayer() {
-        val ctx = context ?: return
-        val slop = ViewConfiguration.get(ctx).scaledTouchSlop
-        val listener = View.OnTouchListener { view, event ->
-            handleTitleTouch(view, event, slop)
+        val title = binding.tvHomeTitle
+        SiliconTypeface.applyWeight(title, 700, "headline-medium", 400)
+        title.setOnClickListener { host?.onOpenPlayerSurface() }
+        val listener = AppBarLayout.OnOffsetChangedListener { appBar, verticalOffset ->
+            lastTitleOffset = verticalOffset
+            updateHomeTitleTransform(appBar.totalScrollRange, verticalOffset)
         }
-        binding.homeCollapsingToolbar.setOnTouchListener(listener)
-        binding.homeToolbar.setOnTouchListener(listener)
+        titleOffsetListener = listener
+        binding.homeAppBar.addOnOffsetChangedListener(listener)
+        title.doOnLayout {
+            val appBar = _binding?.homeAppBar ?: return@doOnLayout
+            updateHomeTitleTransform(appBar.totalScrollRange, lastTitleOffset)
+        }
     }
 
-    private fun handleTitleTouch(view: View, event: MotionEvent, slop: Int): Boolean {
-        val dx = if (view === binding.homeCollapsingToolbar) 0f else view.left.toFloat()
-        val x = event.x + dx
-        val y = event.y
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                titleTouchDownX = event.x
-                titleTouchDownY = event.y
-                titleTouchDownView = view.id
-                titleTapTracking = isInTitleHitArea(x, y)
-                return titleTapTracking
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (titleTapTracking && view.id == titleTouchDownView) {
-                    val moved = abs(event.x - titleTouchDownX) > slop ||
-                        abs(event.y - titleTouchDownY) > slop
-                    if (moved) titleTapTracking = false
-                }
-            }
-            MotionEvent.ACTION_UP -> {
-                if (titleTapTracking && view.id == titleTouchDownView) {
-                    titleTapTracking = false
-                    val moved = abs(event.x - titleTouchDownX) > slop ||
-                        abs(event.y - titleTouchDownY) > slop
-                    if (!moved) host?.onOpenPlayerSurface()
-                    return true
-                }
-            }
-            MotionEvent.ACTION_CANCEL -> titleTapTracking = false
+    private fun updateHomeTitleTransform(totalScrollRange: Int, verticalOffset: Int) {
+        val title = _binding?.tvHomeTitle ?: return
+        if (title.width <= 0 || title.height <= 0) return
+        val fraction = if (totalScrollRange > 0) {
+            (-verticalOffset / totalScrollRange.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
         }
-        return false
-    }
-
-    private fun isInTitleHitArea(x: Float, y: Float): Boolean {
-        val toolbar = _binding?.homeCollapsingToolbar ?: return false
-        val appBar = _binding?.homeAppBar ?: return false
-        if (appBar.totalScrollRange <= 0) return false
-        val density = resources.displayMetrics
-        fun paintFor(sizeSp: Float, role: String): Paint {
-            return Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, density)
-                typeface = SiliconTypeface.resolve(700, role, 400)
-            }
-        }
-        val expandedPaint = paintFor(28f, "headline-medium")
-        val collapsedPaint = paintFor(22f, "title-large")
-        val marginStart = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, density)
-        val padH = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, density)
-        val padV = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, density)
-        val textWidth = maxOf(
-            expandedPaint.measureText("Silicon Player"),
-            collapsedPaint.measureText("Silicon Player")
-        )
-        val rtl = toolbar.layoutDirection == View.LAYOUT_DIRECTION_RTL
-        val left = if (rtl) toolbar.width - marginStart - textWidth else marginStart
-        val right = left + textWidth
-        val expandedBaseline = toolbar.height -
-            TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 29f, density)
-        val collapsedHeight = (_binding?.homeToolbar?.height ?: 0).toFloat()
-        val collapsedBaseline = collapsedHeight / 2f -
-            (collapsedPaint.descent() + collapsedPaint.ascent()) / 2f
-        val top = minOf(
-            expandedBaseline + expandedPaint.ascent(),
-            collapsedBaseline + collapsedPaint.ascent()
-        ) - padV
-        val bottom = maxOf(
-            expandedBaseline + expandedPaint.descent(),
-            collapsedBaseline + collapsedPaint.descent()
-        ) + padV
-        return x >= left - padH && x <= right + padH && y >= top && y <= bottom
+        val density = resources.displayMetrics.density
+        val scale = 1f + (22f / 28f - 1f) * fraction
+        val bottomCenterPx = (38f + (32f - 38f) * fraction) * density
+        val rtl = title.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        title.pivotX = if (rtl) title.width - 8f * density else 8f * density
+        title.pivotY = title.height / 2f
+        title.scaleX = scale
+        title.scaleY = scale
+        title.translationY = title.height / 2f - bottomCenterPx
     }
 
     override fun onResume() {
@@ -292,6 +239,8 @@ class HomeXmlFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        titleOffsetListener?.let { _binding?.homeAppBar?.removeOnOffsetChangedListener(it) }
+        titleOffsetListener = null
         introViews.clear()
         pendingRecentAnimations.clear()
         _binding = null
