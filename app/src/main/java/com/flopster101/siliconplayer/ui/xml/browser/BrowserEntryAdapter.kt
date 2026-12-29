@@ -59,6 +59,7 @@ class BrowserEntryAdapter(
 
     var showFileIconChipBackground: Boolean = true
     var useSelectionOnLongPress: Boolean = false
+    var customMenuProvider: ((BrowserEntryUiItem, View) -> Unit)? = null
 
     var isSelectionMode: Boolean = false
         private set
@@ -283,7 +284,14 @@ class BrowserEntryAdapter(
             )
 
             binding.browserEntryRow.setOnClickListener { callbacks.onOpenOrPlay(item) }
-            if (useSelectionOnLongPress && item.kind != BrowserEntryKind.PARENT_DIRECTORY) {
+            if (isNetworkSourceList) {
+                binding.browserEntryRow.setOnLongClickListener {
+                    if (!selectionMode) callbacks.onLongPress(item)
+                    true
+                }
+                binding.browserEntryRow.setOnKeyListener(null)
+                binding.btnEntryOverflow.setOnClickListener { showMeatballMenu(item, it) }
+            } else if (useSelectionOnLongPress && item.kind != BrowserEntryKind.PARENT_DIRECTORY) {
                 binding.browserEntryRow.setOnLongClickListener {
                     callbacks.onLongPress(item)
                     true
@@ -360,6 +368,10 @@ class BrowserEntryAdapter(
 
 
         private fun showMeatballMenu(item: BrowserEntryUiItem, anchor: View) {
+            customMenuProvider?.let { provider ->
+                provider(item, anchor)
+                return
+            }
             val isContainer = item.kind == BrowserEntryKind.DIRECTORY ||
                 item.kind == BrowserEntryKind.ARCHIVE ||
                 item.kind == BrowserEntryKind.SMB_SHARE ||

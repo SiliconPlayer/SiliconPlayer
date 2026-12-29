@@ -113,6 +113,20 @@ import com.flopster101.siliconplayer.storageRuntimePermissionsForCurrentApi
 import com.flopster101.siliconplayer.DecoderArtworkHint
 import com.flopster101.siliconplayer.DomainStoreDirs
 import com.flopster101.siliconplayer.HomePinnedEntry
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import com.flopster101.siliconplayer.ManualRemoteOpenResult
+import com.flopster101.siliconplayer.RemoteLoadPhase
+import com.flopster101.siliconplayer.SOURCE_CACHE_MAX_BYTES_DEFAULT
+import com.flopster101.siliconplayer.SOURCE_CACHE_MAX_TRACKS_DEFAULT
+import com.flopster101.siliconplayer.downloadRemoteUrlToCache
+import com.flopster101.siliconplayer.downloadSmbSourceToCache
+import com.flopster101.siliconplayer.executeManualRemoteOpen
+import com.flopster101.siliconplayer.resolveManualSourceInput
 import com.flopster101.siliconplayer.MainActivity
 import com.flopster101.siliconplayer.MainView
 import com.flopster101.siliconplayer.NativeBridge
@@ -139,7 +153,6 @@ import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
 import com.flopster101.siliconplayer.databinding.ActivityMainShellBinding
 import com.flopster101.siliconplayer.databinding.ViewFullscreenVisualizationBinding
 import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
-import com.flopster101.siliconplayer.ensureRecentArtworkThumbnailCached
 import com.flopster101.siliconplayer.formatByteCount
 import com.flopster101.siliconplayer.inferredDisplayTitleForName
 import com.flopster101.siliconplayer.inferredPrimaryExtensionForName
@@ -918,6 +931,7 @@ class MainXmlShellHost(
     }
 
     fun onDestroy() {
+        remoteOpenJob?.cancel()
         mainHandler.removeCallbacks(playbackTicker)
         visualizerRenderer?.release()
         visualizerRenderer = null
@@ -1133,7 +1147,8 @@ class MainXmlShellHost(
                     override fun onOpenNetwork() = selectDestination(MainView.Network)
                     override fun onOpenFolder(path: String) = openFolderPath(path)
                     override fun onPlayFile(path: String, title: String?, artist: String?) {
-                        loadAndPlayTrack(path, title, artist)
+                        if (isRemoteQueuePlaybackSource(path)) openRemoteTrack(path, title = title, artist = artist)
+                        else loadAndPlayTrack(path, title, artist)
                     }
 
                     override fun onPlayWithFile(path: String, title: String?) {
@@ -1375,7 +1390,8 @@ class MainXmlShellHost(
             is NetworkBrowserXmlFragment -> {
                 fragment.host = object : NetworkBrowserXmlFragment.Host {
                     override fun onNavigateBack() = selectDestination(MainView.Home)
-                    override fun onOpenRemoteInput(input: String) = openPathOrUrl(input)
+                    override fun onOpenRemoteInput(input: String, forceCaching: Boolean) = openPathOrUrl(input, forceCaching)
+                    override fun onPinsChanged() = refreshHomeFragment()
                 }
             }
 
@@ -1882,10 +1898,76 @@ class MainXmlShellHost(
         }
     }
 
-    private fun openPathOrUrl(input: String) {
+    private var remoteOpenJob: Job? = null
+
+    private fun openRemoteTrack(
+        input: String,
+        forceCaching: Boolean = false,
+        title: String? = null,
+        artist: String? = null
+    ) {
+        val resolved = resolveManualSourceInput(input)
+        if (resolved == null) {
+            Toast.makeText(activity, "Invalid remote source", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val previousOpen = remoteOpenJob
+        remoteOpenJob = activity.lifecycleScope.launch {
+            previousOpen?.cancelAndJoin()
+            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            val dialog = MaterialAlertDialogBuilder(activity)
+                .setTitle("Opening remote track")
+                .setMessage("Connecting…")
+                .setCancelable(false)
+                .setNegativeButton("Cancel") { _, _ -> remoteOpenJob?.cancel() }
+                .show()
+            val result = try {
+                executeManualRemoteOpen(
+                    resolved = resolved,
+                    forceCaching = forceCaching,
+                    initialSubtuneIndex = null,
+                    cacheRoot = File(activity.cacheDir, REMOTE_SOURCE_CACHE_DIR),
+                    selectedFileAbsolutePath = activeTrackPath,
+                    urlCacheMaxTracks = prefs.getInt(AppPreferenceKeys.URL_CACHE_MAX_TRACKS, SOURCE_CACHE_MAX_TRACKS_DEFAULT),
+                    urlCacheMaxBytes = prefs.getLong(AppPreferenceKeys.URL_CACHE_MAX_BYTES, SOURCE_CACHE_MAX_BYTES_DEFAULT),
+                    onStatus = { status ->
+                        val message = when (status.phase) {
+                            RemoteLoadPhase.Connecting -> "Connecting…"
+                            RemoteLoadPhase.Downloading -> status.percent?.let { "Downloading… ${it}%" } ?: "Downloading…"
+                            RemoteLoadPhase.Opening -> "Opening cached track…"
+                        }
+                        dialog.setMessage(message)
+                    },
+                    downloadToCache = { source, request, onStatus ->
+                        val smb = resolved.smbSpec
+                        if (smb == null) downloadRemoteUrlToCache(activity, source, request, onStatus)
+                        else downloadSmbSourceToCache(activity, source, smb, onStatus)
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ManualRemoteOpenResult.Failed("Unable to open the remote track.")
+            } finally {
+                dialog.dismiss()
+            }
+            when (result) {
+                is ManualRemoteOpenResult.Success -> {
+                    val opened = result.value
+                    val path = if (opened.displayFile.isFile) opened.displayFile.absolutePath else opened.requestUrl
+                    loadAndPlayTrack(path, title, artist, sourceIdOverride = opened.sourceId, alreadyLoaded = true)
+                }
+                is ManualRemoteOpenResult.Failed ->
+                    Toast.makeText(activity, "Unable to open the remote track", Toast.LENGTH_SHORT).show()
+                ManualRemoteOpenResult.DownloadCancelled -> Unit
+            }
+        }
+    }
+
+    private fun openPathOrUrl(input: String, forceCaching: Boolean = false) {
         val trimmed = input.trim()
-        if (parseSmbSourceSpecFromInput(trimmed) != null || parseHttpSourceSpecFromInput(trimmed) != null) {
-            selectDestination(MainView.Network)
+        if (isRemoteQueuePlaybackSource(trimmed)) {
+            openRemoteTrack(trimmed, forceCaching)
             return
         }
         val file = File(trimmed)
@@ -1899,6 +1981,10 @@ class MainXmlShellHost(
     private fun openFolderPath(path: String) {
         if (parseSmbSourceSpecFromInput(path) != null || parseHttpSourceSpecFromInput(path) != null) {
             selectDestination(MainView.Network)
+            mainHandler.post {
+                (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Network)) as? NetworkBrowserXmlFragment)
+                    ?.openRemoteFolder(path)
+            }
             return
         }
         if (path.startsWith("playlist://")) {
@@ -2696,16 +2782,20 @@ class MainXmlShellHost(
         forcedDecoderName: String? = null,
         sourceIdOverride: String? = null,
         subtuneIndex: Int? = null,
-        clearQueue: Boolean = true
+        clearQueue: Boolean = true,
+        alreadyLoaded: Boolean = false
     ) {
         val main = activity as? MainActivity ?: return
+        if (!alreadyLoaded) remoteOpenJob?.cancel()
         runCatching {
             activeTrackLoading = true
             pushPlaybackUiState(isPlaying = lastKnownPlaying)
-            if (!forcedDecoderName.isNullOrBlank()) {
-                NativeBridge.loadAudioWithDecoder(path, forcedDecoderName)
-            } else {
-                main.loadAudio(path)
+            if (!alreadyLoaded) {
+                if (!forcedDecoderName.isNullOrBlank()) {
+                    NativeBridge.loadAudioWithDecoder(path, forcedDecoderName)
+                } else {
+                    main.loadAudio(path)
+                }
             }
             if (subtuneIndex != null && subtuneIndex > 0) {
                 runCatching { NativeBridge.selectSubtune(subtuneIndex) }
@@ -2759,7 +2849,7 @@ class MainXmlShellHost(
             persistActivePlaylistSession()
             persistResumeCheckpoint(force = true)
             schedulePlayableContextForAnchor(path)
-            recordRecentPlayedFile(path, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
+            recordRecentPlayedFile(sourceIdOverride ?: path, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
             (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
         }.onFailure { err ->
             activeTrackLoading = false
@@ -3675,6 +3765,7 @@ class MainXmlShellHost(
     }
 
     private fun stopAndClearPlayback() {
+        remoteOpenJob?.cancel()
         val main = activity as? MainActivity
         runCatching { main?.stopEngine() }
         clearTrackState()
