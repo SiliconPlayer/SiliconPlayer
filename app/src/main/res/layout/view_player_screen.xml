@@ -399,16 +399,11 @@
                 android:paddingEnd="6dp"
                 android:paddingBottom="3dp">
 
-                <TextView
+                <com.flopster101.siliconplayer.ui.xml.player.PlayerMarqueeTextView
                     android:id="@+id/player_title"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:ellipsize="marquee"
-                    android:marqueeRepeatLimit="marquee_forever"
-                    android:singleLine="true"
-                    android:textAppearance="@style/TextAppearance.SiliconPlayer.HeadlineSmallBold"
-                    android:textColor="?attr/colorOnSurface" />
+                    android:layout_weight="1" />
 
                 <TextView
                     android:id="@+id/player_subtune_badge"

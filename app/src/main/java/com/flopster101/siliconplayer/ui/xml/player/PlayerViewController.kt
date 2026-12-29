@@ -111,6 +111,10 @@ class PlayerViewController(
         binding.root,
         androidx.appcompat.R.attr.colorPrimary
     )
+    private val onSurfaceColor = MaterialColors.getColor(
+        binding.root,
+        com.google.android.material.R.attr.colorOnSurface
+    )
     private val onSurfaceVariantColor = MaterialColors.getColor(
         binding.root,
         com.google.android.material.R.attr.colorOnSurfaceVariant
@@ -144,11 +148,17 @@ class PlayerViewController(
     private var seekFeedbackRunnable: Runnable? = null
     private var feedbackToken: Long = 0L
 
+    private var lastTypographyWidth = -1
+    private var lastTypographyHeight = -1
+    private var titleTypefaceApplied = false
+
     val visualizerSurfaceSlot: FrameLayout
         get() = binding.playerVisualizerSurfaceSlot
 
     init {
-        binding.playerTitle.isSelected = true
+        binding.playerTitle.setTextColor(onSurfaceColor)
+        binding.playerTitle.setTypeface(SiliconTypeface.resolve(700, "headline-small", 700))
+        titleTypefaceApplied = true
         binding.playerRoot.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyPortraitTypography()
         }
@@ -217,12 +227,15 @@ class PlayerViewController(
         )
         binding.playerTitleCluster.isClickable = state.subtuneTitleClickable && state.canOpenSubtunes
         binding.playerTitleCluster.isFocusable = state.subtuneTitleClickable && state.canOpenSubtunes
-        binding.playerTitleCluster.setPadding(
-            binding.playerTitleCluster.paddingLeft,
-            binding.playerTitleCluster.paddingTop,
-            if (badge != null) Math.round(6f * density) else 0,
-            binding.playerTitleCluster.paddingBottom
-        )
+        val desiredClusterEndPad = if (badge != null) (6f * density).roundToInt() else 0
+        if (binding.playerTitleCluster.paddingRight != desiredClusterEndPad) {
+            binding.playerTitleCluster.setPadding(
+                binding.playerTitleCluster.paddingLeft,
+                binding.playerTitleCluster.paddingTop,
+                desiredClusterEndPad,
+                binding.playerTitleCluster.paddingBottom
+            )
+        }
 
         configureSwipePreview(state)
         if (state.seekStepSeconds > 0) canvasTapToSeekSeconds = state.seekStepSeconds
@@ -630,6 +643,9 @@ class PlayerViewController(
         val width = binding.playerRoot.width
         val height = binding.playerRoot.height
         if (width <= 0 || height <= 0) return
+        if (width == lastTypographyWidth && height == lastTypographyHeight) return
+        lastTypographyWidth = width
+        lastTypographyHeight = height
         val widthDp = width / density
         val heightDp = height / density
         val landscape = width > height
@@ -651,10 +667,8 @@ class PlayerViewController(
         }
 
         fun lerp(start: Float, end: Float): Float = start + (end - start) * layoutScale
-        binding.playerTitle.setTextSize(
-            android.util.TypedValue.COMPLEX_UNIT_SP,
-            lerp(20f, 28f) + titleBoost
-        )
+        binding.playerTitle.setTextSizeSp(lerp(20f, 28f) + titleBoost)
+        binding.playerTitle.setLineHeightSp(lerp(25f, 34f) + titleBoost * 1.25f)
         binding.playerArtistAlbum.setTextSize(
             android.util.TypedValue.COMPLEX_UNIT_SP,
             lerp(12.5f, 15f) + supportingBoost
@@ -667,7 +681,10 @@ class PlayerViewController(
             android.util.TypedValue.COMPLEX_UNIT_SP,
             lerp(10.5f, 13f) + supportingBoost
         )
-        SiliconTypeface.applyWeight(binding.playerTitle, 700, "headline-small", 700)
+        if (!titleTypefaceApplied) {
+            binding.playerTitle.setTypeface(SiliconTypeface.resolve(700, "headline-small", 700))
+            titleTypefaceApplied = true
+        }
     }
 
     private fun applyArtworkBackground() {
