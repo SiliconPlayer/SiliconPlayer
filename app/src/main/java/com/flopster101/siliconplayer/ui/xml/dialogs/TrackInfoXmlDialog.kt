@@ -3,15 +3,24 @@ package com.flopster101.siliconplayer.ui.xml.dialogs
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.LayoutInflater
+import android.util.TypedValue
+import android.view.ContextThemeWrapper
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.core.graphics.ColorUtils
+import androidx.core.widget.TextViewCompat
+import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.formatDurationWithUnknown
 import com.flopster101.siliconplayer.inferredPrimaryExtensionForName
 import com.flopster101.siliconplayer.ui.screens.TrackInfoLiveMetadata
@@ -23,8 +32,7 @@ import com.flopster101.siliconplayer.ui.screens.formatSampleRateForDetails
 import com.flopster101.siliconplayer.ui.screens.hasDecoderDetails
 import com.flopster101.siliconplayer.ui.screens.queryTrackInfoLiveMetadata
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
-import com.flopster101.siliconplayer.databinding.DialogTrackInfoBinding
-import com.google.android.material.color.MaterialColors
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.util.concurrent.Executors
@@ -36,13 +44,125 @@ object TrackInfoXmlDialog {
         val rows: List<Pair<String, String>>
     )
 
-    private class MaxHeightScrollView(context: Context) : ScrollView(context) {
-        var maxHeightPx: Int = Int.MAX_VALUE
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val capped = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
-            super.onMeasure(widthMeasureSpec, capped)
+    private fun createAlertShell(
+        context: Context,
+        palette: XmlDialogPalette,
+        title: String,
+        positiveText: String,
+        negativeText: String? = null,
+        onPositive: (AlertDialog) -> Unit,
+        onNegative: ((AlertDialog) -> Unit)? = null
+    ): Triple<AlertDialog, MaxHeightScrollView, LinearLayout> {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = palette.dpf(28f)
+                setColor(palette.surfaceContainerHigh)
+            }
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
+
+        root.addView(TextView(context).apply {
+            text = title
+            TextViewCompat.setTextAppearance(this, R.style.TextAppearance_SiliconPlayer_HeadlineSmall)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextColor(palette.onSurface)
+            SiliconTypeface.applyWeight(this, 400, "headline-small", 400)
+            setPadding(palette.dp(24), palette.dp(24), palette.dp(24), palette.dp(16))
+        })
+
+        val scroll = MaxHeightScrollView(context).apply {
+            maxHeightPx = palette.dpf(460f)
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = true
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+            scrollBarSize = palette.dp(6)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                verticalScrollbarThumbDrawable = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = palette.dpf(3f)
+                    setColor(ColorUtils.setAlphaComponent(palette.primary, (0.68f * 255f).toInt()))
+                }
+                verticalScrollbarTrackDrawable = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = palette.dpf(3f)
+                    setColor(ColorUtils.setAlphaComponent(palette.onSurfaceVariant, (0.14f * 255f).toInt()))
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = palette.dp(24)
+                marginEnd = palette.dp(14)
+            }
+        }
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, palette.dp(10), 0)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        scroll.addView(container)
+        root.addView(scroll)
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setView(root)
+            .create()
+
+        val textBtnCtx = ContextThemeWrapper(
+            context,
+            com.google.android.material.R.style.Widget_Material3_Button_TextButton
+        )
+        fun textButton(label: String, onClick: () -> Unit): MaterialButton =
+            MaterialButton(textBtnCtx).apply {
+                text = label
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+                SiliconTypeface.applyWeight(this, 500)
+                setTextColor(palette.primary)
+                backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+                rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.primary, 31))
+                cornerRadius = palette.dp(20)
+                insetTop = 0
+                insetBottom = 0
+                minHeight = palette.dp(40)
+                minimumHeight = palette.dp(40)
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(palette.dp(12), 0, palette.dp(12), 0)
+                stateListAnimator = null
+                elevation = 0f
+                setOnClickListener { onClick() }
+            }
+
+        val footer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(palette.dp(24), palette.dp(24), palette.dp(24), palette.dp(20))
+        }
+        if (negativeText != null) {
+            footer.addView(textButton(negativeText) {
+                if (onNegative != null) onNegative(dialog) else dialog.dismiss()
+            })
+        }
+        val positiveBtn = textButton(positiveText) { onPositive(dialog) }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (negativeText != null) marginStart = palette.dp(8)
+            }
+        }
+        footer.addView(positiveBtn)
+        root.addView(footer)
+        return Triple(dialog, scroll, container)
     }
 
     fun show(
@@ -50,33 +170,27 @@ object TrackInfoXmlDialog {
         sections: List<InfoSection>,
         title: String = "Track and decoder info"
     ) {
-        val binding = DialogTrackInfoBinding.inflate(LayoutInflater.from(context))
-        val density = context.resources.displayMetrics.density
-        val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
-        val onSurface = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, 0)
-        val onSurfaceVar = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, 0)
+        val palette = XmlDialogPalette(context)
+        val (dialog, _, container) = createAlertShell(
+            context = context,
+            palette = palette,
+            title = title,
+            positiveText = "Close",
+            onPositive = { it.dismiss() }
+        )
 
+        var rowIndex = 0
         sections.forEachIndexed { sectionIndex, section ->
             if (section.rows.isEmpty()) return@forEachIndexed
-            val header = TextView(context).apply {
-                text = section.title
-                setTextColor(primary)
-                textSize = 13f
-                SiliconTypeface.applyWeight(this, 500, "title-small", 500)
-                setPadding(0, if (sectionIndex == 0) 0 else (14 * density).toInt(), 0, (6 * density).toInt())
-            }
-            binding.trackInfoContainer.addView(header)
-
+            val header = sectionHeader(context, palette, section.title, isFirst = sectionIndex == 0)
+            container.addView(header)
             section.rows.forEach { (label, value) ->
-                addRow(context, binding.trackInfoContainer, label, value, density, onSurface, onSurfaceVar)
+                addRow(context, palette, container, label, value, addTopGap = rowIndex > 0 && sectionIndex == 0 || rowIndex > 0)
+                rowIndex++
             }
         }
 
-        MaterialAlertDialogBuilder(context)
-            .setTitle(title)
-            .setView(binding.root)
-            .setPositiveButton("Close", null)
-            .show()
+        dialog.showAdaptiveFloating()
     }
 
     fun showTrackInfo(
@@ -99,38 +213,13 @@ object TrackInfoXmlDialog {
         hasReliableDuration: Boolean = true,
         onDismiss: () -> Unit = {}
     ) {
-        val density = context.resources.displayMetrics.density
-        val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
-        val onSurface = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, 0)
-        val onSurfaceVar = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, 0)
-        val binding = DialogTrackInfoBinding.inflate(LayoutInflater.from(context))
-        (binding.trackInfoContainer.parent as? ViewGroup)?.removeView(binding.trackInfoContainer)
-        val scroll = MaxHeightScrollView(context).apply {
-            maxHeightPx = (460 * density).toInt()
-            isFillViewport = false
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            addView(
-                binding.trackInfoContainer,
-                ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-        }
-
+        val palette = XmlDialogPalette(context)
         val filename = file?.name ?: "No file loaded"
         val extension = file?.name?.let(::inferredPrimaryExtensionForName)?.uppercase() ?: "UNKNOWN"
         val decoderLabel = decoderName?.ifBlank { "Unknown" } ?: "Unknown"
-        var latestMetadata = TrackInfoLiveMetadata()
         var renderedCopyText = ""
 
-        fun buildCopyText(metadata: TrackInfoLiveMetadata): String = buildString {
-            fun row(label: String, value: String) {
-                append(label).append(": ").append(value).append('\n')
-            }
+        fun collectRows(metadata: TrackInfoLiveMetadata): List<Pair<String, String>> {
             val fileSizeBytes = file?.length()?.takeIf { it > 0L } ?: metadata.sourceSizeBytes
             val bitrateLabel = if (metadata.bitrate > 0L) {
                 "${formatBitrate(metadata.bitrate, metadata.isVbr)} (${if (metadata.isVbr) "VBR" else "CBR"})"
@@ -151,31 +240,39 @@ object TrackInfoXmlDialog {
                 playlistTrackCount == 1 -> "1 track"
                 else -> "$playlistTrackCount tracks"
             }
-            row("Filename", filename)
-            row("Title", title)
-            row("Artist", artist)
-            if (metadata.composer.isNotBlank()) row("Composer", metadata.composer)
-            if (metadata.genre.isNotBlank()) row("Genre", metadata.genre)
-            if (metadata.album.isNotBlank()) row("Album", metadata.album)
-            if (metadata.year.isNotBlank()) row("Year", metadata.year)
-            if (metadata.date.isNotBlank()) row("Date", metadata.date)
-            if (metadata.copyrightText.isNotBlank()) row("Copyright", metadata.copyrightText)
-            if (metadata.comment.isNotBlank()) row("Comment", metadata.comment)
-            row("Format", extension)
-            row("Decoder", decoderLabel)
-            playbackSourceLabel?.takeIf { it.isNotBlank() }?.let { row("Playback source", it) }
-            row("File size", if (fileSizeBytes > 0L) formatFileSize(fileSizeBytes) else "Unavailable")
-            row("Sample rate chain", sampleRateChain)
-            row("Bitrate", bitrateLabel)
-            row("Length", lengthLabel)
-            row("Audio channels", channelsLabel)
-            row("Bit depth", depthLabel)
-            row("Audio backend", metadata.audioBackendLabel.ifBlank { "(inactive)" })
-            row("Path / URL", pathOrUrl?.ifBlank { "Unavailable" } ?: "Unavailable")
-            playlistTitle?.takeIf { it.isNotBlank() }?.let { row("Playlist", it) }
-            playlistFormatLabel?.takeIf { it.isNotBlank() }?.let { row("Playlist format", it) }
-            playlistCountLabel?.let { row("Playlist tracks", it) }
-            playlistPathOrUrl?.takeIf { it.isNotBlank() }?.let { row("Playlist path / URL", it) }
+            return buildList {
+                add("Filename" to filename)
+                add("Title" to title)
+                add("Artist" to artist)
+                if (metadata.composer.isNotBlank()) add("Composer" to metadata.composer)
+                if (metadata.genre.isNotBlank()) add("Genre" to metadata.genre)
+                if (metadata.album.isNotBlank()) add("Album" to metadata.album)
+                if (metadata.year.isNotBlank()) add("Year" to metadata.year)
+                if (metadata.date.isNotBlank()) add("Date" to metadata.date)
+                if (metadata.copyrightText.isNotBlank()) add("Copyright" to metadata.copyrightText)
+                if (metadata.comment.isNotBlank()) add("Comment" to metadata.comment)
+                add("Format" to extension)
+                add("Decoder" to decoderLabel)
+                playbackSourceLabel?.takeIf { it.isNotBlank() }?.let { add("Playback source" to it) }
+                add("File size" to if (fileSizeBytes > 0L) formatFileSize(fileSizeBytes) else "Unavailable")
+                add("Sample rate chain" to sampleRateChain)
+                add("Bitrate" to bitrateLabel)
+                add("Length" to lengthLabel)
+                add("Audio channels" to channelsLabel)
+                add("Bit depth" to depthLabel)
+                add("Audio backend" to metadata.audioBackendLabel.ifBlank { "(inactive)" })
+                add("Path / URL" to (pathOrUrl?.ifBlank { "Unavailable" } ?: "Unavailable"))
+                playlistTitle?.takeIf { it.isNotBlank() }?.let { add("Playlist" to it) }
+                playlistFormatLabel?.takeIf { it.isNotBlank() }?.let { add("Playlist format" to it) }
+                playlistCountLabel?.let { add("Playlist tracks" to it) }
+                playlistPathOrUrl?.takeIf { it.isNotBlank() }?.let { add("Playlist path / URL" to it) }
+            }
+        }
+
+        fun buildCopyText(metadata: TrackInfoLiveMetadata): String = buildString {
+            collectRows(metadata).forEach { (label, value) ->
+                append(label).append(": ").append(value).append('\n')
+            }
             appendCoreTrackInfoCopyRows(
                 builder = this,
                 decoderName = decoderName,
@@ -184,101 +281,52 @@ object TrackInfoXmlDialog {
             )
         }
 
-        fun render(metadata: TrackInfoLiveMetadata) {
-            val container = binding.trackInfoContainer
-            container.removeAllViews()
-            val fileSizeBytes = file?.length()?.takeIf { it > 0L } ?: metadata.sourceSizeBytes
-            val bitrateLabel = if (metadata.bitrate > 0L) {
-                "${formatBitrate(metadata.bitrate, metadata.isVbr)} (${if (metadata.isVbr) "VBR" else "CBR"})"
-            } else "Unavailable"
-            val trackRateLabel = if (metadata.hasNativeSampleRate) {
-                formatSampleRateForDetails(sampleRateHz)
-            } else "N/A"
-            val sampleRateChain = "$trackRateLabel -> " +
-                "${formatSampleRateForDetails(metadata.renderRateHz)} -> " +
-                formatSampleRateForDetails(metadata.outputRateHz)
-            val lengthLabel = if (durationSeconds > 0.0) {
-                formatDurationWithUnknown(durationSeconds, hasReliableDuration)
-            } else "Unavailable"
-            val channelsLabel = if (channelCount > 0) "$channelCount channels" else "Unknown"
-            val depthLabel = bitDepthLabel.trim().takeIf { it.isNotBlank() && it != "-bit" } ?: "Unknown"
-            val playlistCountLabel = when {
-                playlistTrackCount <= 0 -> null
-                playlistTrackCount == 1 -> "1 track"
-                else -> "$playlistTrackCount tracks"
-            }
-
-            fun add(label: String, value: String) {
-                addRow(context, container, label, value, density, onSurface, onSurfaceVar)
-            }
-
-            add("Filename", filename)
-            add("Title", title)
-            add("Artist", artist)
-            if (metadata.composer.isNotBlank()) add("Composer", metadata.composer)
-            if (metadata.genre.isNotBlank()) add("Genre", metadata.genre)
-            if (metadata.album.isNotBlank()) add("Album", metadata.album)
-            if (metadata.year.isNotBlank()) add("Year", metadata.year)
-            if (metadata.date.isNotBlank()) add("Date", metadata.date)
-            if (metadata.copyrightText.isNotBlank()) add("Copyright", metadata.copyrightText)
-            if (metadata.comment.isNotBlank()) add("Comment", metadata.comment)
-            add("Format", extension)
-            add("Decoder", decoderLabel)
-            playbackSourceLabel?.takeIf { it.isNotBlank() }?.let { add("Playback source", it) }
-            add("File size", if (fileSizeBytes > 0L) formatFileSize(fileSizeBytes) else "Unavailable")
-            add("Sample rate chain", sampleRateChain)
-            add("Bitrate", bitrateLabel)
-            add("Length", lengthLabel)
-            add("Audio channels", channelsLabel)
-            add("Bit depth", depthLabel)
-            add("Audio backend", metadata.audioBackendLabel.ifBlank { "(inactive)" })
-            add("Path / URL", pathOrUrl?.ifBlank { "Unavailable" } ?: "Unavailable")
-            playlistTitle?.takeIf { it.isNotBlank() }?.let { add("Playlist", it) }
-            playlistFormatLabel?.takeIf { it.isNotBlank() }?.let { add("Playlist format", it) }
-            playlistCountLabel?.let { add("Playlist tracks", it) }
-            playlistPathOrUrl?.takeIf { it.isNotBlank() }?.let { add("Playlist path / URL", it) }
-            val coreSection = collectTrackInfoCoreSection(decoderName, sampleRateHz, metadata)
-            if (coreSection != null) {
-                container.addView(TextView(context).apply {
-                    text = coreSection.title
-                    setTextColor(primary)
-                    textSize = 13f
-                    SiliconTypeface.applyWeight(this, 500, "title-small", 500)
-                    setPadding(0, (14 * density).toInt(), 0, (6 * density).toInt())
-                })
-                coreSection.rows.forEach { row ->
-                    addRow(context, container, row.label, row.value, density, onSurface, onSurfaceVar)
-                }
-            }
-        }
-
-        render(latestMetadata)
-        renderedCopyText = buildCopyText(latestMetadata)
-
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Track and decoder info")
-            .setView(scroll)
-            .setPositiveButton("Copy all", null)
-            .setNegativeButton("Close", null)
-            .create()
-
-        dialog.setOnShowListener {
-            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val (dialog, scroll, container) = createAlertShell(
+            context = context,
+            palette = palette,
+            title = "Track and decoder info",
+            positiveText = "Copy all",
+            negativeText = "Close",
+            onPositive = {
                 val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 manager?.setPrimaryClip(ClipData.newPlainText("Track and decoder info", renderedCopyText.trim()))
                 Toast.makeText(context, "Copied track and decoder info", Toast.LENGTH_SHORT).show()
+            },
+            onNegative = { it.dismiss() }
+        )
+
+        fun render(metadata: TrackInfoLiveMetadata) {
+            val savedScrollY = scroll.scrollY
+            container.removeAllViews()
+            collectRows(metadata).forEachIndexed { index, (label, value) ->
+                addRow(context, palette, container, label, value, addTopGap = index > 0)
             }
-            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                dialog.dismiss()
+            val coreSection = collectTrackInfoCoreSection(decoderName, sampleRateHz, metadata)
+            if (coreSection != null) {
+                container.addView(sectionHeader(context, palette, coreSection.title, isFirst = false))
+                coreSection.rows.forEach { row ->
+                    addRow(context, palette, container, row.label, row.value, addTopGap = true)
+                }
             }
+            scroll.post { scroll.scrollTo(0, savedScrollY) }
         }
-        dialog.setOnDismissListener { onDismiss() }
-        dialog.show()
+
+        val initialMetadata = TrackInfoLiveMetadata()
+        render(initialMetadata)
+        renderedCopyText = buildCopyText(initialMetadata)
 
         val mainHandler = Handler(Looper.getMainLooper())
         val executor = Executors.newSingleThreadExecutor()
-        var lastMetadata = TrackInfoLiveMetadata()
+        var lastMetadata = initialMetadata
         var dismissed = false
+
+        dialog.setOnDismissListener {
+            dismissed = true
+            mainHandler.removeCallbacksAndMessages(null)
+            executor.shutdownNow()
+            onDismiss()
+        }
+        dialog.showAdaptiveFloating()
 
         fun poll() {
             if (dismissed) return
@@ -293,7 +341,6 @@ object TrackInfoXmlDialog {
                     ) fresh else lastMetadata
                     if (kept != lastMetadata) {
                         lastMetadata = kept
-                        latestMetadata = kept
                         renderedCopyText = buildCopyText(kept)
                         render(kept)
                     }
@@ -302,44 +349,62 @@ object TrackInfoXmlDialog {
             }
         }
         poll()
+    }
 
-        val cleanup = Runnable {
-            dismissed = true
-            mainHandler.removeCallbacksAndMessages(null)
-            executor.shutdownNow()
-        }
-        // Chain cleanup after the dismiss listener registered above.
-        dialog.setOnDismissListener {
-            cleanup.run()
-            onDismiss()
+    private fun sectionHeader(
+        context: Context,
+        palette: XmlDialogPalette,
+        title: String,
+        isFirst: Boolean
+    ): TextView = TextView(context).apply {
+        text = title
+        TextViewCompat.setTextAppearance(this, R.style.TextAppearance_SiliconPlayer_TitleSmall)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(palette.primary)
+        SiliconTypeface.applyWeight(this, 500, "title-small", 500)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            if (!isFirst) topMargin = palette.dp(14)
         }
     }
 
     private fun addRow(
         context: Context,
+        palette: XmlDialogPalette,
         container: LinearLayout,
         label: String,
         value: String,
-        density: Float,
-        onSurface: Int,
-        onSurfaceVar: Int
+        addTopGap: Boolean
     ) {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, (3 * density).toInt(), 0, (6 * density).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (addTopGap) topMargin = palette.dp(8)
+            }
         }
         row.addView(TextView(context).apply {
             text = label
-            setTextColor(onSurfaceVar)
-            textSize = 12f
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
+            setTextColor(palette.onSurfaceVariant)
             SiliconTypeface.applyWeight(this, 500)
         })
         row.addView(TextView(context).apply {
             text = value
-            setTextColor(onSurface)
-            textSize = 14f
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+            setTextColor(palette.onSurface)
             SiliconTypeface.applyWeight(this, 400)
             setTextIsSelectable(true)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = palette.dp(2)
+            }
         })
         container.addView(row)
     }
