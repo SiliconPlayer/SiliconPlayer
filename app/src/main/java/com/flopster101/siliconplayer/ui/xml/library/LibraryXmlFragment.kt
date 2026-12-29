@@ -33,6 +33,7 @@ import com.flopster101.siliconplayer.resolveFolderPath
 import com.flopster101.siliconplayer.readPlaylistCoverGenerationMode
 import com.flopster101.siliconplayer.PlaylistCoverGenerationMode
 import com.flopster101.siliconplayer.samePath
+import com.flopster101.siliconplayer.normalizeSourceIdentity
 import com.flopster101.siliconplayer.buildUpdatedPinnedHomeEntries
 import com.flopster101.siliconplayer.favoritesAsStoredPlaylist
 import com.flopster101.siliconplayer.PlaylistExportFormat
@@ -206,7 +207,11 @@ internal class LibraryXmlFragment : Fragment() {
     private var detailTracks: List<LibraryTrackEntity> = emptyList()
     private var detailAlbum: LibraryAlbum? = null
     private var detailArtistAlbums: List<LibraryAlbum> = emptyList()
-    private var previousArtist: DetailScreen.Artist? = null
+    private var albumOpenedFromArtist: DetailScreen.Artist? = null
+    private var artistOpenedFromAlbum: DetailScreen.Album? = null
+    private var artistDetailPagerAdapter: ArtistDetailTabsPagerAdapter? = null
+    private var artistDetailMediator: TabLayoutMediator? = null
+    private var artistTabCallback: androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback? = null
     private var detailLoadJob: Job? = null
     private var refreshJob: Job? = null
     private var coverDialog: AlertDialog? = null
@@ -387,24 +392,11 @@ internal class LibraryXmlFragment : Fragment() {
                 }
                 override fun onRemoveSelected() = confirmRemoveSelectedEntries()
             },
-            onArtistAlbumLayoutToggle = { isGrid ->
-                if (activeDetail is DetailScreen.Artist && artistAlbumsGridMode != isGrid) {
-                    artistAlbumsGridMode = isGrid
-                    rebuildUi()
-                }
-            },
-            onArtistTabSelected = { index ->
-                val mode = if (index == 0) ArtistContentMode.Albums else ArtistContentMode.Tracks
-                if (artistContentMode != mode) {
-                    artistContentMode = mode
-                    rebuildUi()
-                }
-            },
-            onAlbumGroupClick = { rawName ->
+            onAlbumGroupClick = { rawName, displayName ->
                 handleEntryClick(
                     LibraryEntryUiItem(
                         id = rawName,
-                        title = rawName,
+                        title = displayName,
                         kind = LibraryEntryKind.Album
                     )
                 )
@@ -428,6 +420,44 @@ internal class LibraryXmlFragment : Fragment() {
                 if (id == null) rebuildUi()
             }
         )
+        artistDetailPagerAdapter = ArtistDetailTabsPagerAdapter(
+            artworkScope = viewLifecycleOwner.lifecycleScope,
+            onItemClick = { item -> handleEntryClick(item) },
+            onMoreClick = { item, anchor -> handleMoreClick(item, anchor) },
+            onAlbumLayoutToggle = { isGrid ->
+                if (artistAlbumsGridMode != isGrid) {
+                    artistAlbumsGridMode = isGrid
+                    rebuildUi()
+                }
+            },
+            onAlbumGroupClick = { rawName, displayName ->
+                handleEntryClick(
+                    LibraryEntryUiItem(
+                        id = rawName,
+                        title = displayName,
+                        kind = LibraryEntryKind.Album
+                    )
+                )
+            }
+        )
+        binding.artistDetailViewPager.adapter = artistDetailPagerAdapter
+        (binding.artistDetailViewPager.getChildAt(0) as? RecyclerView)?.itemAnimator = null
+        artistTabCallback = object : androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                val mode = if (position == 0) ArtistContentMode.Albums else ArtistContentMode.Tracks
+                artistContentMode = mode
+            }
+        }.also { binding.artistDetailViewPager.registerOnPageChangeCallback(it) }
+        artistDetailMediator = TabLayoutMediator(binding.artistDetailTabs, binding.artistDetailViewPager) { tab, position ->
+            tab.text = ArtistContentMode.entries[position].label
+        }.also { it.attach() }
+        binding.artistDetailTabs.doOnLayout {
+            (binding.artistDetailTabs.getChildAt(0) as? ViewGroup)?.children?.forEach { tab ->
+                (tab as? ViewGroup)?.children?.filterIsInstance<TextView>()?.forEach { text ->
+                    SiliconTypeface.applyWeight(text, 500, "title-small", 500)
+                }
+            }
+        }
         binding.rvLibraryDetail.layoutManager = LinearLayoutManager(requireContext())
         binding.rvLibraryDetail.adapter = detailAdapter
         var detailDragDirty = false
@@ -517,6 +547,11 @@ internal class LibraryXmlFragment : Fragment() {
         fabMenuAnimator = null
         mediator?.detach()
         mediator = null
+        artistDetailMediator?.detach()
+        artistDetailMediator = null
+        artistTabCallback?.let { _binding?.artistDetailViewPager?.unregisterOnPageChangeCallback(it) }
+        artistTabCallback = null
+        artistDetailPagerAdapter = null
         pagerAdapter = null
         detailAdapter = null
         _binding = null
@@ -591,14 +626,21 @@ internal class LibraryXmlFragment : Fragment() {
             return true
         }
         if (activeDetail != null) {
-            val artist = previousArtist
-            if (activeDetail is DetailScreen.Album && artist != null) {
-                previousArtist = null
-                openArtistDetail(artist.artistName)
+            val fromArtist = albumOpenedFromArtist
+            if (activeDetail is DetailScreen.Album && fromArtist != null) {
+                albumOpenedFromArtist = null
+                popBackToArtistDetail(fromArtist)
+                return true
+            }
+            val fromAlbum = artistOpenedFromAlbum
+            if (activeDetail is DetailScreen.Artist && fromAlbum != null) {
+                artistOpenedFromAlbum = null
+                popBackToAlbumDetail(fromAlbum)
                 return true
             }
             detailLoadJob?.cancel()
-            previousArtist = null
+            albumOpenedFromArtist = null
+            artistOpenedFromAlbum = null
             exitDetailWithAnimation()
             return true
         }
@@ -618,6 +660,7 @@ internal class LibraryXmlFragment : Fragment() {
         selectedEntryIds.clear()
         isPlaylistEditMode = false
         trackSortMode = PlaylistEntrySortMode.Custom
+        _binding?.libraryAppBar?.setExpanded(true, false)
         rebuildUi()
         val detailView = _binding?.libraryDetailContainer ?: return
         val w = detailView.width.takeIf { it > 0 }?.toFloat()
@@ -630,6 +673,22 @@ internal class LibraryXmlFragment : Fragment() {
             .alpha(1f)
             .setDuration(280L)
             .setInterpolator(interpolator)
+            .start()
+    }
+
+    private fun fadeDetailInPlace(next: DetailScreen) {
+        activeDetail = next
+        selectedEntryIds.clear()
+        isPlaylistEditMode = false
+        _binding?.libraryAppBar?.setExpanded(true, false)
+        rebuildUi()
+        val detailView = _binding?.libraryDetailContainer ?: return
+        detailView.animate().cancel()
+        detailView.translationX = 0f
+        detailView.alpha = 0f
+        detailView.animate()
+            .alpha(1f)
+            .setDuration(210L)
             .start()
     }
 
@@ -728,9 +787,11 @@ internal class LibraryXmlFragment : Fragment() {
         if (_binding != null) {
             binding.fabMenuContainer.translationY = -bottomPx.toFloat()
             val density = resources.displayMetrics.density
-            binding.rvLibraryDetail.setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), bottomPx + (16 * density).toInt())
+            val sidePad = (16 * density).toInt()
+            binding.rvLibraryDetail.setPadding(sidePad, (8 * density).toInt(), sidePad, bottomPx + (16 * density).toInt())
         }
         pagerAdapter?.updateBottomInset(bottomPx)
+        artistDetailPagerAdapter?.updateBottomInset(bottomPx)
     }
 
     private fun updateScanBanner() {
@@ -886,26 +947,10 @@ internal class LibraryXmlFragment : Fragment() {
         rebuildUi()
     }
 
-    private fun updateDetailLayoutManager(detail: DetailScreen?) {
+    private fun updateDetailLayoutManager() {
         val rv = _binding?.rvLibraryDetail ?: return
         val ctx = context ?: return
-        val grid = detail is DetailScreen.Artist &&
-            artistContentMode == ArtistContentMode.Albums &&
-            artistAlbumsGridMode
-        if (grid) {
-            val density = resources.displayMetrics.density
-            val width = rv.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-            val spans = (((width / density) - 32 + 12) / (156 + 12)).toInt().coerceAtLeast(1)
-            val glm = rv.layoutManager as? GridLayoutManager
-            if (glm == null || glm.spanCount != spans) {
-                rv.layoutManager = GridLayoutManager(ctx, spans).apply {
-                    spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                        override fun getSpanSize(position: Int): Int =
-                            if (detailAdapter?.isFullSpan(position) != false) spans else 1
-                    }
-                }
-            }
-        } else if (rv.layoutManager !is LinearLayoutManager ||
+        if (rv.layoutManager !is LinearLayoutManager ||
             rv.layoutManager is GridLayoutManager
         ) {
             rv.layoutManager = LinearLayoutManager(ctx)
@@ -925,11 +970,13 @@ internal class LibraryXmlFragment : Fragment() {
             binding.libraryTabsDivider.isVisible = false
             binding.libraryViewPager.isVisible = false
             binding.libraryDetailContainer.isVisible = true
+            binding.rvLibraryDetail.isVisible = true
+            binding.libraryArtistDetailContainer.isVisible = false
             val q = searchQuery.lowercase(Locale.ROOT)
             val results = if (q.isBlank()) emptyList() else buildSearchResults(q).ifEmpty {
                 listOf(LibraryListRow.Empty("search-empty", "No results", "Nothing matches \"$searchQuery\" in the indexed library."))
             }
-            updateDetailLayoutManager(null)
+            updateDetailLayoutManager()
             detailAdapter?.submitList(results)
             updateFabVisibility()
             return
@@ -938,21 +985,23 @@ internal class LibraryXmlFragment : Fragment() {
         val detail = activeDetail
         if (detail != null) {
             val isPlaylistSurface = detail is DetailScreen.Favorites || detail is DetailScreen.Playlist
+            val isArtist = detail is DetailScreen.Artist
             binding.libraryTabs.isVisible = false
             binding.libraryTabsDivider.isVisible = false
             binding.libraryViewPager.isVisible = false
             binding.libraryDetailContainer.isVisible = true
-            binding.btnLibrarySearch.isVisible = !isPlaylistSurface
-            binding.btnLibraryRefresh.isVisible = !isPlaylistSurface
-            binding.btnLibrarySettings.isVisible = !isPlaylistSurface
-            binding.libraryCollapsingToolbar.title = when (detail) {
-                DetailScreen.Favorites, is DetailScreen.Playlist -> "Playlists"
-                is DetailScreen.Album -> detail.displayTitle
-                is DetailScreen.Artist -> detail.artistName
+            binding.rvLibraryDetail.isVisible = !isArtist
+            binding.libraryArtistDetailContainer.isVisible = isArtist
+            binding.btnLibrarySearch.isVisible = false
+            binding.btnLibraryRefresh.isVisible = false
+            binding.btnLibrarySettings.isVisible = false
+            binding.libraryCollapsingToolbar.title = if (isPlaylistSurface) "Playlists" else "Library"
+            if (isArtist) {
+                renderArtistDetail(detail)
+            } else {
+                updateDetailLayoutManager()
+                detailAdapter?.submitList(buildDetailRows(detail))
             }
-            val rows = buildDetailRows(detail)
-            updateDetailLayoutManager(detail)
-            detailAdapter?.submitList(rows)
             updateFabVisibility()
             return
         }
@@ -965,6 +1014,8 @@ internal class LibraryXmlFragment : Fragment() {
         binding.libraryTabsDivider.isVisible = true
         binding.libraryViewPager.isVisible = true
         binding.libraryDetailContainer.isVisible = false
+        binding.rvLibraryDetail.isVisible = true
+        binding.libraryArtistDetailContainer.isVisible = false
         updateFabVisibility()
 
         val q = searchQuery.lowercase(Locale.ROOT)
@@ -1190,7 +1241,12 @@ internal class LibraryXmlFragment : Fragment() {
         }
     }
 
-    private fun buildTrackRows(tracks: List<LibraryTrackEntity>, query: String, numbered: Boolean = false): List<LibraryListRow> {
+    private fun buildTrackRows(
+        tracks: List<LibraryTrackEntity>,
+        query: String,
+        numbered: Boolean = false,
+        showDividers: Boolean = false
+    ): List<LibraryListRow> {
         val filtered = tracks.filter {
             query.isBlank() ||
                 it.title.lowercase(Locale.ROOT).contains(query) ||
@@ -1204,6 +1260,9 @@ internal class LibraryXmlFragment : Fragment() {
                 it.isNotBlank() && !it.equals(LibraryContract.UNKNOWN_ARTIST, ignoreCase = true)
             }
             val sub = listOfNotNull(durationStr, artistStr).joinToString(" · ")
+            val position = if (numbered) {
+                if (track.trackNo > 0) track.trackNo else index + 1
+            } else null
             LibraryListRow.Entry(
                 LibraryEntryUiItem(
                     id = track.path,
@@ -1214,14 +1273,20 @@ internal class LibraryXmlFragment : Fragment() {
                     iconRes = resolveLibraryTrackIcon(track.path),
                     sourcePath = track.path,
                     artworkPath = track.path.takeUnless { numbered },
-                    trackNumber = (index + 1).takeIf { numbered },
+                    trackNumber = position,
                     isPlaying = callbacks?.isCurrentTrack(track.path) == true,
                     artistName = track.artist,
-                    showMoreButton = false
+                    showMoreButton = false,
+                    showDivider = showDividers && index < filtered.lastIndex
                 )
             )
         }
     }
+
+    private fun isKnownLibraryArtist(artist: String): Boolean =
+        artist.isNotBlank() &&
+            !artist.equals(LibraryContract.UNKNOWN_ARTIST, ignoreCase = true) &&
+            !artist.equals(LibraryContract.VARIOUS_ARTISTS, ignoreCase = true)
 
     private fun resolveLibraryTrackIcon(path: String): Int {
         val hint = resolveDecoderArtworkHintForFileName(File(path).name, extensionArtworkHints)
@@ -1283,7 +1348,7 @@ internal class LibraryXmlFragment : Fragment() {
                 val album = detailAlbum
                 if (album != null) {
                     val subtitle = listOfNotNull(
-                        album.artist.takeIf { it.isNotBlank() && it != LibraryContract.UNKNOWN_ARTIST },
+                        album.artist.takeIf(::isKnownLibraryArtist),
                         album.year.takeIf { it > 0 }?.toString(),
                         trackCountLabel(album.trackCount),
                         album.durationMs.takeIf { it > 0 }?.let { formatPlaylistInfoDuration(it / 1000.0) }
@@ -1292,91 +1357,77 @@ internal class LibraryXmlFragment : Fragment() {
                         R.drawable.ic_file_audio, artworkPath = album.artworkPath, showAdd = false,
                         canPlay = detailTracks.isNotEmpty(), collectionHero = true))
                 }
-                addAll(buildTrackRows(detailTracks, "", numbered = true))
+                addAll(buildTrackRows(detailTracks, "", numbered = true, showDividers = true))
             }
-            is DetailScreen.Artist -> buildList {
-                val artist = collections.artists.firstOrNull { it.name == detail.artistName }
-                if (artist != null) add(LibraryListRow.PlaylistHero(
-                    "artist-hero:${artist.name}", artist.name,
-                    "${formatCount(artist.albumCount, "album", "albums")} · ${trackCountLabel(artist.trackCount)}",
-                    R.drawable.ic_file_audio, artworkPath = artist.artworkPath, showAdd = false,
-                    canPlay = detailTracks.isNotEmpty(), collectionHero = true
-                ))
-                add(
-                    LibraryListRow.ArtistTabs(
-                        rowId = "artist-tabs:${detail.artistName}",
-                        selectedTab = if (artistContentMode == ArtistContentMode.Albums) 0 else 1
-                    )
-                )
-                if (artistContentMode == ArtistContentMode.Albums) {
+            is DetailScreen.Artist -> emptyList()
+        }
+    }
+
+    private fun renderArtistDetail(detail: DetailScreen.Artist) {
+        val fallbackArtist = collections.artists.firstOrNull { it.name == detail.artistName }
+        val albumCount = if (detailArtistAlbums.isNotEmpty()) detailArtistAlbums.size else fallbackArtist?.albumCount ?: 0
+        val trackCount = if (detailArtistAlbums.isNotEmpty()) detailArtistAlbums.sumOf { it.trackCount } else fallbackArtist?.trackCount ?: 0
+        binding.tvArtistDetailName.text = detail.artistName
+        SiliconTypeface.applyWeight(binding.tvArtistDetailName, 400, "title-large", 400)
+        binding.tvArtistDetailSubtitle.text = "${formatCount(albumCount, "album", "albums")} · ${trackCountLabel(trackCount)}"
+        SiliconTypeface.applyWeight(binding.tvArtistDetailSubtitle, 400)
+        val desiredPage = artistContentMode.ordinal
+        if (binding.artistDetailViewPager.currentItem != desiredPage) {
+            binding.artistDetailViewPager.setCurrentItem(desiredPage, false)
+        }
+        val albumRows = buildList {
+            if (detailArtistAlbums.isEmpty()) {
+                add(LibraryListRow.Empty("artist-empty-albums", "No albums indexed for this artist.", "", plain = true))
+            } else {
+                detailArtistAlbums.sortedByDescending { it.year }.groupBy { it.year }.entries.forEachIndexed { groupIndex, (year, albums) ->
                     add(
-                        LibraryListRow.AlbumHeader(
-                            rowId = "artist-album-toggle:${detail.artistName}",
-                            summaryText = "",
-                            isGridMode = artistAlbumsGridMode,
-                            isArtistAlbumToggle = true
+                        LibraryListRow.AlbumGroupHeader(
+                            rowId = "artist-year:$year",
+                            title = if (year > 0) year.toString() else "Unknown year",
+                            subtitle = formatCount(albums.size, "album", "albums"),
+                            albumRawName = null,
+                            topPaddingDp = if (groupIndex > 0) 12 else if (artistAlbumsGridMode) 0 else 4,
+                            sidePaddingDp = if (artistAlbumsGridMode) 18 else 12
                         )
                     )
-                    if (detailArtistAlbums.isEmpty()) {
-                        add(
-                            LibraryListRow.Empty(
-                                "artist-empty-albums",
-                                "No albums indexed for this artist.",
-                                "",
-                                plain = true
-                            )
+                    addAll(
+                        buildAlbumRows(
+                            albums,
+                            "",
+                            grid = artistAlbumsGridMode,
+                            showHeader = false
                         )
-                    } else {
-                        detailArtistAlbums.sortedByDescending { it.year }.groupBy { it.year }.forEach { (year, albums) ->
-                            add(LibraryListRow.SearchSection(
-                                "artist-year:$year",
-                                if (year > 0) "$year · ${formatCount(albums.size, "album", "albums")}"
-                                else "Unknown year · ${formatCount(albums.size, "album", "albums")}"
-                            ))
-                            addAll(
-                                buildAlbumRows(
-                                    albums,
-                                    "",
-                                    grid = artistAlbumsGridMode,
-                                    showHeader = false
-                                )
-                            )
-                        }
-                    }
-                } else {
-                    if (detailTracks.isEmpty()) {
-                        add(
-                            LibraryListRow.Empty(
-                                "artist-empty-tracks",
-                                "No tracks indexed for this artist.",
-                                "",
-                                plain = true
-                            )
-                        )
-                    } else {
-                        detailTracks.groupBy { it.album }.entries.forEach { (groupKey, groupTracks) ->
-                            val groupAlbum = detailArtistAlbums.firstOrNull { it.rawName == groupKey }
-                                ?: collections.albums.firstOrNull { it.rawName == groupKey }
-                            val groupName = groupKey.ifBlank { LibraryContract.UNKNOWN_ALBUM }
-                            val groupYear = groupAlbum?.year ?: 0
-                            val groupSubtitle = buildString {
-                                if (groupYear > 0) append("$groupYear · ")
-                                append(formatCount(groupTracks.size, "track", "tracks"))
-                            }
-                            add(
-                                LibraryListRow.AlbumGroupHeader(
-                                    rowId = "artist-album:$groupKey",
-                                    title = groupName,
-                                    subtitle = groupSubtitle,
-                                    albumRawName = groupAlbum?.rawName
-                                )
-                            )
-                            addAll(buildTrackRows(groupTracks, "", numbered = false))
-                        }
-                    }
+                    )
                 }
             }
         }
+        val trackRows = buildList {
+            if (detailTracks.isEmpty()) {
+                add(LibraryListRow.Empty("artist-empty-tracks", "No tracks indexed for this artist.", "", plain = true))
+            } else {
+                detailTracks.groupBy { it.album }.entries.forEachIndexed { groupIndex, (groupKey, groupTracks) ->
+                    val groupAlbum = detailArtistAlbums.firstOrNull { it.rawName == groupKey }
+                        ?: collections.albums.firstOrNull { it.rawName == groupKey }
+                    val groupName = groupKey.ifBlank { LibraryContract.UNKNOWN_ALBUM }
+                    val groupYear = groupAlbum?.year ?: 0
+                    val groupSubtitle = buildString {
+                        if (groupYear > 0) append("$groupYear · ")
+                        append(formatCount(groupTracks.size, "track", "tracks"))
+                    }
+                    add(
+                        LibraryListRow.AlbumGroupHeader(
+                            rowId = "artist-album:$groupKey",
+                            title = groupName,
+                            subtitle = groupSubtitle,
+                            albumRawName = groupAlbum?.rawName,
+                            topPaddingDp = if (groupIndex > 0) 12 else 4
+                        )
+                    )
+                    addAll(buildTrackRows(groupTracks, "", numbered = false, showDividers = false))
+                }
+            }
+        }
+        artistDetailPagerAdapter?.updateData(albumRows, trackRows, artistAlbumsGridMode, bottomInsetPx)
     }
 
     private fun buildPlaylistTrackRow(entry: PlaylistTrackEntry, ctx: Context?): LibraryListRow.Entry {
@@ -1531,7 +1582,8 @@ internal class LibraryXmlFragment : Fragment() {
             }
             LibraryEntryKind.Album -> {
                 val ctx = context ?: return
-                previousArtist = activeDetail as? DetailScreen.Artist
+                albumOpenedFromArtist = activeDetail as? DetailScreen.Artist
+                artistOpenedFromAlbum = null
                 val next = DetailScreen.Album(item.id, item.title)
                 detailLoadJob?.cancel()
                 detailAlbum = collections.albums.firstOrNull { it.rawName == item.id }
@@ -1547,7 +1599,11 @@ internal class LibraryXmlFragment : Fragment() {
                 }
                 callbacks?.onAlbumSelected(item)
             }
-            LibraryEntryKind.Artist -> openArtistDetail(item.id)
+            LibraryEntryKind.Artist -> {
+                artistOpenedFromAlbum = null
+                albumOpenedFromArtist = null
+                openArtistDetail(item.id)
+            }
             LibraryEntryKind.Track -> {
                 if (item.editMode) {
                     if (!selectedEntryIds.add(item.id)) selectedEntryIds.remove(item.id)
@@ -1560,16 +1616,40 @@ internal class LibraryXmlFragment : Fragment() {
         }
     }
 
-    private fun openArtistDetail(name: String) {
+    private fun openArtistDetail(name: String, fadeInPlace: Boolean = false) {
         val ctx = context ?: return
         val next = DetailScreen.Artist(name)
         detailLoadJob?.cancel()
         detailTracks = emptyList()
         detailArtistAlbums = emptyList()
-        enterDetailWithAnimation(next)
+        if (fadeInPlace) fadeDetailInPlace(next) else enterDetailWithAnimation(next)
+        loadArtistDetailData(ctx, next)
+    }
+
+    private fun popBackToArtistDetail(artist: DetailScreen.Artist) {
+        openArtistDetail(artist.artistName, fadeInPlace = true)
+    }
+
+    private fun popBackToAlbumDetail(album: DetailScreen.Album) {
+        val ctx = context ?: return
+        detailLoadJob?.cancel()
+        detailAlbum = collections.albums.firstOrNull { it.rawName == album.albumName }
+            ?: detailArtistAlbums.firstOrNull { it.rawName == album.albumName }
+        detailTracks = emptyList()
+        fadeDetailInPlace(album)
         detailLoadJob = viewLifecycleOwner.lifecycleScope.launch {
-            val tracks = LibraryRepository.artistTracks(ctx, name)
-            val albums = LibraryRepository.artistAlbums(ctx, name)
+            val loaded = LibraryRepository.albumDetail(ctx, album.albumName)
+            if (_binding == null || activeDetail != album) return@launch
+            detailAlbum = loaded?.album ?: detailAlbum
+            detailTracks = loaded?.tracks.orEmpty()
+            rebuildUi()
+        }
+    }
+
+    private fun loadArtistDetailData(ctx: Context, next: DetailScreen.Artist) {
+        detailLoadJob = viewLifecycleOwner.lifecycleScope.launch {
+            val tracks = LibraryRepository.artistTracks(ctx, next.artistName)
+            val albums = LibraryRepository.artistAlbums(ctx, next.artistName)
             if (_binding == null || activeDetail != next) return@launch
             detailTracks = tracks
             detailArtistAlbums = albums
@@ -1745,6 +1825,7 @@ internal class LibraryXmlFragment : Fragment() {
     private fun showCollectionMenu(item: LibraryEntryUiItem, anchor: View) {
         val ctx = requireContext()
         val noun = if (item.kind == LibraryEntryKind.Album) "album" else "artist"
+        val isAlbumDetailHero = item.kind == LibraryEntryKind.Album && activeDetail is DetailScreen.Album
         fun withTracks(action: (List<PlaylistTrackEntry>) -> Unit) {
             viewLifecycleOwner.lifecycleScope.launch {
                 val tracks = if (item.kind == LibraryEntryKind.Album) LibraryRepository.albumTracks(ctx, item.id)
@@ -1752,29 +1833,85 @@ internal class LibraryXmlFragment : Fragment() {
                 if (_binding != null) action(tracks.map { it.toPlaylistEntry() })
             }
         }
-        val actions = buildList {
-            if (item.kind == LibraryEntryKind.Album && activeDetail is DetailScreen.Album) {
-                val artist = collections.albums.firstOrNull { it.rawName == item.id }?.artist
-                if (!artist.isNullOrBlank() && artist != LibraryContract.UNKNOWN_ARTIST) {
-                    add(SiliconPopupMenu.Entry.Action("Go to artist", iconRes = R.drawable.ic_library_music) {
-                        previousArtist = null
-                        openArtistDetail(artist)
-                    })
-                }
+        val actions = if (isAlbumDetailHero) {
+            val album = detailAlbum ?: collections.albums.firstOrNull { it.rawName == item.id }
+            val artist = album?.artist.orEmpty()
+            val artistKnown = isKnownLibraryArtist(artist)
+            val tracks = detailTracks
+            val favKeys = playlistState.favorites.mapNotNull { normalizeSourceIdentity(it.source) }.toSet()
+            val trackKeys = tracks.mapNotNull { normalizeSourceIdentity(it.path) }
+            val isFavorite = trackKeys.isNotEmpty() && trackKeys.all { it in favKeys }
+            val configDir = DomainStoreDirs.configDir ?: ctx.filesDir
+            val currentPins = readPinnedHomeEntries(configDir, maxItems = PINNED_HOME_ENTRIES_LIMIT)
+            val pinnedFolderKeys = currentPins.filter { it.isFolder }
+                .mapNotNull { normalizeSourceIdentity(it.path) }.toSet()
+            val folderPins = tracks.map { it.path.substringBeforeLast('/') }.distinct().map { folder ->
+                HomePinnedEntry(path = folder, isFolder = true, title = folder.substringAfterLast('/'))
             }
-            add(SiliconPopupMenu.Entry.Action("Add $noun to favorites", iconRes = R.drawable.ic_star_outline) {
-                withTracks { persistPlaylistState(upsertFavoriteTracks(playlistState, it)) }
-            })
-            add(SiliconPopupMenu.Entry.Action("Pin $noun to home", iconRes = R.drawable.ic_push_pin) {
-                withTracks { entries ->
-                    val folders = entries.mapNotNull { File(it.source).parentFile?.takeIf(File::isDirectory) }.distinct()
-                    pinHomeEntries(folders.map { HomePinnedEntry(path = it.absolutePath, isFolder = true,
-                        title = if (noun == "album") item.title else it.name) })
+            val isPinned = folderPins.isNotEmpty() && folderPins.all { pin ->
+                val key = normalizeSourceIdentity(pin.path)
+                key != null && key in pinnedFolderKeys
+            }
+            listOf(
+                SiliconPopupMenu.Entry.Action(
+                    "Go to artist",
+                    iconRes = R.drawable.ic_library_music,
+                    enabled = artistKnown
+                ) {
+                    artistOpenedFromAlbum = activeDetail as? DetailScreen.Album
+                    albumOpenedFromArtist = null
+                    openArtistDetail(artist)
+                },
+                SiliconPopupMenu.Entry.Action(
+                    if (isFavorite) "Remove album from favorites" else "Add album to favorites",
+                    iconRes = if (isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
+                ) {
+                    val next = if (isFavorite) {
+                        val removeIds = playlistState.favorites.filter { fav ->
+                            val key = normalizeSourceIdentity(fav.source)
+                            key != null && key in trackKeys
+                        }.map { it.id }.toSet()
+                        removeFavoriteTracks(playlistState, removeIds)
+                    } else {
+                        upsertFavoriteTracks(playlistState, tracks.map { it.toPlaylistEntry() })
+                    }
+                    persistPlaylistState(next)
+                },
+                SiliconPopupMenu.Entry.Action(
+                    if (isPinned) "Unpin album from home" else "Pin album to home",
+                    iconRes = R.drawable.ic_push_pin
+                ) {
+                    if (isPinned) {
+                        val removeKeys = folderPins.mapNotNull { normalizeSourceIdentity(it.path) }.toSet()
+                        writePinnedHomeEntries(
+                            configDir,
+                            currentPins.filterNot { normalizeSourceIdentity(it.path) in removeKeys },
+                            maxItems = PINNED_HOME_ENTRIES_LIMIT
+                        )
+                    } else {
+                        pinHomeEntries(folderPins)
+                    }
+                },
+                SiliconPopupMenu.Entry.Action("Add album to playlist…", iconRes = R.drawable.ic_playlist_add) {
+                    showPlaylistDestinationDialog(tracks.map { it.toPlaylistEntry() })
                 }
-            })
-            add(SiliconPopupMenu.Entry.Action("Add to playlist…", iconRes = R.drawable.ic_playlist_add) {
-                withTracks { showPlaylistDestinationDialog(it) }
-            })
+            )
+        } else {
+            listOf(
+                SiliconPopupMenu.Entry.Action("Add $noun to favorites", iconRes = R.drawable.ic_star_outline) {
+                    withTracks { persistPlaylistState(upsertFavoriteTracks(playlistState, it)) }
+                },
+                SiliconPopupMenu.Entry.Action("Pin $noun to home", iconRes = R.drawable.ic_push_pin) {
+                    withTracks { entries ->
+                        val folders = entries.mapNotNull { File(it.source).parentFile?.takeIf(File::isDirectory) }.distinct()
+                        pinHomeEntries(folders.map { HomePinnedEntry(path = it.absolutePath, isFolder = true,
+                            title = if (noun == "album") item.title else it.name) })
+                    }
+                },
+                SiliconPopupMenu.Entry.Action("Add to playlist…", iconRes = R.drawable.ic_playlist_add) {
+                    withTracks { showPlaylistDestinationDialog(it) }
+                }
+            )
         }
         SiliconPopupMenu.show(anchor, actions)
     }
@@ -3048,6 +3185,132 @@ internal class LibraryXmlFragment : Fragment() {
         }
 
         fun updateBottomInset(bottomInsetPx: Int) {
+            this.bottomPadPx = bottomInsetPx
+            notifyDataSetChanged()
+        }
+    }
+
+    private class ArtistDetailTabsPagerAdapter(
+        private val artworkScope: CoroutineScope,
+        private val onItemClick: (LibraryEntryUiItem) -> Unit,
+        private val onMoreClick: (LibraryEntryUiItem, View) -> Unit,
+        private val onAlbumLayoutToggle: (Boolean) -> Unit,
+        private val onAlbumGroupClick: (String, String) -> Unit
+    ) : RecyclerView.Adapter<ArtistDetailTabsPagerAdapter.PageVH>() {
+
+        private var albumRows: List<LibraryListRow> = emptyList()
+        private var trackRows: List<LibraryListRow> = emptyList()
+        private var gridMode: Boolean = true
+        private var bottomPadPx: Int = 0
+
+        class PageVH(
+            val container: LinearLayout,
+            val toggleBinding: com.flopster101.siliconplayer.databinding.ItemLibraryAlbumHeaderBinding?,
+            val recyclerView: RecyclerView,
+            val listAdapter: LibraryCollectionAdapter
+        ) : RecyclerView.ViewHolder(container)
+
+        override fun getItemCount(): Int = 2
+
+        override fun getItemViewType(position: Int): Int = position
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageVH {
+            val ctx = parent.context
+            val density = ctx.resources.displayMetrics.density
+            val container = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            val toggleBinding = if (viewType == 0) {
+                com.flopster101.siliconplayer.databinding.ItemLibraryAlbumHeaderBinding
+                    .inflate(LayoutInflater.from(ctx), container, false).also { b ->
+                        b.root.setPadding((16 * density).toInt(), (4 * density).toInt(), (16 * density).toInt(), 0)
+                        container.addView(b.root)
+                    }
+            } else null
+            val rv = RecyclerView(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+                clipToPadding = false
+                layoutManager = LinearLayoutManager(ctx)
+            }
+            val adapter = LibraryCollectionAdapter(
+                artworkScope = artworkScope,
+                onClick = onItemClick,
+                onMoreClick = onMoreClick,
+                onAlbumGroupClick = onAlbumGroupClick
+            )
+            rv.adapter = adapter
+            container.addView(rv)
+            return PageVH(container, toggleBinding, rv, adapter)
+        }
+
+        override fun onBindViewHolder(holder: PageVH, position: Int) {
+            val ctx = holder.recyclerView.context
+            val density = ctx.resources.displayMetrics.density
+            val bottomPad = bottomPadPx + (16 * density).toInt()
+            if (position == 0) {
+                holder.toggleBinding?.let { toggle ->
+                    bindAlbumLayoutToggle(
+                        binding = toggle,
+                        summaryText = "",
+                        isGridMode = gridMode,
+                        adjustGridPadding = false,
+                        onToggle = onAlbumLayoutToggle
+                    )
+                }
+                val sidePad = ((if (gridMode) 10 else 16) * density).toInt()
+                val topPad = ((if (gridMode) 10 else 4) * density).toInt()
+                holder.recyclerView.setPadding(sidePad, topPad, sidePad, bottomPad)
+                if (gridMode) {
+                    val width = holder.recyclerView.width.takeIf { it > 0 } ?: ctx.resources.displayMetrics.widthPixels
+                    val spans = (((width / density) - 32 + 12) / (156 + 12)).toInt().coerceAtLeast(1)
+                    val glm = holder.recyclerView.layoutManager as? GridLayoutManager
+                    if (glm == null || glm.spanCount != spans) {
+                        holder.recyclerView.layoutManager = GridLayoutManager(ctx, spans).apply {
+                            spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                                override fun getSpanSize(pos: Int): Int =
+                                    if (holder.listAdapter.isFullSpan(pos)) spans else 1
+                            }
+                        }
+                    }
+                } else if (holder.recyclerView.layoutManager !is LinearLayoutManager ||
+                    holder.recyclerView.layoutManager is GridLayoutManager
+                ) {
+                    holder.recyclerView.layoutManager = LinearLayoutManager(ctx)
+                }
+                holder.listAdapter.submitList(albumRows)
+            } else {
+                val sidePad = (16 * density).toInt()
+                holder.recyclerView.setPadding(sidePad, (4 * density).toInt(), sidePad, bottomPad)
+                holder.listAdapter.submitList(trackRows)
+            }
+        }
+
+        fun updateData(
+            albumRows: List<LibraryListRow>,
+            trackRows: List<LibraryListRow>,
+            gridMode: Boolean,
+            bottomInsetPx: Int
+        ) {
+            val albumsChanged = this.albumRows != albumRows || this.gridMode != gridMode || this.bottomPadPx != bottomInsetPx
+            val tracksChanged = this.trackRows != trackRows || this.bottomPadPx != bottomInsetPx
+            this.albumRows = albumRows
+            this.trackRows = trackRows
+            this.gridMode = gridMode
+            this.bottomPadPx = bottomInsetPx
+            if (albumsChanged) notifyItemChanged(0)
+            if (tracksChanged) notifyItemChanged(1)
+        }
+
+        fun updateBottomInset(bottomInsetPx: Int) {
+            if (this.bottomPadPx == bottomInsetPx) return
             this.bottomPadPx = bottomInsetPx
             notifyDataSetChanged()
         }

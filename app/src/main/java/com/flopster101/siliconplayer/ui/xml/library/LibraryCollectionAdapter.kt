@@ -47,7 +47,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.ItemLibraryAlbumCardBinding
 import com.flopster101.siliconplayer.databinding.ItemLibraryAlbumHeaderBinding
-import com.flopster101.siliconplayer.databinding.ItemLibraryArtistTabsBinding
 import com.flopster101.siliconplayer.databinding.ItemLibraryAlbumGroupHeaderBinding
 import com.flopster101.siliconplayer.databinding.ItemLibraryArtistCardBinding
 import com.flopster101.siliconplayer.databinding.ItemLibraryFolderBreadcrumbBinding
@@ -98,7 +97,8 @@ internal data class LibraryEntryUiItem(
     val trackNumber: Int? = null,
     val tintSecondaryContainer: Boolean = false,
     val showDragHandle: Boolean = false,
-    val isDragged: Boolean = false
+    val isDragged: Boolean = false,
+    val showDivider: Boolean = false
 )
 
 internal data class LibraryPlaylistCover(
@@ -149,20 +149,16 @@ internal sealed class LibraryListRow {
     data class AlbumHeader(
         override val rowId: String,
         val summaryText: String,
-        val isGridMode: Boolean,
-        val isArtistAlbumToggle: Boolean = false
-    ) : LibraryListRow()
-
-    data class ArtistTabs(
-        override val rowId: String,
-        val selectedTab: Int
+        val isGridMode: Boolean
     ) : LibraryListRow()
 
     data class AlbumGroupHeader(
         override val rowId: String,
         val title: String,
         val subtitle: String,
-        val albumRawName: String? = null
+        val albumRawName: String? = null,
+        val topPaddingDp: Int = 12,
+        val sidePaddingDp: Int = 12
     ) : LibraryListRow()
 
     data class PlaylistHero(
@@ -207,9 +203,7 @@ internal class LibraryCollectionAdapter(
     private val onBreadcrumbClick: ((String?) -> Unit)? = null,
     private val heroCallbacks: PlaylistHeroCallbacks? = null,
     private val onEmptyAction: (() -> Unit)? = null,
-    private val onArtistAlbumLayoutToggle: ((Boolean) -> Unit)? = null,
-    private val onArtistTabSelected: ((Int) -> Unit)? = null,
-    private val onAlbumGroupClick: ((String) -> Unit)? = null,
+    private val onAlbumGroupClick: ((String, String) -> Unit)? = null,
     private val onPlaylistReorderClick: ((View) -> Unit)? = null,
     private val onPlaylistDragStep: ((String, Int) -> Unit)? = null,
     private val onPlaylistDragStateChange: ((String?) -> Unit)? = null
@@ -228,7 +222,6 @@ internal class LibraryCollectionAdapter(
         is LibraryListRow.FolderBreadcrumb -> VIEW_TYPE_FOLDER_BREADCRUMB
         is LibraryListRow.SectionBar -> VIEW_TYPE_SECTION_BAR
         is LibraryListRow.AlbumHeader -> VIEW_TYPE_ALBUM_HEADER
-        is LibraryListRow.ArtistTabs -> VIEW_TYPE_ARTIST_TABS
         is LibraryListRow.AlbumGroupHeader -> VIEW_TYPE_ALBUM_GROUP_HEADER
         is LibraryListRow.PlaylistHero -> VIEW_TYPE_PLAYLIST_HERO
         is LibraryListRow.Entry -> when (row.item.presentation) {
@@ -256,9 +249,6 @@ internal class LibraryCollectionAdapter(
             )
             VIEW_TYPE_ALBUM_HEADER -> AlbumHeaderVH(
                 ItemLibraryAlbumHeaderBinding.inflate(inflater, parent, false)
-            )
-            VIEW_TYPE_ARTIST_TABS -> ArtistTabsVH(
-                ItemLibraryArtistTabsBinding.inflate(inflater, parent, false)
             )
             VIEW_TYPE_ALBUM_GROUP_HEADER -> AlbumGroupHeaderVH(
                 ItemLibraryAlbumGroupHeaderBinding.inflate(inflater, parent, false)
@@ -291,7 +281,6 @@ internal class LibraryCollectionAdapter(
             is LibraryListRow.FolderBreadcrumb -> (holder as FolderBreadcrumbVH).bind(row)
             is LibraryListRow.SectionBar -> (holder as SectionBarVH).bind(row)
             is LibraryListRow.AlbumHeader -> (holder as AlbumHeaderVH).bind(row)
-            is LibraryListRow.ArtistTabs -> (holder as ArtistTabsVH).bind(row)
             is LibraryListRow.AlbumGroupHeader -> (holder as AlbumGroupHeaderVH).bind(row)
             is LibraryListRow.PlaylistHero -> (holder as PlaylistHeroVH).bind(row)
             is LibraryListRow.Entry -> when (holder) {
@@ -503,79 +492,13 @@ internal class LibraryCollectionAdapter(
         private val binding: ItemLibraryAlbumHeaderBinding
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(row: LibraryListRow.AlbumHeader) {
-            binding.tvAlbumCount.text = row.summaryText
-            val inset = ((if (row.isGridMode) 8 else 2) * binding.root.resources.displayMetrics.density).toInt()
-            binding.root.setPadding(inset, binding.root.paddingTop, inset, binding.root.paddingBottom)
-            SiliconTypeface.applyWeight(binding.tvAlbumCount, 400)
-            val density = binding.root.resources.displayMetrics.density
-            val activeBg = MaterialColors.getColor(
-                binding.root,
-                com.google.android.material.R.attr.colorPrimaryContainer
+            bindAlbumLayoutToggle(
+                binding = binding,
+                summaryText = row.summaryText,
+                isGridMode = row.isGridMode,
+                adjustGridPadding = true,
+                onToggle = onAlbumLayoutToggle
             )
-            val activeFg = MaterialColors.getColor(
-                binding.root,
-                com.google.android.material.R.attr.colorOnPrimaryContainer
-            )
-            val inactiveFg = MaterialColors.getColor(
-                binding.root,
-                com.google.android.material.R.attr.colorOnSurfaceVariant
-            )
-            fun pillBg(active: Boolean) = if (active) {
-                GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 14f * density
-                    setColor(activeBg)
-                }
-            } else {
-                null
-            }
-
-            binding.btnAlbumGrid.background = pillBg(row.isGridMode)
-            binding.btnAlbumList.background = pillBg(!row.isGridMode)
-            ImageViewCompat.setImageTintList(
-                binding.ivAlbumGrid,
-                ColorStateList.valueOf(if (row.isGridMode) activeFg else inactiveFg)
-            )
-            ImageViewCompat.setImageTintList(
-                binding.ivAlbumList,
-                ColorStateList.valueOf(if (!row.isGridMode) activeFg else inactiveFg)
-            )
-            binding.btnAlbumGrid.setOnClickListener {
-                if (!row.isGridMode) {
-                    if (row.isArtistAlbumToggle) onArtistAlbumLayoutToggle?.invoke(true)
-                    else onAlbumLayoutToggle?.invoke(true)
-                }
-            }
-            binding.btnAlbumList.setOnClickListener {
-                if (row.isGridMode) {
-                    if (row.isArtistAlbumToggle) onArtistAlbumLayoutToggle?.invoke(false)
-                    else onAlbumLayoutToggle?.invoke(false)
-                }
-            }
-        }
-    }
-
-    private inner class ArtistTabsVH(
-        private val binding: ItemLibraryArtistTabsBinding
-    ) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(row: LibraryListRow.ArtistTabs) {
-            val selectedColor = MaterialColors.getColor(
-                binding.root,
-                com.google.android.material.R.attr.colorOnSurface
-            )
-            val unselectedColor = MaterialColors.getColor(
-                binding.root,
-                com.google.android.material.R.attr.colorOnSurfaceVariant
-            )
-            val albumsSelected = row.selectedTab == 0
-            binding.tvArtistTabAlbums.setTextColor(if (albumsSelected) selectedColor else unselectedColor)
-            binding.tvArtistTabTracks.setTextColor(if (!albumsSelected) selectedColor else unselectedColor)
-            SiliconTypeface.applyWeight(binding.tvArtistTabAlbums, if (albumsSelected) 600 else 500)
-            SiliconTypeface.applyWeight(binding.tvArtistTabTracks, if (!albumsSelected) 600 else 500)
-            binding.indicatorArtistAlbums.isVisible = albumsSelected
-            binding.indicatorArtistTracks.isVisible = !albumsSelected
-            binding.tabArtistAlbums.setOnClickListener { onArtistTabSelected?.invoke(0) }
-            binding.tabArtistTracks.setOnClickListener { onArtistTabSelected?.invoke(1) }
         }
     }
 
@@ -583,15 +506,25 @@ internal class LibraryCollectionAdapter(
         private val binding: ItemLibraryAlbumGroupHeaderBinding
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(row: LibraryListRow.AlbumGroupHeader) {
+            val density = binding.root.resources.displayMetrics.density
+            val sidePx = (row.sidePaddingDp * density).toInt()
+            binding.albumGroupRoot.setPadding(
+                sidePx,
+                (row.topPaddingDp * density).toInt(),
+                sidePx,
+                (4 * density).toInt()
+            )
             binding.tvAlbumGroupTitle.text = row.title
             SiliconTypeface.applyWeight(binding.tvAlbumGroupTitle, 600, "title-small", 500)
             binding.tvAlbumGroupSubtitle.text = row.subtitle
+            binding.tvAlbumGroupSubtitle.isVisible = row.subtitle.isNotBlank()
             SiliconTypeface.applyWeight(binding.tvAlbumGroupSubtitle, 400)
             val albumName = row.albumRawName
             binding.ivAlbumGroupChevron.isVisible = albumName != null
             binding.albumGroupRoot.isClickable = albumName != null
+            binding.albumGroupRoot.isFocusable = albumName != null
             binding.albumGroupRoot.setOnClickListener {
-                if (albumName != null) onAlbumGroupClick?.invoke(albumName)
+                if (albumName != null) onAlbumGroupClick?.invoke(albumName, row.title)
             }
         }
     }
@@ -678,6 +611,15 @@ internal class LibraryCollectionAdapter(
                 R.drawable.ic_delete, row.isEditMode && row.entryCount > 0, row.selectedCount > 0) {
                 heroCallbacks?.onRemoveSelected()
             }
+            binding.heroPillsScroll.isVisible = !row.collectionHero || row.isEditMode || row.showAdd
+            binding.root.setPadding(
+                binding.root.paddingLeft,
+                binding.root.paddingTop,
+                binding.root.paddingRight,
+                ((if (row.collectionHero) 14 else 12) * density).toInt()
+            )
+            binding.btnHeroPlay.contentDescription = if (row.collectionHero) "Play album" else "Play playlist"
+            binding.btnHeroShuffle.contentDescription = if (row.collectionHero) "Shuffle album" else "Shuffle playlist"
             binding.btnHeroPlay.isEnabled = row.canPlay
             binding.btnHeroShuffle.isEnabled = row.canPlay
             binding.btnHeroPlay.alpha = if (row.canPlay) 1f else 0.38f
@@ -769,9 +711,14 @@ internal class LibraryCollectionAdapter(
         private val binding: ItemLibraryTrackRowBinding
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(item: LibraryEntryUiItem) {
+            val density = binding.root.resources.displayMetrics.density
+            val isNumbered = item.trackNumber != null
             binding.tvTrackTitle.text = item.title
-            binding.trackIconCard.isVisible = item.trackNumber == null
-            binding.tvTrackNumber.isVisible = item.trackNumber != null
+            binding.trackArtworkSlot.isVisible = !isNumbered
+            binding.trackNumberSlot.isVisible = isNumbered
+            binding.trackArtworkPlayingBadge.root.isVisible = !isNumbered && item.isPlaying
+            binding.trackNumberPlayingBadge.root.isVisible = isNumbered && item.isPlaying
+            binding.tvTrackNumber.isVisible = isNumbered && !item.isPlaying
             binding.tvTrackNumber.text = item.trackNumber?.toString()
             SiliconTypeface.applyWeight(binding.tvTrackNumber, 400)
             SiliconTypeface.applyWeight(binding.tvTrackTitle, if (item.isPlaying) 600 else 500)
@@ -789,8 +736,15 @@ internal class LibraryCollectionAdapter(
             SiliconTypeface.applyWeight(binding.tvTrackSubtitle, 400)
             binding.tvTrackSubtitle.isVisible = item.subtitle.isNotBlank()
 
-            bindLibraryArtwork(binding.trackArtwork, item)
-            bindEntryClick(binding.root, item)
+            binding.trackRowDivider.isVisible = item.showDivider
+            val contentLp = binding.trackRowContent.layoutParams as ViewGroup.MarginLayoutParams
+            contentLp.bottomMargin = if (item.showDivider) 0 else (4 * density).toInt()
+            binding.trackRowContent.layoutParams = contentLp
+
+            if (!isNumbered) {
+                bindLibraryArtwork(binding.trackArtwork, item)
+            }
+            bindEntryClick(binding.trackRowContent, item)
         }
     }
 
@@ -937,8 +891,61 @@ internal class LibraryCollectionAdapter(
         private const val VIEW_TYPE_ENTRY = 8
         private const val VIEW_TYPE_EMPTY = 9
         private const val VIEW_TYPE_SEARCH_SECTION = 10
-        private const val VIEW_TYPE_ARTIST_TABS = 11
         private const val VIEW_TYPE_ALBUM_GROUP_HEADER = 12
+    }
+}
+
+internal fun bindAlbumLayoutToggle(
+    binding: ItemLibraryAlbumHeaderBinding,
+    summaryText: String,
+    isGridMode: Boolean,
+    adjustGridPadding: Boolean = false,
+    onToggle: ((Boolean) -> Unit)?
+) {
+    val density = binding.root.resources.displayMetrics.density
+    binding.tvAlbumCount.text = summaryText
+    SiliconTypeface.applyWeight(binding.tvAlbumCount, 400)
+    if (adjustGridPadding) {
+        val inset = ((if (isGridMode) 8 else 2) * density).toInt()
+        binding.root.setPadding(inset, binding.root.paddingTop, inset, binding.root.paddingBottom)
+    }
+    val activeBg = MaterialColors.getColor(
+        binding.root,
+        com.google.android.material.R.attr.colorPrimaryContainer
+    )
+    val activeFg = MaterialColors.getColor(
+        binding.root,
+        com.google.android.material.R.attr.colorOnPrimaryContainer
+    )
+    val inactiveFg = MaterialColors.getColor(
+        binding.root,
+        com.google.android.material.R.attr.colorOnSurfaceVariant
+    )
+    fun pillBg(active: Boolean) = if (active) {
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 19f * density
+            setColor(activeBg)
+        }
+    } else {
+        null
+    }
+
+    binding.btnAlbumGrid.background = pillBg(isGridMode)
+    binding.btnAlbumList.background = pillBg(!isGridMode)
+    ImageViewCompat.setImageTintList(
+        binding.ivAlbumGrid,
+        ColorStateList.valueOf(if (isGridMode) activeFg else inactiveFg)
+    )
+    ImageViewCompat.setImageTintList(
+        binding.ivAlbumList,
+        ColorStateList.valueOf(if (!isGridMode) activeFg else inactiveFg)
+    )
+    binding.btnAlbumGrid.setOnClickListener {
+        if (!isGridMode) onToggle?.invoke(true)
+    }
+    binding.btnAlbumList.setOnClickListener {
+        if (isGridMode) onToggle?.invoke(false)
     }
 }
 
@@ -1010,6 +1017,7 @@ internal fun bindLibraryEmptyState(
     val density = context.resources.displayMetrics.density
     binding.emptyTitle.text = row.title
     binding.emptyBody.text = row.body
+    binding.emptyBody.isVisible = row.body.isNotBlank()
     binding.emptyProgress.text = row.progress
     binding.emptyProgress.isVisible = row.progress != null
     val transparent = row.centered || row.plain
