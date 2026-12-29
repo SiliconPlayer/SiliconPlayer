@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -78,22 +77,7 @@ object TrackInfoXmlDialog {
         val scroll = MaxHeightScrollView(context).apply {
             maxHeightPx = palette.dpf(460f)
             isFillViewport = false
-            isVerticalScrollBarEnabled = true
-            isScrollbarFadingEnabled = true
-            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
-            scrollBarSize = palette.dp(6)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                verticalScrollbarThumbDrawable = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = palette.dpf(3f)
-                    setColor(ColorUtils.setAlphaComponent(palette.primary, (0.68f * 255f).toInt()))
-                }
-                verticalScrollbarTrackDrawable = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = palette.dpf(3f)
-                    setColor(ColorUtils.setAlphaComponent(palette.onSurfaceVariant, (0.14f * 255f).toInt()))
-                }
-            }
+            applyDialogFadingScrollbar(this, palette)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT

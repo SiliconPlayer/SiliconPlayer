@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.ui.xml.dialogs
 
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -8,6 +10,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.text.InputType
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -27,6 +30,8 @@ import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import kotlin.math.roundToInt
 
 internal class XmlDialogPalette(context: Context) {
@@ -63,6 +68,7 @@ internal class XmlDialogPalette(context: Context) {
     val outline: Int = matColor(context, com.google.android.material.R.attr.colorOutline, Color.GRAY)
     val outlineVariant: Int = matColor(context, com.google.android.material.R.attr.colorOutlineVariant, Color.DKGRAY)
     val error: Int = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorError, Color.RED)
+    val onError: Int = matColor(context, com.google.android.material.R.attr.colorOnError, Color.WHITE)
     val rippleColor: Int = resolveRippleColor(context, onSurface)
 
     fun dp(v: Int): Int = (v * density).roundToInt()
@@ -106,7 +112,13 @@ internal class MaxHeightScrollView(context: Context) : ScrollView(context) {
 internal class FloatingXmlDialogHandle(
     val dialog: AlertDialog,
     val scrollView: MaxHeightScrollView,
-    val bodyContainer: LinearLayout
+    val bodyContainer: LinearLayout,
+    val confirmButton: MaterialButton? = null
+)
+
+internal class DialogSelectableCardHandle(
+    val view: View,
+    val setSelected: (Boolean) -> Unit
 )
 
 internal fun ImageView.setTintCompat(color: Int) {
@@ -300,12 +312,193 @@ internal fun createDialogFlatIconButton(
     return frame
 }
 
+internal fun applyDialogFadingScrollbar(scrollView: ScrollView, palette: XmlDialogPalette) {
+    scrollView.isVerticalScrollBarEnabled = true
+    scrollView.isScrollbarFadingEnabled = true
+    scrollView.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+    scrollView.scrollBarSize = palette.dp(6)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        scrollView.verticalScrollbarThumbDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = palette.dpf(3f)
+            setColor(ColorUtils.setAlphaComponent(palette.primary, (0.68f * 255f).toInt()))
+        }
+        scrollView.verticalScrollbarTrackDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = palette.dpf(3f)
+            setColor(ColorUtils.setAlphaComponent(palette.onSurfaceVariant, (0.14f * 255f).toInt()))
+        }
+    }
+}
+
+internal fun createDialogSelectableCard(
+    context: Context,
+    palette: XmlDialogPalette,
+    label: String,
+    iconRes: Int,
+    initialSelected: Boolean,
+    enabled: Boolean = true,
+    subtitle: String? = null,
+    onClick: () -> Unit
+): DialogSelectableCardHandle {
+    var isSelected = initialSelected
+    val cornerPx = palette.dpf(16f)
+    val strokePx = (1.5f * palette.density).roundToInt().coerceAtLeast(1)
+
+    fun cardBg(selected: Boolean) = if (selected) palette.primaryContainer else palette.surfaceContainerHigh
+    fun cardStroke(selected: Boolean) = if (selected) palette.primary else Color.TRANSPARENT
+    fun contentFg(selected: Boolean) = if (selected) palette.onPrimaryContainer else palette.onSurface
+    fun iconCircleBg(selected: Boolean) = if (selected) {
+        ColorUtils.setAlphaComponent(palette.primary, (0.15f * 255f).toInt())
+    } else {
+        palette.surfaceContainerHighest
+    }
+    fun iconFg(selected: Boolean) = if (selected) palette.primary else palette.onSurfaceVariant
+    fun subFg(selected: Boolean) = if (selected) {
+        ColorUtils.setAlphaComponent(palette.onPrimaryContainer, (0.75f * 255f).toInt())
+    } else {
+        palette.onSurfaceVariant
+    }
+
+    val cardDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = cornerPx
+        setColor(cardBg(isSelected))
+        setStroke(if (isSelected) strokePx else 0, cardStroke(isSelected))
+    }
+    val mask = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = cornerPx
+        setColor(Color.WHITE)
+    }
+    val row = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isClickable = enabled
+        isFocusable = enabled
+        alpha = if (enabled) 1f else 0.45f
+        background = RippleDrawable(ColorStateList.valueOf(palette.rippleColor), cardDrawable, mask)
+        setPadding(palette.dp(14), palette.dp(12), palette.dp(14), palette.dp(12))
+        if (enabled) setOnClickListener { onClick() }
+    }
+
+    val iconCircleBgDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(iconCircleBg(isSelected))
+    }
+    val iconWell = FrameLayout(context).apply {
+        background = iconCircleBgDrawable
+        layoutParams = LinearLayout.LayoutParams(palette.dp(36), palette.dp(36)).apply {
+            marginEnd = palette.dp(10)
+        }
+    }
+    val iconView = ImageView(context).apply {
+        setImageResource(iconRes)
+        setTintCompat(iconFg(isSelected))
+        layoutParams = FrameLayout.LayoutParams(palette.dp(20), palette.dp(20), Gravity.CENTER)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    iconWell.addView(iconView)
+    row.addView(iconWell)
+
+    val textCol = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    }
+    val titleView = TextView(context).apply {
+        text = label
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+        setTextColor(contentFg(isSelected))
+        SiliconTypeface.applyWeight(this, if (isSelected) 700 else 500)
+    }
+    textCol.addView(titleView)
+
+    val subView = subtitle?.let { sub ->
+        TextView(context).apply {
+            text = sub
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(subFg(isSelected))
+        }
+    }
+    if (subView != null) textCol.addView(subView)
+    row.addView(textCol)
+
+    val evaluator = ArgbEvaluator()
+    var activeAnim: ValueAnimator? = null
+    return DialogSelectableCardHandle(row) { selected ->
+        if (selected == isSelected) return@DialogSelectableCardHandle
+        val oldBg = cardBg(isSelected)
+        val oldFg = contentFg(isSelected)
+        val oldCircle = iconCircleBg(isSelected)
+        val oldIconFg = iconFg(isSelected)
+        val oldSub = subFg(isSelected)
+        isSelected = selected
+        titleView.let { SiliconTypeface.applyWeight(it, if (selected) 700 else 500) }
+        cardDrawable.setStroke(if (selected) strokePx else 0, cardStroke(selected))
+        activeAnim?.cancel()
+        activeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 180L
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                cardDrawable.setColor(evaluator.evaluate(f, oldBg, cardBg(selected)) as Int)
+                titleView.setTextColor(evaluator.evaluate(f, oldFg, contentFg(selected)) as Int)
+                iconCircleBgDrawable.setColor(evaluator.evaluate(f, oldCircle, iconCircleBg(selected)) as Int)
+                iconView.setTintCompat(evaluator.evaluate(f, oldIconFg, iconFg(selected)) as Int)
+                subView?.setTextColor(evaluator.evaluate(f, oldSub, subFg(selected)) as Int)
+            }
+            start()
+        }
+    }
+}
+
+internal fun createDialogTextField(
+    context: Context,
+    palette: XmlDialogPalette,
+    initialValue: String = "",
+    placeholder: String? = null,
+    cornerRadiusDp: Float = 12f
+): Pair<TextInputLayout, TextInputEditText> {
+    val tilCtx = ContextThemeWrapper(
+        context,
+        com.google.android.material.R.style.Widget_Material3_TextInputLayout_OutlinedBox
+    )
+    val til = TextInputLayout(tilCtx).apply {
+        isHintEnabled = false
+        val r = palette.dpf(cornerRadiusDp)
+        setBoxCornerRadii(r, r, r, r)
+        boxStrokeColor = palette.primary
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+    val edit = TextInputEditText(til.context).apply {
+        setText(initialValue)
+        setSelection(initialValue.length)
+        hint = placeholder
+        isSingleLine = true
+        maxLines = 1
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        setTextColor(palette.onSurface)
+        setHintTextColor(ColorUtils.setAlphaComponent(palette.onSurfaceVariant, (0.72f * 255f).toInt()))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+    til.addView(edit)
+    return til to edit
+}
+
 internal fun createFloatingXmlDialog(
     context: Context,
     palette: XmlDialogPalette,
     title: String,
     confirmText: String? = null,
     confirmIconRes: Int? = null,
+    confirmEnabled: Boolean = true,
+    confirmIsDestructive: Boolean = false,
     dismissText: String? = null,
     bodyMaxHeightDp: Float = 460f,
     headerAction: View? = null,
@@ -372,6 +565,7 @@ internal fun createFloatingXmlDialog(
         .setView(dialogRoot)
         .create()
 
+    var createdConfirmBtn: MaterialButton? = null
     if (confirmText != null && onConfirmClick != null) {
         val footerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -408,22 +602,25 @@ internal fun createFloatingXmlDialog(
             }
             footerRow.addView(btnCancel)
         }
-        val tonalCtx = ContextThemeWrapper(
-            context,
+        val confirmStyle = if (confirmIsDestructive) {
+            com.google.android.material.R.style.Widget_Material3_Button
+        } else {
             com.google.android.material.R.style.Widget_Material3_Button_TonalButton
-        )
-        val btnConfirm = MaterialButton(tonalCtx).apply {
+        }
+        val confirmBg = if (confirmIsDestructive) palette.error else palette.secondaryContainer
+        val confirmFg = if (confirmIsDestructive) palette.onError else palette.onSecondaryContainer
+        val btnConfirm = MaterialButton(ContextThemeWrapper(context, confirmStyle)).apply {
             text = confirmText
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
             SiliconTypeface.applyWeight(this, 500)
-            setTextColor(palette.onSecondaryContainer)
-            backgroundTintList = ColorStateList.valueOf(palette.secondaryContainer)
+            setTextColor(confirmFg)
+            backgroundTintList = ColorStateList.valueOf(confirmBg)
             if (confirmIconRes != null) {
                 setIconResource(confirmIconRes)
                 iconSize = palette.dp(18)
                 iconPadding = palette.dp(8)
                 iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-                iconTint = ColorStateList.valueOf(palette.onSecondaryContainer)
+                iconTint = ColorStateList.valueOf(confirmFg)
             }
             cornerRadius = palette.dp(12)
             insetTop = 0
@@ -433,6 +630,8 @@ internal fun createFloatingXmlDialog(
             setPadding(palette.dp(if (confirmIconRes != null) 20 else 24), 0, palette.dp(24), 0)
             stateListAnimator = null
             elevation = 0f
+            isEnabled = confirmEnabled
+            alpha = if (confirmEnabled) 1f else 0.38f
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -441,6 +640,7 @@ internal fun createFloatingXmlDialog(
             }
             setOnClickListener { onConfirmClick(dialog) }
         }
+        createdConfirmBtn = btnConfirm
         footerRow.addView(btnConfirm)
         dialogRoot.addView(footerRow)
     }
@@ -451,7 +651,38 @@ internal fun createFloatingXmlDialog(
     if (onCancel != null) {
         dialog.setOnCancelListener { onCancel() }
     }
-    return FloatingXmlDialogHandle(dialog, scroll, body)
+    return FloatingXmlDialogHandle(dialog, scroll, body, createdConfirmBtn)
+}
+
+internal fun showFloatingConfirmDialog(
+    context: Context,
+    title: String,
+    message: String,
+    confirmText: String,
+    dismissText: String = "Cancel",
+    destructive: Boolean = false,
+    onConfirm: () -> Unit
+): AlertDialog {
+    val palette = XmlDialogPalette(context)
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = title,
+        confirmText = confirmText,
+        confirmIsDestructive = destructive,
+        dismissText = dismissText,
+        onConfirmClick = { dialog ->
+            dialog.dismiss()
+            onConfirm()
+        }
+    )
+    handle.bodyContainer.addView(TextView(context).apply {
+        text = message
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+        setTextColor(palette.onSurfaceVariant)
+    })
+    handle.dialog.showAdaptiveFloating()
+    return handle.dialog
 }
 
 internal fun AlertDialog.showAdaptiveFloating() {
