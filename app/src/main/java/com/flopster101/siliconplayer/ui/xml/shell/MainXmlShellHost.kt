@@ -3562,10 +3562,9 @@ class MainXmlShellHost(
         )
         val canSeek = canSeekPlayback(activeTrackPlaybackCapabilities)
         val reliableDuration = hasReliableDuration(activeTrackPlaybackCapabilities)
-        val result = if (isPlaying) {
+        val progress = if (activeTrackDuration > 0.0) {
             (activeTrackPosition / activeTrackDuration).toFloat().coerceIn(0f, 1f)
         } else 0f
-        val progress = if (activeTrackDuration > 0.0) result else 0f
         val posText = formatTimeForMini(activeTrackPosition)
         val durText = if (activeTrackDuration > 0.0) {
             if (reliableDuration) formatTimeForMini(activeTrackDuration) else "${formatTimeForMini(activeTrackDuration)}?"

@@ -61,6 +61,10 @@
 
     <style name="Theme.SiliconPlayer" parent="Base.Theme.SiliconPlayer" />
 
+    <style name="ThemeOverlay.SiliconPlayer.MiniPlayer" parent="">
+        <item name="elevationOverlayEnabled">false</item>
+    </style>
+
     <style name="ThemeOverlay.SiliconPlayer.Amoled" parent="">
         <item name="android:colorBackground">#000000</item>
         <item name="colorSurface">#000000</item>

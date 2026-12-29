@@ -26,6 +26,7 @@
         android:clickable="true"
         android:focusable="true"
         android:nextFocusRight="@id/mini_btn_stop"
+        android:theme="@style/ThemeOverlay.SiliconPlayer.MiniPlayer"
         app:cardBackgroundColor="?attr/colorSurface"
         app:cardCornerRadius="@dimen/radius_card"
         app:cardElevation="3dp"
@@ -175,6 +176,7 @@
                         android:layout_gravity="center"
                         android:indeterminate="true"
                         android:visibility="gone"
+                        app:indicatorColor="?attr/colorPrimary"
                         app:indicatorSize="20dp"
                         app:trackThickness="2dp" />
                 </FrameLayout>
@@ -199,7 +201,11 @@
                 android:max="1000"
                 android:progress="0"
                 app:indicatorColor="?attr/colorPrimary"
+                app:indicatorTrackGapSize="3dp"
                 app:trackColor="?attr/colorSurfaceVariant"
+                app:trackCornerRadius="1.5dp"
+                app:trackInnerCornerRadius="1.5dp"
+                app:trackStopIndicatorSize="2dp"
                 app:trackThickness="3dp" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

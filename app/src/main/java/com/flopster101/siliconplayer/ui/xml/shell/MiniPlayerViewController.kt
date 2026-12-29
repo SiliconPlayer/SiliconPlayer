@@ -6,12 +6,15 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.graphics.ColorUtils
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.ViewMiniPlayerBinding
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.shape.CornerFamily
 import com.google.android.material.shape.ShapeAppearanceModel
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MiniPlayerViewController(
     private val binding: ViewMiniPlayerBinding,
@@ -62,6 +65,8 @@ class MiniPlayerViewController(
     private val previewLiftPx = 28f * density
 
     init {
+        val surface = MaterialColors.getColor(binding.miniPlayerCard, com.google.android.material.R.attr.colorSurface)
+        binding.miniPlayerCard.setCardBackgroundColor(ColorUtils.setAlphaComponent(surface, (0.98f * 255).roundToInt()))
         binding.miniBackdropScrim.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.TRANSPARENT, Color.argb(82, 0, 0, 0))
