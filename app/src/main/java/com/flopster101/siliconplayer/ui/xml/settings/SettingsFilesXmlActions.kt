@@ -3,8 +3,6 @@ package com.flopster101.siliconplayer.ui.xml.settings
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
@@ -13,7 +11,6 @@ import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.PLAYLIST_PACKAGE_EXTENSION
 import com.flopster101.siliconplayer.PLAYLIST_PACKAGE_MIME_TYPE
 import com.flopster101.siliconplayer.createPlaylistPackage
-import com.flopster101.siliconplayer.downloads.extractZipTo
 import com.flopster101.siliconplayer.parsePlaylistPackage
 import com.flopster101.siliconplayer.platform.corePreferences
 import com.flopster101.siliconplayer.platform.playlistCoversDirectory
@@ -35,12 +32,8 @@ import com.flopster101.siliconplayer.settings.porting.buildSettingsPortingCatalo
 import com.flopster101.siliconplayer.settings.porting.defaultPortingFileName
 import com.flopster101.siliconplayer.settings.porting.persistDecoderStateAfterImport
 import com.flopster101.siliconplayer.settings.porting.pushDecoderStateToEngine
-import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets
-import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
 import com.flopster101.siliconplayer.writePlaylistLibraryState
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,8 +42,7 @@ import kotlinx.coroutines.withContext
 internal class SettingsFilesXmlActions(
     private val fragment: Fragment,
     private val onSettingsChanged: () -> Unit,
-    private val onPlaylistImported: () -> Unit,
-    private val onPresetPacksChanged: () -> Unit
+    private val onPlaylistImported: () -> Unit
 ) {
     private var pendingExportIds: Set<String> = emptySet()
     private var pendingExportBytes: ByteArray? = null
@@ -118,14 +110,6 @@ internal class SettingsFilesXmlActions(
         }
     }
 
-    private val presetZip = fragment.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runAction("Preset pack import failed") { context ->
-            withContext(Dispatchers.IO) { importPresetZip(context, uri) }
-            onPresetPacksChanged()
-            toast(context, "Preset pack imported")
-        }
-    }
-
     fun saveState(outState: Bundle) {
         outState.putStringArrayList(EXPORT_SELECTION, ArrayList(pendingExportIds))
     }
@@ -180,30 +164,6 @@ internal class SettingsFilesXmlActions(
         }
         toast(context, "App settings reset")
         onSettingsChanged()
-    }
-
-    fun showPresetPackImport() {
-        val context = fragment.requireContext()
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Import preset pack")
-            .setItems(arrayOf("Choose folder", "Open ZIP")) { _, which ->
-                if (which == 0) {
-                    DirectoryTreeXmlSheet.show(context, Environment.getExternalStorageDirectory(), "Add preset folder") { folder ->
-                        runAction("Preset pack import failed") { currentContext ->
-                            withContext(Dispatchers.IO) {
-                                require(hasPresets(folder)) { "Folder has no .milk presets" }
-                                ProjectMPresetSets.addUserSet(prefs(currentContext), folder.canonicalPath)
-                            }
-                            onPresetPacksChanged()
-                            toast(currentContext, "Preset folder added")
-                        }
-                    }
-                } else {
-                    presetZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun shareSettings(ids: Set<String>) {
@@ -357,49 +317,6 @@ internal class SettingsFilesXmlActions(
         }
     }
 
-    private suspend fun importPresetZip(context: Context, uri: Uri) {
-        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
-        val label = name.orEmpty().substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9 ._-]"), "_")
-            .trim('.', ' ').take(80).ifBlank { "Preset pack" }
-        val root = File(context.filesDir, "projectm_user_packs").apply { mkdirs() }
-        val target = File(root, label).let {
-            if (it.exists()) File(root, "$label ${UUID.randomUUID().toString().take(8)}") else it
-        }
-        check(target.mkdir()) { "Could not create the preset folder" }
-        var imported = false
-        var archive: File? = null
-        try {
-            val zipFile = File.createTempFile("preset-pack-", ".zip", context.cacheDir)
-            archive = zipFile
-            requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
-                zipFile.outputStream().use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var bytes = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        bytes += n
-                        check(bytes <= MAX_PRESET_ZIP_BYTES) { "Preset ZIP exceeds the size limit" }
-                        output.write(buffer, 0, n)
-                    }
-                }
-            }
-            extractZipTo(zipFile, target, stripTopLevel = false,
-                maxUncompressedBytes = MAX_EXTRACTED_PRESET_BYTES, maxEntries = 30_000)
-            require(hasPresets(target)) { "ZIP has no .milk presets" }
-            ProjectMPresetSets.addUserSet(prefs(context), target.absolutePath)
-            imported = true
-        } finally {
-            archive?.delete()
-            if (!imported) target.deleteRecursively()
-        }
-    }
-
-    private fun hasPresets(dir: File): Boolean =
-        dir.walkTopDown().any { it.isFile && it.extension.equals("milk", ignoreCase = true) }
-
     private fun readDocument(context: Context, uri: Uri, limit: Int): ByteArray =
         context.contentResolver.openInputStream(uri)?.use { readBytesAtMost(it, limit) }
             ?: error("Could not read the file or it exceeds the size limit")
@@ -443,7 +360,5 @@ internal class SettingsFilesXmlActions(
         const val EXPORT_SELECTION = "settings_export_selection"
         const val MAX_SETTINGS_BYTES = 4 * 1024 * 1024
         const val MAX_PLAYLIST_BYTES = 64 * 1024 * 1024
-        const val MAX_PRESET_ZIP_BYTES = 128L * 1024 * 1024
-        const val MAX_EXTRACTED_PRESET_BYTES = 512L * 1024 * 1024
     }
 }

@@ -570,7 +570,8 @@ internal fun createFloatingXmlDialog(
         .create()
 
     var createdConfirmBtn: MaterialButton? = null
-    if (confirmText != null && onConfirmClick != null) {
+    val hasConfirm = confirmText != null && onConfirmClick != null
+    if (hasConfirm || dismissText != null || leadingFooterAction != null) {
         val footerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -606,62 +607,64 @@ internal fun createFloatingXmlDialog(
             }
             footerRow.addView(btnCancel)
         }
-        val confirmStyle = when {
-            confirmAsTextButton -> com.google.android.material.R.style.Widget_Material3_Button_TextButton
-            confirmIsDestructive -> com.google.android.material.R.style.Widget_Material3_Button
-            else -> com.google.android.material.R.style.Widget_Material3_Button_TonalButton
-        }
-        val confirmBg = when {
-            confirmAsTextButton -> Color.TRANSPARENT
-            confirmIsDestructive -> palette.error
-            else -> palette.secondaryContainer
-        }
-        val confirmFg = when {
-            confirmAsTextButton -> palette.primary
-            confirmIsDestructive -> palette.onError
-            else -> palette.onSecondaryContainer
-        }
-        val btnConfirm = MaterialButton(ContextThemeWrapper(context, confirmStyle)).apply {
-            text = confirmText
-            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
-            SiliconTypeface.applyWeight(this, 500)
-            setTextColor(confirmFg)
-            backgroundTintList = ColorStateList.valueOf(confirmBg)
-            if (confirmAsTextButton) {
-                rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.primary, 31))
+        if (hasConfirm) {
+            val confirmStyle = when {
+                confirmAsTextButton -> com.google.android.material.R.style.Widget_Material3_Button_TextButton
+                confirmIsDestructive -> com.google.android.material.R.style.Widget_Material3_Button
+                else -> com.google.android.material.R.style.Widget_Material3_Button_TonalButton
             }
-            if (confirmIconRes != null) {
-                setIconResource(confirmIconRes)
-                iconSize = palette.dp(18)
-                iconPadding = palette.dp(8)
-                iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-                iconTint = ColorStateList.valueOf(confirmFg)
+            val confirmBg = when {
+                confirmAsTextButton -> Color.TRANSPARENT
+                confirmIsDestructive -> palette.error
+                else -> palette.secondaryContainer
             }
-            cornerRadius = palette.dp(12)
-            insetTop = 0
-            insetBottom = 0
-            minHeight = palette.dp(40)
-            minimumHeight = palette.dp(40)
-            val padH = when {
-                confirmAsTextButton -> palette.dp(12)
-                confirmIconRes != null -> palette.dp(20)
-                else -> palette.dp(24)
+            val confirmFg = when {
+                confirmAsTextButton -> palette.primary
+                confirmIsDestructive -> palette.onError
+                else -> palette.onSecondaryContainer
             }
-            setPadding(padH, 0, if (confirmAsTextButton) palette.dp(12) else palette.dp(24), 0)
-            stateListAnimator = null
-            elevation = 0f
-            isEnabled = confirmEnabled
-            alpha = if (confirmEnabled) 1f else 0.38f
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                if (dismissText != null) marginStart = palette.dp(8)
+            val btnConfirm = MaterialButton(ContextThemeWrapper(context, confirmStyle)).apply {
+                text = confirmText
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+                SiliconTypeface.applyWeight(this, 500)
+                setTextColor(confirmFg)
+                backgroundTintList = ColorStateList.valueOf(confirmBg)
+                if (confirmAsTextButton) {
+                    rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.primary, 31))
+                }
+                if (confirmIconRes != null) {
+                    setIconResource(confirmIconRes)
+                    iconSize = palette.dp(18)
+                    iconPadding = palette.dp(8)
+                    iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                    iconTint = ColorStateList.valueOf(confirmFg)
+                }
+                cornerRadius = palette.dp(12)
+                insetTop = 0
+                insetBottom = 0
+                minHeight = palette.dp(40)
+                minimumHeight = palette.dp(40)
+                val padH = when {
+                    confirmAsTextButton -> palette.dp(12)
+                    confirmIconRes != null -> palette.dp(20)
+                    else -> palette.dp(24)
+                }
+                setPadding(padH, 0, if (confirmAsTextButton) palette.dp(12) else palette.dp(24), 0)
+                stateListAnimator = null
+                elevation = 0f
+                isEnabled = confirmEnabled
+                alpha = if (confirmEnabled) 1f else 0.38f
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (dismissText != null) marginStart = palette.dp(8)
+                }
+                setOnClickListener { onConfirmClick(dialog) }
             }
-            setOnClickListener { onConfirmClick(dialog) }
+            createdConfirmBtn = btnConfirm
+            footerRow.addView(btnConfirm)
         }
-        createdConfirmBtn = btnConfirm
-        footerRow.addView(btnConfirm)
         dialogRoot.addView(footerRow)
     }
 
@@ -681,6 +684,7 @@ internal fun showFloatingConfirmDialog(
     confirmText: String,
     dismissText: String? = "Cancel",
     destructive: Boolean = false,
+    confirmAsTextButton: Boolean = false,
     onDismissClick: (() -> Unit)? = null,
     onConfirm: () -> Unit
 ): AlertDialog {
@@ -690,6 +694,7 @@ internal fun showFloatingConfirmDialog(
         palette = palette,
         title = title,
         confirmText = confirmText,
+        confirmAsTextButton = confirmAsTextButton,
         confirmIsDestructive = destructive,
         dismissText = dismissText,
         onDismissClick = onDismissClick,
@@ -778,6 +783,9 @@ internal fun showSteppedIntSliderDialog(
     showNudgeButtons: Boolean = true,
     nudgeStep: Int = step,
     confirmText: String = "Apply",
+    valueToFraction: ((Int) -> Float)? = null,
+    fractionToValue: ((Float) -> Int)? = null,
+    stepNudge: ((current: Int, increase: Boolean) -> Int)? = null,
     onConfirm: (Int) -> Unit
 ): AlertDialog {
     val palette = XmlDialogPalette(context)
@@ -785,6 +793,7 @@ internal fun showSteppedIntSliderDialog(
     val safeNudge = nudgeStep.coerceAtLeast(1)
     val min = valueRange.first
     val max = valueRange.last
+    val isNonLinear = valueToFraction != null && fractionToValue != null
     var selectedValue = currentValue.coerceIn(min, max)
     fun normalize(raw: Int): Int =
         (min + (((raw - min).toFloat() / safeStep).roundToInt() * safeStep)).coerceIn(min, max)
@@ -816,10 +825,10 @@ internal fun showSteppedIntSliderDialog(
     handle.bodyContainer.addView(valueLabel)
 
     val slider = ExpressiveSeekSliderView(context).apply {
-        valueFrom = min.toFloat()
-        valueTo = max.toFloat()
-        keyStep = safeNudge.toFloat()
-        this.value = selectedValue.toFloat()
+        valueFrom = if (isNonLinear) 0f else min.toFloat()
+        valueTo = if (isNonLinear) 1f else max.toFloat()
+        keyStep = if (isNonLinear) 0f else safeNudge.toFloat()
+        this.value = if (isNonLinear) valueToFraction!!(selectedValue).coerceIn(0f, 1f) else selectedValue.toFloat()
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
     val row = buildNudgeSliderRow(
@@ -828,9 +837,13 @@ internal fun showSteppedIntSliderDialog(
         slider = slider,
         showNudgeButtons = showNudgeButtons,
         onStep = { delta ->
-            val next = normalize(selectedValue + delta * safeNudge)
+            val next = if (stepNudge != null) {
+                stepNudge(selectedValue, delta > 0).coerceIn(min, max)
+            } else {
+                normalize(selectedValue + delta * safeNudge)
+            }
             selectedValue = next
-            slider.value = next.toFloat()
+            slider.value = if (isNonLinear) valueToFraction!!(next).coerceIn(0f, 1f) else next.toFloat()
             valueLabel.text = formatValue(next)
             next
         },
@@ -845,10 +858,16 @@ internal fun showSteppedIntSliderDialog(
         override fun onStartTrackingTouch(slider: ExpressiveSeekSliderView) = Unit
         override fun onValueChanged(slider: ExpressiveSeekSliderView, value: Float, fromUser: Boolean) {
             if (!fromUser) return
-            val next = normalize(value.roundToInt())
+            val next = if (isNonLinear) {
+                fractionToValue!!(value.coerceIn(0f, 1f)).coerceIn(min, max)
+            } else {
+                normalize(value.roundToInt())
+            }
             selectedValue = next
             valueLabel.text = formatValue(next)
-            slider.value = next.toFloat()
+            if (!isNonLinear) {
+                slider.value = next.toFloat()
+            }
             row.updateEnabled(true, next)
         }
         override fun onStopTrackingTouch(slider: ExpressiveSeekSliderView) = Unit
@@ -1084,4 +1103,443 @@ private fun createSliderRangeLabels(
     }
     addView(endpoint(minLabel, 1f))
     addView(endpoint(maxLabel, 0f))
+}
+
+internal data class FloatingSingleChoiceOption<T>(
+    val value: T,
+    val label: String,
+    val enabled: Boolean = true,
+    val iconRes: Int? = null
+)
+
+internal fun <T> showFloatingSingleChoiceDialog(
+    context: Context,
+    title: String,
+    selectedValue: T,
+    options: List<FloatingSingleChoiceOption<T>>,
+    description: String? = null,
+    showCancelButton: Boolean = true,
+    onSelected: (T) -> Unit
+): AlertDialog {
+    val palette = XmlDialogPalette(context)
+    val maxHeightDp = context.resources.configuration.screenHeightDp * 0.62f
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = title,
+        confirmText = null,
+        dismissText = if (showCancelButton) "Cancel" else null,
+        bodyMaxHeightDp = maxHeightDp,
+        onConfirmClick = {}
+    )
+    if (!description.isNullOrBlank()) {
+        handle.bodyContainer.addView(TextView(context).apply {
+            text = description
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            setTextColor(palette.onSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = palette.dp(8) }
+        })
+    }
+    options.forEach { option ->
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = option.enabled
+            isFocusable = option.enabled
+            isEnabled = option.enabled
+            background = if (option.enabled) {
+                xmlRippleDrawable(palette.rippleColor, Color.TRANSPARENT, palette.dpf(8f))
+            } else null
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                palette.dp(42)
+            )
+            setOnClickListener {
+                if (option.enabled) {
+                    onSelected(option.value)
+                    handle.dialog.dismiss()
+                }
+            }
+        }
+        val radio = android.widget.RadioButton(context).apply {
+            isChecked = option.value == selectedValue
+            isEnabled = option.enabled
+            isClickable = false
+            isFocusable = false
+            minimumWidth = 0
+            minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            buttonTintList = ColorStateList(
+                arrayOf(
+                    intArrayOf(-android.R.attr.state_enabled),
+                    intArrayOf(android.R.attr.state_checked),
+                    intArrayOf()
+                ),
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(palette.onSurface, 97),
+                    palette.primary,
+                    palette.onSurfaceVariant
+                )
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = palette.dp(8) }
+        }
+        row.addView(radio)
+        option.iconRes?.let { iconRes ->
+            row.addView(ImageView(context).apply {
+                setImageResource(iconRes)
+                setTintCompat(
+                    if (option.enabled) palette.onSurfaceVariant
+                    else ColorUtils.setAlphaComponent(palette.onSurfaceVariant, 128)
+                )
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams = LinearLayout.LayoutParams(palette.dp(20), palette.dp(20)).apply {
+                    marginEnd = palette.dp(8)
+                }
+            })
+        }
+        row.addView(TextView(context).apply {
+            text = option.label
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+            setTextColor(if (option.enabled) palette.onSurface else palette.onSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        handle.bodyContainer.addView(row)
+    }
+    handle.dialog.showAdaptiveFloating()
+    return handle.dialog
+}
+
+internal data class FloatingGroupedToggleOption<T>(
+    val groupLabel: String,
+    val value: T,
+    val label: String
+)
+
+internal fun <T> showFloatingGroupedToggleDialog(
+    context: Context,
+    title: String,
+    options: List<FloatingGroupedToggleOption<T>>,
+    selectedValues: Set<T>,
+    emptyGroupLabels: List<String> = emptyList(),
+    selectAllValues: Set<T>? = null,
+    topDescription: String? = null,
+    compactRows: Boolean = false,
+    groupSpacingDp: Int = 6,
+    optionSpacingDp: Int = 6,
+    rowVerticalPaddingDp: Int = 2,
+    onApply: (Set<T>) -> Unit
+): AlertDialog {
+    val palette = XmlDialogPalette(context)
+    val pendingSelected = selectedValues.toMutableSet()
+    val grouped = options.groupBy { it.groupLabel }
+    val checkboxes = mutableListOf<Pair<T, com.google.android.material.checkbox.MaterialCheckBox>>()
+
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = title,
+        confirmText = "Apply",
+        confirmAsTextButton = true,
+        dismissText = "Cancel",
+        bodyMaxHeightDp = 420f,
+        onConfirmClick = { dialog ->
+            onApply(pendingSelected.toSet())
+            dialog.dismiss()
+        }
+    )
+
+    if (selectAllValues != null) {
+        val actionsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = palette.dp(groupSpacingDp) }
+        }
+        fun makeOutlinedPill(label: String, isStart: Boolean, onClick: () -> Unit): MaterialButton =
+            MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = label
+                isAllCaps = false
+                backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+                strokeColor = ColorStateList.valueOf(palette.outline)
+                strokeWidth = palette.dp(1)
+                setTextColor(palette.primary)
+                cornerRadius = palette.dp(20)
+                minWidth = 0
+                minimumWidth = 0
+                stateListAnimator = null
+                elevation = 0f
+                setPadding(palette.dp(20), 0, palette.dp(20), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    palette.dp(40)
+                ).apply {
+                    topMargin = palette.dp(4)
+                    bottomMargin = palette.dp(4)
+                    if (isStart) marginEnd = palette.dp(6)
+                }
+                setOnClickListener { onClick() }
+            }
+        actionsRow.addView(makeOutlinedPill("All", isStart = true) {
+            pendingSelected.clear()
+            pendingSelected.addAll(selectAllValues)
+            checkboxes.forEach { (v, cb) -> cb.isChecked = v in pendingSelected }
+        })
+        actionsRow.addView(makeOutlinedPill("None", isStart = false) {
+            pendingSelected.clear()
+            checkboxes.forEach { (_, cb) -> cb.isChecked = false }
+        })
+        handle.bodyContainer.addView(actionsRow)
+    }
+
+    if (!topDescription.isNullOrBlank()) {
+        handle.bodyContainer.addView(TextView(context).apply {
+            text = topDescription
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            setTextColor(palette.onSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = palette.dp(groupSpacingDp) }
+        })
+    }
+
+    val orderedGroups = buildList {
+        addAll(grouped.keys)
+        emptyGroupLabels.forEach { if (it !in this) add(it) }
+    }
+    orderedGroups.forEachIndexed { groupIdx, groupLabel ->
+        handle.bodyContainer.addView(TextView(context).apply {
+            text = groupLabel
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+            setTextColor(palette.onSurface)
+            SiliconTypeface.applyWeight(this, 500, "label-large", 500)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (groupIdx > 0) topMargin = palette.dp(groupSpacingDp)
+                bottomMargin = palette.dp(optionSpacingDp)
+            }
+        })
+        val items = grouped[groupLabel].orEmpty()
+        if (items.isEmpty()) {
+            handle.bodyContainer.addView(TextView(context).apply {
+                text = "No options yet."
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                setTextColor(palette.onSurfaceVariant)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = palette.dp(groupSpacingDp) }
+            })
+        } else {
+            items.forEachIndexed { itemIdx, option ->
+                val checkbox = com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+                    isChecked = option.value in pendingSelected
+                    isClickable = false
+                    isFocusable = false
+                    isCenterIfNoTextEnabled = true
+                    minWidth = 0
+                    minimumWidth = 0
+                    minHeight = 0
+                    minimumHeight = 0
+                    setPadding(0, 0, 0, 0)
+                    layoutParams = LinearLayout.LayoutParams(
+                        if (compactRows) palette.dp(36) else palette.dp(40),
+                        if (compactRows) palette.dp(36) else palette.dp(40)
+                    ).apply { marginEnd = palette.dp(if (compactRows) 6 else 8) }
+                }
+                checkboxes.add(option.value to checkbox)
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    background = xmlRippleDrawable(palette.rippleColor, Color.TRANSPARENT, palette.dpf(8f))
+                    setPadding(0, palette.dp(rowVerticalPaddingDp), 0, palette.dp(rowVerticalPaddingDp))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        if (itemIdx < items.lastIndex && optionSpacingDp > 0) {
+                            bottomMargin = palette.dp(optionSpacingDp)
+                        }
+                    }
+                    setOnClickListener {
+                        if (option.value in pendingSelected) pendingSelected.remove(option.value)
+                        else pendingSelected.add(option.value)
+                        checkbox.isChecked = option.value in pendingSelected
+                    }
+                }
+                row.addView(checkbox)
+                row.addView(TextView(context).apply {
+                    text = option.label
+                    TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+                    setTextColor(palette.onSurface)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                handle.bodyContainer.addView(row)
+            }
+        }
+    }
+    handle.dialog.showAdaptiveFloating()
+    return handle.dialog
+}
+
+internal fun showFloatingTextInputDialog(
+    context: Context,
+    title: String,
+    fieldLabel: String,
+    initialValue: String = "",
+    placeholder: String? = null,
+    supportingText: String? = null,
+    confirmText: String = "Save",
+    dismissText: String = "Cancel",
+    onConfirm: (String) -> Boolean
+): AlertDialog {
+    val palette = XmlDialogPalette(context)
+    val til = TextInputLayout(
+        ContextThemeWrapper(context, com.google.android.material.R.style.Widget_Material3_TextInputLayout_OutlinedBox)
+    ).apply {
+        boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+        hint = fieldLabel
+        helperText = supportingText
+        setBoxCornerRadii(palette.dpf(24f), palette.dpf(24f), palette.dpf(24f), palette.dpf(24f))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+    val edit = TextInputEditText(til.context).apply {
+        setText(initialValue)
+        setSelection(initialValue.length)
+        placeholder?.let { hint = it }
+        isSingleLine = true
+        inputType = InputType.TYPE_CLASS_TEXT
+    }
+    til.addView(edit)
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = title,
+        confirmText = confirmText,
+        confirmAsTextButton = true,
+        dismissText = dismissText,
+        bodyMaxHeightDp = 300f,
+        onConfirmClick = { dialog ->
+            if (onConfirm(edit.text?.toString().orEmpty())) {
+                dialog.dismiss()
+            }
+        }
+    )
+    handle.bodyContainer.addView(til)
+    handle.dialog.showAdaptiveFloating()
+    return handle.dialog
+}
+
+internal class FloatingDownloadProgressHandle(
+    val dialog: AlertDialog,
+    private val statusView: TextView,
+    private val progressBar: com.google.android.material.progressindicator.LinearProgressIndicator,
+    private val sizeView: TextView,
+    private val percentView: TextView,
+    private val speedView: TextView
+) {
+    fun update(
+        downloadedBytes: Long,
+        totalBytes: Long?,
+        speedBps: Long?,
+        formatSize: (Long) -> String
+    ) {
+        val fraction = if (totalBytes != null && totalBytes > 0L) {
+            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else null
+        statusView.text = if (fraction != null) "Downloading…" else "Connecting…"
+        if (fraction != null) {
+            progressBar.isIndeterminate = false
+            progressBar.setProgress((fraction * 1000f).roundToInt(), false)
+            percentView.visibility = View.VISIBLE
+            percentView.text = "${(fraction * 100f).toInt()}%"
+        } else {
+            progressBar.isIndeterminate = true
+            percentView.visibility = View.GONE
+        }
+        sizeView.text = if (totalBytes != null) {
+            "${formatSize(downloadedBytes)} / ${formatSize(totalBytes)}"
+        } else {
+            formatSize(downloadedBytes)
+        }
+        if (speedBps != null && speedBps > 0L) {
+            speedView.visibility = View.VISIBLE
+            speedView.text = "${formatSize(speedBps)}/s"
+        } else {
+            speedView.visibility = View.GONE
+        }
+    }
+}
+
+internal fun showFloatingDownloadProgressDialog(
+    context: Context,
+    title: String,
+    onCancel: () -> Unit
+): FloatingDownloadProgressHandle {
+    val palette = XmlDialogPalette(context)
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = title,
+        confirmText = "Cancel",
+        confirmAsTextButton = true,
+        dismissText = null,
+        bodyMaxHeightDp = 300f,
+        onConfirmClick = { dialog ->
+            onCancel()
+            dialog.dismiss()
+        }
+    )
+    handle.dialog.setCancelable(false)
+    handle.dialog.setCanceledOnTouchOutside(false)
+    fun centeredText(appearance: Int, color: Int, bottomDp: Int = 10): TextView = TextView(context).apply {
+        TextViewCompat.setTextAppearance(this, appearance)
+        setTextColor(color)
+        gravity = Gravity.CENTER_HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { if (bottomDp > 0) bottomMargin = palette.dp(bottomDp) }
+    }
+    val statusView = centeredText(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge, palette.onSurface).apply {
+        text = "Connecting…"
+    }
+    val progressBar = com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+        max = 1000
+        isIndeterminate = true
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = palette.dp(10) }
+    }
+    val sizeView = centeredText(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium, palette.onSurfaceVariant).apply {
+        text = "0 B"
+    }
+    val percentView = centeredText(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium, palette.onSurfaceVariant).apply {
+        visibility = View.GONE
+    }
+    val speedView = centeredText(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium, palette.onSurfaceVariant, bottomDp = 0).apply {
+        visibility = View.GONE
+    }
+    handle.bodyContainer.addView(statusView)
+    handle.bodyContainer.addView(progressBar)
+    handle.bodyContainer.addView(sizeView)
+    handle.bodyContainer.addView(percentView)
+    handle.bodyContainer.addView(speedView)
+    handle.dialog.showAdaptiveFloating()
+    return FloatingDownloadProgressHandle(handle.dialog, statusView, progressBar, sizeView, percentView, speedView)
 }

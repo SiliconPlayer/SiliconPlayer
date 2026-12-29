@@ -9,7 +9,6 @@ import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.view.animation.PathInterpolator
 import androidx.core.animation.doOnEnd
-import android.widget.ArrayAdapter
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.DiffUtil
@@ -21,12 +20,11 @@ import com.flopster101.siliconplayer.databinding.ItemSettingAboutEntityBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingAboutHeroBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingAboutSectionBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingAudioCoreBinding
-import com.flopster101.siliconplayer.databinding.ItemSettingDropdownBinding
+import com.flopster101.siliconplayer.databinding.ItemSettingDownloadPackBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingHintBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingLibrarySourceBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingNavigationBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingSectionHeaderBinding
-import com.flopster101.siliconplayer.databinding.ItemSettingSliderBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingSwitchBinding
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
@@ -48,8 +46,7 @@ internal class SettingsListAdapter(
         is SettingsRowItem.AudioCore -> VIEW_TYPE_AUDIO_CORE
         is SettingsRowItem.AboutHero -> VIEW_TYPE_ABOUT_HERO
         is SettingsRowItem.AboutSection -> VIEW_TYPE_ABOUT_SECTION
-        is SettingsRowItem.Slider -> VIEW_TYPE_SLIDER
-        is SettingsRowItem.Dropdown -> VIEW_TYPE_DROPDOWN
+        is SettingsRowItem.DownloadPack -> VIEW_TYPE_DOWNLOAD_PACK
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -63,8 +60,7 @@ internal class SettingsListAdapter(
             VIEW_TYPE_AUDIO_CORE -> AudioCoreHolder(ItemSettingAudioCoreBinding.inflate(inflater, parent, false))
             VIEW_TYPE_ABOUT_HERO -> AboutHeroHolder(ItemSettingAboutHeroBinding.inflate(inflater, parent, false))
             VIEW_TYPE_ABOUT_SECTION -> AboutSectionHolder(ItemSettingAboutSectionBinding.inflate(inflater, parent, false))
-            VIEW_TYPE_SLIDER -> SliderHolder(ItemSettingSliderBinding.inflate(inflater, parent, false))
-            VIEW_TYPE_DROPDOWN -> DropdownHolder(ItemSettingDropdownBinding.inflate(inflater, parent, false))
+            VIEW_TYPE_DOWNLOAD_PACK -> DownloadPackHolder(ItemSettingDownloadPackBinding.inflate(inflater, parent, false))
             else -> error("Unknown settings viewType: $viewType")
         }
     }
@@ -81,8 +77,7 @@ internal class SettingsListAdapter(
             is AudioCoreHolder -> holder.bind(item as SettingsRowItem.AudioCore, groupPos)
             is AboutHeroHolder -> holder.bind(item as SettingsRowItem.AboutHero)
             is AboutSectionHolder -> holder.bind(item as SettingsRowItem.AboutSection)
-            is SliderHolder -> holder.bind(item as SettingsRowItem.Slider, groupPos)
-            is DropdownHolder -> holder.bind(item as SettingsRowItem.Dropdown, groupPos)
+            is DownloadPackHolder -> holder.bind(item as SettingsRowItem.DownloadPack, groupPos)
         }
     }
 
@@ -228,6 +223,14 @@ internal class SettingsListAdapter(
             binding.errorText.text = item.errorText
             SiliconTypeface.applyWeight(binding.errorText, 500)
             binding.errorText.isVisible = !item.errorText.isNullOrBlank()
+
+            val action = item.trailingAction
+            binding.trailingAction.isVisible = action != null
+            binding.trailingAction.setImageResource(action?.iconRes ?: 0)
+            binding.trailingAction.contentDescription = action?.description
+            binding.trailingAction.setOnClickListener(
+                if (action != null) View.OnClickListener { action.onClick() } else null
+            )
 
             binding.switchWidget.setOnCheckedChangeListener(null)
             binding.switchWidget.isChecked = item.checked
@@ -500,64 +503,33 @@ internal class SettingsListAdapter(
         }
     }
 
-    private inner class SliderHolder(private val binding: ItemSettingSliderBinding) :
+    private inner class DownloadPackHolder(private val binding: ItemSettingDownloadPackBinding) :
         RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: SettingsRowItem.Slider, pos: GroupPosition) {
+        fun bind(item: SettingsRowItem.DownloadPack, pos: GroupPosition) {
             applyGroupCardStyle(binding.cardContainer, pos)
+            binding.iconView.setImageResource(item.iconRes)
             binding.titleText.text = item.title
-            binding.descriptionText.text = item.description
-            SiliconTypeface.applyWeight(binding.descriptionText, 400)
-            binding.descriptionText.isVisible = !item.description.isNullOrBlank()
             SiliconTypeface.applyWeight(binding.titleText, 500)
-            binding.valueBadgeText.text = item.formatValue(item.value)
-            SiliconTypeface.applyWeight(binding.valueBadgeText, 600)
-
-            binding.sliderWidget.clearOnChangeListeners()
-            binding.sliderWidget.valueFrom = item.valueFrom
-            binding.sliderWidget.valueTo = item.valueTo
-            binding.sliderWidget.stepSize = item.stepSize
-            binding.sliderWidget.value = item.value.coerceIn(item.valueFrom, item.valueTo)
-            binding.sliderWidget.isEnabled = item.enabled
-            binding.cardContainer.alpha = if (item.enabled) 1f else 0.5f
-
-            binding.sliderWidget.addOnChangeListener { _, value, fromUser ->
-                binding.valueBadgeText.text = item.formatValue(value)
-                if (fromUser) item.onValueChange(value)
+            binding.subtitleText.text = item.subtitle
+            SiliconTypeface.applyWeight(binding.subtitleText, 400)
+            binding.progressBar.isVisible = item.isDownloading
+            if (item.isDownloading) {
+                val frac = item.progressFraction
+                if (frac != null) {
+                    binding.progressBar.isIndeterminate = false
+                    binding.progressBar.setProgress((frac.coerceIn(0f, 1f) * 1000f).toInt(), false)
+                } else {
+                    binding.progressBar.isIndeterminate = true
+                }
             }
-        }
-    }
-
-    private inner class DropdownHolder(private val binding: ItemSettingDropdownBinding) :
-        RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: SettingsRowItem.Dropdown, pos: GroupPosition) {
-            applyGroupCardStyle(binding.cardContainer, pos)
-            binding.titleText.text = item.title
-            binding.descriptionText.text = item.description
-            SiliconTypeface.applyWeight(binding.descriptionText, 400)
-            binding.descriptionText.isVisible = !item.description.isNullOrBlank()
-            SiliconTypeface.applyWeight(binding.titleText, 500)
-            binding.highlightedText.text = item.highlightedDescription
-            SiliconTypeface.applyWeight(binding.highlightedText, 600)
-            binding.highlightedText.isVisible = !item.highlightedDescription.isNullOrBlank()
-
-            val labels = item.options.map { it.label }
-            val arrayAdapter = ArrayAdapter(
-                binding.root.context,
-                android.R.layout.simple_list_item_1,
-                labels
+            val action = item.trailingAction
+            binding.trailingAction.isVisible = action != null
+            binding.trailingAction.setImageResource(action?.iconRes ?: 0)
+            binding.trailingAction.contentDescription = action?.description
+            binding.trailingAction.setOnClickListener(
+                if (action != null) View.OnClickListener { action.onClick() } else null
             )
-            binding.dropdownAutoComplete.setAdapter(arrayAdapter)
-            val currentLabel = item.options.firstOrNull { it.key == item.selectedKey }?.label ?: ""
-            binding.dropdownAutoComplete.setText(currentLabel, false)
-            SiliconTypeface.applyWeight(binding.dropdownAutoComplete, 400)
-            binding.dropdownInputLayout.isEnabled = item.enabled
-            binding.dropdownAutoComplete.isEnabled = item.enabled
-            binding.cardContainer.alpha = if (item.enabled) 1f else 0.5f
-
-            binding.dropdownAutoComplete.setOnItemClickListener { _, _, idx, _ ->
-                val picked = item.options.getOrNull(idx) ?: return@setOnItemClickListener
-                if (picked.enabled) item.onSelected(picked.key)
-            }
+            binding.cardContainer.setOnClickListener { item.onClick() }
         }
     }
 
@@ -578,7 +550,6 @@ internal class SettingsListAdapter(
         private const val VIEW_TYPE_AUDIO_CORE = 5
         private const val VIEW_TYPE_ABOUT_HERO = 6
         private const val VIEW_TYPE_ABOUT_SECTION = 7
-        private const val VIEW_TYPE_SLIDER = 8
-        private const val VIEW_TYPE_DROPDOWN = 9
+        private const val VIEW_TYPE_DOWNLOAD_PACK = 8
     }
 }

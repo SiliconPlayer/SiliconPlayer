@@ -45,7 +45,19 @@ sealed interface SettingsRowItem {
         val enabled: Boolean = true,
         val badgeText: String? = null,
         val errorText: String? = null,
+        val trailingAction: TrailingAction? = null,
         val onCheckedChange: (Boolean) -> Unit
+    ) : SettingsRowItem
+
+    data class DownloadPack(
+        override val id: String,
+        val title: String,
+        val subtitle: String,
+        @DrawableRes val iconRes: Int,
+        val isDownloading: Boolean = false,
+        val progressFraction: Float? = null,
+        val trailingAction: TrailingAction? = null,
+        val onClick: () -> Unit
     ) : SettingsRowItem
 
     data class LibrarySource(
@@ -95,35 +107,5 @@ sealed interface SettingsRowItem {
         val expanded: Boolean,
         val onToggleExpand: () -> Unit,
         val onEntryClick: (String) -> Unit
-    ) : SettingsRowItem
-
-    data class Slider(
-        override val id: String,
-        val title: String,
-        val description: String? = null,
-        val value: Float,
-        val valueFrom: Float,
-        val valueTo: Float,
-        val stepSize: Float = 0f,
-        val enabled: Boolean = true,
-        val formatValue: (Float) -> String = { it.toInt().toString() },
-        val onValueChange: (Float) -> Unit
-    ) : SettingsRowItem
-
-    data class DropdownOption(
-        val key: String,
-        val label: String,
-        val enabled: Boolean = true
-    )
-
-    data class Dropdown(
-        override val id: String,
-        val title: String,
-        val description: String? = null,
-        val highlightedDescription: String? = null,
-        val selectedKey: String,
-        val options: List<DropdownOption>,
-        val enabled: Boolean = true,
-        val onSelected: (String) -> Unit
     ) : SettingsRowItem
 }

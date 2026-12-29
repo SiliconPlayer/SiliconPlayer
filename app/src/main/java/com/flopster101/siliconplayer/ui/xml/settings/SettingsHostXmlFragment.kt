@@ -62,6 +62,13 @@ import com.flopster101.siliconplayer.settingsRouteOrder
 import com.flopster101.siliconplayer.settingsSecondaryTitle
 import com.flopster101.siliconplayer.ui.xml.dialogs.AboutEntityXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
+import com.flopster101.siliconplayer.ui.xml.dialogs.FloatingDownloadProgressHandle
+import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingConfirmDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingDownloadProgressDialog
+import com.flopster101.siliconplayer.downloads.formatByteSize
+import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPack
+import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetDownloader
+import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -71,7 +78,9 @@ import com.google.android.material.textfield.TextInputLayout
 import java.io.File
 import java.util.Collections
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -110,12 +119,15 @@ class SettingsHostXmlFragment : Fragment() {
     private val orderedPluginNames = mutableListOf<String>()
     private val expandedAboutGroups = mutableSetOf<String>()
     private var libraryState = SettingsRoutesBuilder.LibraryState()
+    private var projectMState = VisualizationSettingsXmlBuilder.ProjectMUiState()
+    private var projectMDownloadJob: Job? = null
+    private var projectMProgressHandle: FloatingDownloadProgressHandle? = null
+    private var projectMPromptShownForVisit: Boolean = false
     var hostBridge: HostBridge? = null
     private val fileActions = SettingsFilesXmlActions(
         fragment = this,
         onSettingsChanged = { activity?.recreate() },
-        onPlaylistImported = { hostBridge?.onPlaylistPackageImported() },
-        onPresetPacksChanged = { if (_binding != null) renderCurrentRoute(false, 0) }
+        onPlaylistImported = { hostBridge?.onPlaylistPackageImported() }
     )
 
     private val recordAudioPermissionLauncher = registerForActivityResult(
@@ -699,7 +711,31 @@ class SettingsHostXmlFragment : Fragment() {
         fileActions.saveState(outState)
     }
 
+    private val projectMCallbacks = object : VisualizationSettingsXmlBuilder.ProjectMCallbacks {
+        override fun onStartDownload(pack: ProjectMPack) {
+            startProjectMDownload(pack, fromPrompt = false)
+        }
+
+        override fun onCancelDownload() {
+            cancelProjectMDownload()
+        }
+
+        override fun onRemovePack(pack: ProjectMPack) {
+            val ctx = context ?: return
+            ProjectMPresetDownloader.remove(ctx, pack.id)
+            ProjectMPresetSets.setEnabled(prefs, pack.id, false)
+            runCatching { ProjectMPresetSets.reindex(ctx, prefs) }
+            scanProjectMCounts()
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+
+        override fun onReindex() {
+            reindexProjectM()
+        }
+    }
+
     override fun onDestroyView() {
+        cancelProjectMDownload()
         fileActions.dismissDialogs()
         _binding = null
         super.onDestroyView()
@@ -722,6 +758,9 @@ class SettingsHostXmlFragment : Fragment() {
         if (route == SettingsRoute.Library || route == SettingsRoute.LibraryScanner) {
             refreshLibraryState()
         }
+        if (route == SettingsRoute.VisualizationAdvancedProjectM) {
+            enterProjectMRoute()
+        }
     }
 
     fun popRoute(): Boolean {
@@ -733,7 +772,179 @@ class SettingsHostXmlFragment : Fragment() {
         if (cur == SettingsRoute.Library || cur == SettingsRoute.LibraryScanner) {
             refreshLibraryState()
         }
+        if (cur == SettingsRoute.VisualizationAdvancedProjectM) {
+            scanProjectMCounts()
+        } else if (cur == SettingsRoute.VisualizationAdvanced) {
+            projectMPromptShownForVisit = false
+        }
         return true
+    }
+
+    private fun enterProjectMRoute() {
+        val ctx = context ?: return
+        scanProjectMCounts()
+        if (projectMPromptShownForVisit) return
+        projectMPromptShownForVisit = true
+        val dismissed = prefs.getBoolean(ProjectMPresetDownloader.PREF_DOWNLOAD_PROMPT_DISMISSED, false)
+        if (!dismissed && !ProjectMPresetDownloader.isAnyDownloaded(ctx)) {
+            showFloatingConfirmDialog(
+                context = ctx,
+                title = "Download MilkDrop presets?",
+                message = "projectM ships with 37 test presets.\n\nDownload the original MilkDrop " +
+                    "collection + textures (~80 MB) from GitHub into internal storage?\n\n" +
+                    "You can download more packs in settings.",
+                confirmText = "Download",
+                dismissText = "Not now",
+                confirmAsTextButton = true,
+                onDismissClick = {
+                    prefs.edit().putBoolean(ProjectMPresetDownloader.PREF_DOWNLOAD_PROMPT_DISMISSED, true).apply()
+                }
+            ) {
+                val pack = ProjectMPresetDownloader.PACKS.firstOrNull { it.id == "downloaded_milkdrop_original" }
+                if (pack != null) startProjectMDownload(pack, fromPrompt = true)
+            }
+        }
+    }
+
+    private fun refreshProjectMIfVisible() {
+        if (_binding != null && backStack.lastOrNull()?.route == SettingsRoute.VisualizationAdvancedProjectM) {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+    }
+
+    private fun scanProjectMCounts() {
+        val ctx = context ?: return
+        projectMState = projectMState.copy(indexing = true)
+        refreshProjectMIfVisible()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val total = withContext(Dispatchers.Default) {
+                ProjectMPresetSets.enabledSets(ctx, prefs).sumOf {
+                    ProjectMPresetSets.presetCountForIndexed(ctx, it)
+                }
+            }
+            projectMState = projectMState.copy(presetCount = total, indexing = false)
+            refreshProjectMIfVisible()
+        }
+    }
+
+    private fun reindexProjectM() {
+        val ctx = context ?: return
+        projectMState = projectMState.copy(indexing = true)
+        refreshProjectMIfVisible()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val total = withContext(Dispatchers.Default) {
+                runCatching { ProjectMPresetSets.reindex(ctx, prefs) }
+                ProjectMPresetSets.enabledSets(ctx, prefs).sumOf {
+                    ProjectMPresetSets.presetCountForIndexed(ctx, it)
+                }
+            }
+            projectMState = projectMState.copy(presetCount = total, indexing = false)
+            refreshProjectMIfVisible()
+        }
+    }
+
+    private fun cancelProjectMDownload() {
+        projectMDownloadJob?.cancel()
+        projectMDownloadJob = null
+        projectMProgressHandle?.dialog?.dismiss()
+        projectMProgressHandle = null
+        projectMState = projectMState.copy(
+            downloadingId = null,
+            downloadProgressBytes = 0L,
+            downloadTotalBytes = null,
+            downloadSpeedBps = null
+        )
+        refreshProjectMIfVisible()
+    }
+
+    private fun startProjectMDownload(pack: ProjectMPack, fromPrompt: Boolean) {
+        val ctx = context ?: return
+        if (projectMState.downloadingId != null) return
+        projectMState = projectMState.copy(
+            downloadingId = pack.id,
+            downloadError = null,
+            downloadProgressBytes = 0L,
+            downloadTotalBytes = null,
+            downloadSpeedBps = null
+        )
+        if (fromPrompt) {
+            projectMProgressHandle = showFloatingDownloadProgressDialog(ctx, pack.label) {
+                cancelProjectMDownload()
+            }
+        }
+        refreshProjectMIfVisible()
+        var lastBytes = 0L
+        var lastTime = System.currentTimeMillis()
+        var lastSpeed: Long? = null
+        val uiScope = viewLifecycleOwner.lifecycleScope
+        val job = uiScope.launch(Dispatchers.IO) {
+            fun reportProgress(dl: Long, tot: Long?) {
+                val now = System.currentTimeMillis()
+                val dt = now - lastTime
+                if (dt >= 500) {
+                    val dBytes = dl - lastBytes
+                    lastSpeed = if (dt > 0) dBytes * 1000L / dt else null
+                    lastBytes = dl
+                    lastTime = now
+                }
+                val speed = lastSpeed
+                uiScope.launch(Dispatchers.Main) {
+                    if (projectMState.downloadingId != pack.id) return@launch
+                    projectMState = projectMState.copy(
+                        downloadProgressBytes = dl,
+                        downloadTotalBytes = tot,
+                        downloadSpeedBps = speed
+                    )
+                    projectMProgressHandle?.update(dl, tot, speed, ::formatByteSize)
+                    refreshProjectMIfVisible()
+                }
+            }
+
+            val texturePack = ProjectMPresetDownloader.PACKS.firstOrNull { it.id == "downloaded_textures" }
+            if (pack.requiresTextures && texturePack != null && !ProjectMPresetDownloader.isDownloaded(ctx, texturePack.id)) {
+                val rTex = ProjectMPresetDownloader.download(ctx, texturePack) { dl, tot ->
+                    reportProgress(dl, tot)
+                }
+                if (rTex.isFailure) {
+                    val ex = rTex.exceptionOrNull()
+                    withContext(Dispatchers.Main) {
+                        val err = if (ex is CancellationException) null else (ex?.message ?: "Texture download failed")
+                        projectMState = projectMState.copy(downloadingId = null, downloadError = err)
+                        projectMProgressHandle?.dialog?.dismiss()
+                        projectMProgressHandle = null
+                        projectMDownloadJob = null
+                        refreshProjectMIfVisible()
+                    }
+                    return@launch
+                }
+            }
+
+            val result = ProjectMPresetDownloader.download(ctx, pack) { dl, tot ->
+                reportProgress(dl, tot)
+            }
+            withContext(Dispatchers.Main) {
+                if (result.isSuccess) {
+                    if (pack.requiresTextures) ProjectMPresetDownloader.ensureTexturesForPack(ctx, pack.id)
+                    ProjectMPresetSets.setEnabled(prefs, pack.id, true)
+                    runCatching { ProjectMPresetSets.reindex(ctx, prefs) }
+                    projectMState = projectMState.copy(downloadingId = null, downloadError = null)
+                    projectMProgressHandle?.dialog?.dismiss()
+                    projectMProgressHandle = null
+                    projectMDownloadJob = null
+                    scanProjectMCounts()
+                } else {
+                    val ex = result.exceptionOrNull()
+                    val err = if (ex is CancellationException) null else (ex?.message ?: "Download failed")
+                    projectMState = projectMState.copy(downloadingId = null, downloadError = err)
+                    projectMProgressHandle?.dialog?.dismiss()
+                    projectMProgressHandle = null
+                    projectMDownloadJob = null
+                    refreshProjectMIfVisible()
+                }
+            }
+        }
+        projectMDownloadJob = job
+        job.invokeOnCompletion { projectMDownloadJob = null }
     }
 
     fun applyBottomInset(bottomPx: Int) {
@@ -1026,8 +1237,13 @@ class SettingsHostXmlFragment : Fragment() {
             SettingsRoute.VisualizationBasicVuMeters,
             SettingsRoute.VisualizationAdvancedChannelScope,
             SettingsRoute.VisualizationAdvancedProjectM -> {
-                routeCallbacks.onShowMessage("Visualization settings reset")
-                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                VisualizationSettingsXmlBuilder.confirmReset(requireContext(), current, prefs) { message ->
+                    routeCallbacks.onShowMessage(message)
+                    if (current == SettingsRoute.VisualizationAdvancedProjectM) {
+                        scanProjectMCounts()
+                    }
+                    renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                }
             }
             else -> Unit
         }
@@ -1202,39 +1418,63 @@ class SettingsHostXmlFragment : Fragment() {
         SettingsRoute.Network -> SettingsRoutesBuilder.buildNetwork(routeCallbacks)
         SettingsRoute.Player -> SettingsRoutesBuilder.buildPlayer(prefs, routeCallbacks)
         SettingsRoute.Visualization -> VisualizationSettingsXmlBuilder.buildRoot(
+            context = requireContext(),
             prefs = prefs,
             onNavigate = { route -> navigateTo(route) },
             onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
         )
         SettingsRoute.VisualizationBasic -> VisualizationSettingsXmlBuilder.buildBasicMenu { navigateTo(it) }
-        SettingsRoute.VisualizationBasicBars -> VisualizationSettingsXmlBuilder.buildBars(prefs) {
+        SettingsRoute.VisualizationBasicBars -> VisualizationSettingsXmlBuilder.buildBars(
+            context = requireContext(),
+            prefs = prefs
+        ) {
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         }
-        SettingsRoute.VisualizationBasicOscilloscope -> VisualizationSettingsXmlBuilder.buildOscilloscope(prefs) {
+        SettingsRoute.VisualizationBasicOscilloscope -> VisualizationSettingsXmlBuilder.buildOscilloscope(
+            context = requireContext(),
+            prefs = prefs
+        ) {
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         }
-        SettingsRoute.VisualizationBasicVuMeters -> VisualizationSettingsXmlBuilder.buildVuMeters(prefs) {
+        SettingsRoute.VisualizationBasicVuMeters -> VisualizationSettingsXmlBuilder.buildVuMeters(
+            context = requireContext(),
+            prefs = prefs
+        ) {
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         }
-        SettingsRoute.VisualizationAdvanced -> VisualizationSettingsXmlBuilder.buildAdvancedMenu { navigateTo(it) }
-        SettingsRoute.VisualizationAdvancedChannelScope -> VisualizationSettingsXmlBuilder.buildChannelScope(prefs) {
+        SettingsRoute.VisualizationAdvanced -> VisualizationSettingsXmlBuilder.buildAdvancedMenu(
+            context = requireContext(),
+            onNavigate = { navigateTo(it) }
+        )
+        SettingsRoute.VisualizationAdvancedChannelScope -> VisualizationSettingsXmlBuilder.buildChannelScope(
+            context = requireContext(),
+            prefs = prefs
+        ) {
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         }
-        SettingsRoute.VisualizationAdvancedStarfield -> VisualizationSettingsXmlBuilder.buildStarfield(prefs) {
+        SettingsRoute.VisualizationAdvancedStarfield -> VisualizationSettingsXmlBuilder.buildStarfield(
+            context = requireContext(),
+            prefs = prefs
+        ) {
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         }
         SettingsRoute.VisualizationAdvancedProjectM -> VisualizationSettingsXmlBuilder.buildProjectM(
+            context = requireContext(),
             prefs = prefs,
+            uiState = projectMState,
+            callbacks = projectMCallbacks,
             onNavigate = { route -> navigateTo(route) },
             onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
         )
         SettingsRoute.VisualizationAdvancedProjectMPacks -> VisualizationSettingsXmlBuilder.buildProjectMPacks(
             context = requireContext(),
             prefs = prefs,
-            onImportPack = fileActions::showPresetPackImport,
             onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
         )
-        SettingsRoute.VisualizationTrackTicker -> VisualizationSettingsXmlBuilder.buildTrackTicker(prefs) {
+        SettingsRoute.VisualizationTrackTicker -> VisualizationSettingsXmlBuilder.buildTrackTicker(
+            context = requireContext(),
+            prefs = prefs
+        ) {
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         }
         SettingsRoute.Misc -> SettingsRoutesBuilder.buildMisc(routeCallbacks)
