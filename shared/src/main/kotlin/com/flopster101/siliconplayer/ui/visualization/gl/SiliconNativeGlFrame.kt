@@ -263,6 +263,7 @@ fun VisualizationConfigSnapshot.toSiliconNativeGlFrame(
         starfieldBeatFollow = starfieldBeatFollow,
         starfieldReactSpeed = starfieldReactSpeed,
         starfieldFlash = starfieldFlash,
-        starfieldSquarePixels = starfieldSquarePixels
+        starfieldSquarePixels = starfieldSquarePixels,
+        payload = payload
     )
 }
