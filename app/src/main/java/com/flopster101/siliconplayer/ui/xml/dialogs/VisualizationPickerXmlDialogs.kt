@@ -1,17 +1,20 @@
 package com.flopster101.siliconplayer.ui.xml.dialogs
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.databinding.ItemVisualizationModeCardBinding
 import com.flopster101.siliconplayer.databinding.SheetVisualizationOptionsBinding
+import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.color.MaterialColors
@@ -101,11 +104,18 @@ object VisualizationPickerXmlDialogs {
         val surfaceContainerHighest = MaterialColors.getColor(
             context, com.google.android.material.R.attr.colorSurfaceContainerHighest, 0
         )
-        val primaryCircle = blendColor(surfaceContainerHigh, primary, 0.15f)
+        val primaryCircle = blendColor(primaryContainer, primary, 0.15f)
         val strokePx = (1.5f * density).toInt().coerceAtLeast(1)
         val gapPx = (10f * density).toInt()
         var selectedMode = currentMode
         var rebuild: () -> Unit = {}
+
+        SiliconTypeface.applyWeight(binding.tvVisSheetTitle, 700, "title-large", 400)
+        SiliconTypeface.applyWeight(binding.tvVisUniversalLabel, 600, "label-large", 500)
+        SiliconTypeface.applyWeight(binding.tvVisAdvancedLabel, 600, "label-large", 500)
+        SiliconTypeface.applyWeight(binding.tvQuickOptionsTitle, 600, "title-small", 500)
+        SiliconTypeface.applyWeight(binding.tvKeepScreenOnTitle, 600, "title-small", 500)
+        SiliconTypeface.applyWeight(binding.btnOpenVisSettings, 500)
 
         fun buildCard(spec: ModeCardSpec, enabled: Boolean): View {
             val cardBinding = ItemVisualizationModeCardBinding.inflate(inflater)
@@ -134,14 +144,16 @@ object VisualizationPickerXmlDialogs {
             return cardBinding.root
         }
 
-        fun addRow(container: LinearLayout, first: ModeCardSpec?, second: ModeCardSpec?) {
+        fun addRow(container: LinearLayout, first: ModeCardSpec?, second: ModeCardSpec?, addTopMargin: Boolean) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = (8f * density).toInt()
+                    if (addTopMargin) {
+                        topMargin = (8f * density).toInt()
+                    }
                 }
             }
             if (first != null) {
@@ -159,11 +171,11 @@ object VisualizationPickerXmlDialogs {
         rebuild = {
             binding.llUniversalCards.removeAllViews()
             binding.llAdvancedCards.removeAllViews()
-            universalModes.chunked(2).forEach { chunk ->
-                addRow(binding.llUniversalCards, chunk.getOrNull(0), chunk.getOrNull(1))
+            universalModes.chunked(2).forEachIndexed { index, chunk ->
+                addRow(binding.llUniversalCards, chunk.getOrNull(0), chunk.getOrNull(1), index > 0)
             }
-            advancedModes.chunked(2).forEach { chunk ->
-                addRow(binding.llAdvancedCards, chunk.getOrNull(0), chunk.getOrNull(1))
+            advancedModes.chunked(2).forEachIndexed { index, chunk ->
+                addRow(binding.llAdvancedCards, chunk.getOrNull(0), chunk.getOrNull(1), index > 0)
             }
             val hasQuickOptions = when (selectedMode) {
                 VisualizationMode.ChannelScope -> availableModes.contains(VisualizationMode.ChannelScope)
@@ -173,14 +185,15 @@ object VisualizationPickerXmlDialogs {
             }
             binding.rowQuickOptions.isVisible = hasQuickOptions
             binding.rowKeepScreenOn.isVisible = selectedMode != VisualizationMode.Off
-            val configureEnabled = selectedMode != VisualizationMode.Off
-            binding.btnOpenVisSettings.isEnabled = configureEnabled
-            binding.btnOpenVisSettings.alpha = if (configureEnabled) 1f else 0.38f
+            binding.btnOpenVisSettings.isEnabled = selectedMode != VisualizationMode.Off
         }
 
         binding.switchKeepScreenOn.isChecked = keepScreenOn
         binding.switchKeepScreenOn.setOnCheckedChangeListener { _, checked ->
             onKeepScreenOnChanged(checked)
+        }
+        binding.rowKeepScreenOn.setOnClickListener {
+            binding.switchKeepScreenOn.toggle()
         }
         binding.rowQuickOptions.setOnClickListener {
             sheet.dismiss()
@@ -198,11 +211,32 @@ object VisualizationPickerXmlDialogs {
                 onOpenSettings()
             }
         }
-        sheet.setContentView(binding.root)
-        sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-        sheet.behavior.skipCollapsed = true
-        sheet.show()
         rebuild()
+        sheet.setContentView(binding.root)
+        val activityBottomInset = (context as? Activity)?.window?.decorView?.let { decor ->
+            ViewCompat.getRootWindowInsets(decor)
+                ?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom
+        } ?: 0
+        val initialHalfHeight = ((context.resources.displayMetrics.heightPixels * 0.5f).toInt() - activityBottomInset)
+            .coerceAtLeast(0)
+        sheet.behavior.isFitToContents = true
+        sheet.behavior.isGestureInsetBottomIgnored = true
+        sheet.behavior.skipCollapsed = false
+        sheet.behavior.peekHeight = initialHalfHeight
+        sheet.behavior.state = BottomSheetBehavior.STATE_COLLAPSED
+        sheet.setOnShowListener {
+            val sheetView = sheet.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            val parentView = sheetView?.parent as? View
+            if (parentView != null && parentView.height > 0) {
+                val bottomInset = ViewCompat.getRootWindowInsets(sheetView)
+                    ?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom ?: 0
+                val targetPeek = ((parentView.height * 0.5f).toInt() - bottomInset).coerceAtLeast(0)
+                if (sheet.behavior.peekHeight != targetPeek) {
+                    sheet.behavior.setPeekHeight(targetPeek, false)
+                }
+            }
+        }
+        sheet.show()
         return sheet
     }
 
@@ -239,7 +273,7 @@ object VisualizationPickerXmlDialogs {
         )
         cardBinding.modeCardLabel.text = spec.label
         cardBinding.modeCardLabel.setTextColor(if (selected) onPrimaryContainer else onSurface)
-        cardBinding.modeCardLabel.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        SiliconTypeface.applyWeight(cardBinding.modeCardLabel, if (selected) 700 else 500)
     }
 
     private fun weightedLp(): LinearLayout.LayoutParams =

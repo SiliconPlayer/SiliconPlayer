@@ -1,55 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:clipToPadding="false"
-    android:fillViewport="true">
+    android:orientation="vertical">
+
+    <View
+        android:layout_width="32dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="22dp"
+        android:layout_marginBottom="22dp"
+        android:background="@drawable/bg_pill_drag_handle" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="24dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
 
-        <View
-            android:layout_width="32dp"
-            android:layout_height="4dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="20dp"
-            android:layout_marginBottom="8dp"
-            android:alpha="0.4"
-            android:background="@drawable/bg_pill_drag_handle" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:id="@+id/tvVisSheetTitle"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="24dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp">
+            android:layout_weight="1"
+            android:includeFontPadding="false"
+            android:text="Visualizer"
+            android:textAppearance="@style/TextAppearance.SiliconPlayer.TitleLargeBold"
+            android:textColor="?attr/colorOnSurface" />
 
-            <TextView
-                android:id="@+id/tvVisSheetTitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:includeFontPadding="false"
-                android:text="Visualizer"
-                android:textAppearance="@style/TextAppearance.SiliconPlayer.TitleLargeBold"
-                android:textColor="?attr/colorOnSurface" />
+        <ImageButton
+            android:id="@+id/btnVisGear"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Visualizer settings"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_settings"
+            app:tint="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
 
-            <ImageButton
-                android:id="@+id/btnVisGear"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Visualizer settings"
-                android:padding="12dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_settings"
-                app:tint="?attr/colorOnSurfaceVariant" />
-        </LinearLayout>
+    <androidx.core.widget.NestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:fillViewport="true">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -57,23 +56,23 @@
             android:orientation="vertical"
             android:paddingHorizontal="20dp"
             android:paddingTop="8dp"
-            android:paddingBottom="24dp">
+            android:paddingBottom="20dp">
 
             <TextView
                 android:id="@+id/tvVisUniversalLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
-                android:includeFontPadding="false"
                 android:text="Universal"
-                android:textAppearance="?attr/textAppearanceLabelLarge"
-                android:textColor="?attr/colorPrimary" />
+                android:textAppearance="@style/TextAppearance.SiliconPlayer.SectionLabel"
+                android:textColor="?attr/colorPrimary"
+                app:lineHeight="20sp" />
 
             <LinearLayout
                 android:id="@+id/llUniversalCards"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:orientation="vertical" />
 
             <TextView
@@ -82,16 +81,16 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
                 android:layout_marginTop="16dp"
-                android:includeFontPadding="false"
                 android:text="Advanced"
-                android:textAppearance="?attr/textAppearanceLabelLarge"
-                android:textColor="?attr/colorPrimary" />
+                android:textAppearance="@style/TextAppearance.SiliconPlayer.SectionLabel"
+                android:textColor="?attr/colorPrimary"
+                app:lineHeight="20sp" />
 
             <LinearLayout
                 android:id="@+id/llAdvancedCards"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:orientation="vertical" />
 
             <com.google.android.material.card.MaterialCardView
@@ -122,6 +121,7 @@
                         android:orientation="vertical">
 
                         <TextView
+                            android:id="@+id/tvQuickOptionsTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:includeFontPadding="false"
@@ -153,16 +153,21 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="12dp"
                     android:layout_weight="1"
                     android:orientation="vertical">
 
                     <TextView
+                        android:id="@+id/tvKeepScreenOnTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:includeFontPadding="false"
@@ -192,14 +197,16 @@
                 android:layout_width="match_parent"
                 android:layout_height="40dp"
                 android:layout_marginTop="16dp"
+                android:includeFontPadding="false"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="Configure this visualizer"
                 android:textAppearance="?attr/textAppearanceLabelLarge"
                 app:cornerRadius="@dimen/radius_control"
                 app:icon="@drawable/ic_tune"
-                app:iconSize="18dp"
-                app:iconTint="?attr/colorOnSurface" />
+                app:iconGravity="textStart"
+                app:iconPadding="8dp"
+                app:iconSize="18dp" />
         </LinearLayout>
-    </LinearLayout>
-</androidx.core.widget.NestedScrollView>
+    </androidx.core.widget.NestedScrollView>
+</LinearLayout>
