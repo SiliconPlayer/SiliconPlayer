@@ -549,9 +549,7 @@ class PlayerViewController(
         val switcher = binding.playerVisualizerSwitcher
         binding.playerSwitcherLabel.text = state.visualizationMode.label
         binding.playerSwitcherIcon.setImageResource(visualizerModeIconRes(state.visualizationMode))
-        val actionable = state.visualizationWorkingModes.contains(state.visualizationMode)
-        binding.playerSwitcherAction.isEnabled = actionable
-        binding.playerSwitcherAction.alpha = if (actionable) 1f else 0.5f
+        binding.playerSwitcherAction.alpha = 1f
         val hasPicker = state.canOpenVisualizationPicker && state.availableVisualizationModes.size > 1
         val hasPrevNext = switcherModes().size > 1
         binding.playerSwitcherPrev.isVisible = hasPrevNext
