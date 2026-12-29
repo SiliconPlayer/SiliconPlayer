@@ -124,12 +124,15 @@ class ExpressiveSeekSliderView @JvmOverloads constructor(
         val availW = (width - paddingLeft - paddingRight).toFloat()
         if (availW <= 0f) return
         val startX = paddingLeft.toFloat()
+        val edgeInset = thumbWidthPx / 2f
+        val thumbStart = startX + edgeInset
+        val thumbSpan = (availW - edgeInset * 2f).coerceAtLeast(0f)
         val centerY = paddingTop + (height - paddingTop - paddingBottom) / 2f
         val trackTop = centerY - trackHeightPx / 2f
         val trackBottom = centerY + trackHeightPx / 2f
         val span = valueTo - valueFrom
         val ratio = if (span > 0f) ((internalValue - valueFrom) / span).coerceIn(0f, 1f) else 0f
-        val thumbX = startX + availW * ratio
+        val thumbX = thumbStart + thumbSpan * ratio
 
         activePaint.color = if (isEnabled) {
             activeColor
@@ -203,7 +206,10 @@ class ExpressiveSeekSliderView @JvmOverloads constructor(
     private fun updateFromTouchX(x: Float): Boolean {
         val availW = (width - paddingLeft - paddingRight).toFloat()
         if (availW <= 0f) return false
-        val fraction = ((x - paddingLeft) / availW).coerceIn(0f, 1f)
+        val edgeInset = thumbWidthPx / 2f
+        val thumbStart = paddingLeft + edgeInset
+        val thumbSpan = (availW - edgeInset * 2f).coerceAtLeast(0f)
+        val fraction = if (thumbSpan > 0f) ((x - thumbStart) / thumbSpan).coerceIn(0f, 1f) else 0f
         val next = valueFrom + fraction * (valueTo - valueFrom)
         val changed = next != internalValue
         internalValue = next
