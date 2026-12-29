@@ -6,7 +6,9 @@ import com.flopster101.siliconplayer.VisualizationChannelScopeTextFont
 import com.flopster101.siliconplayer.VisualizationChannelScopeVolumeFormat
 import com.flopster101.siliconplayer.VisualizationNoteNameFormat
 import com.flopster101.siliconplayer.VisualizationVuAnchor
+import com.flopster101.siliconplayer.ChannelScopeTextCapability
 import com.flopster101.siliconplayer.ChannelScopeVisibleElementId
+import com.flopster101.siliconplayer.channelScopeTextCapabilities
 import com.flopster101.siliconplayer.isChannelScopeVisibleElementEnabled
 import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigSnapshot
 import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigValues
@@ -131,10 +133,7 @@ data class SiliconNativeGlFrame(
     val payload: SiliconNativeGlFramePayload? = null
 ) : VisualizationConfigValues
 
-/**
- * Bridge from the offline/preference snapshot to a live surface frame so the
- * XML player and the export/offscreen renderer share the same resolved colors.
- */
+/** Builds a live surface frame from preference and offline-render snapshots. */
 fun VisualizationConfigSnapshot.toSiliconNativeGlFrame(
     trackKey: String? = null,
     isPlaying: Boolean = true,
@@ -188,7 +187,10 @@ fun VisualizationConfigSnapshot.toSiliconNativeGlFrame(
         channelVuAnchor = channelScopePrefs?.textVuAnchor ?: VisualizationVuAnchor.Bottom,
         channelScopeTextEnabled = scopeTextEnabled,
         showChannel = channelScopePrefs?.textShowChannel ?: true,
-        showNote = channelScopePrefs?.textShowNote ?: true,
+        showNote = (channelScopePrefs?.textShowNote ?: true) && (
+            decoderName == null ||
+                (channelScopeTextCapabilities(decoderName) and ChannelScopeTextCapability.NOTE != 0)
+            ),
         showVolume = scopeVisible(ChannelScopeVisibleElementId.Volume, true),
         showEffectPrimary = scopeVisible(ChannelScopeVisibleElementId.EffectPrimary, true),
         showEffectSecondary = scopeVisible(ChannelScopeVisibleElementId.EffectSecondary, false),

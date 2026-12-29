@@ -1,11 +1,16 @@
 package com.flopster101.siliconplayer.ui.xml.visualization
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +23,7 @@ import androidx.core.view.isVisible
 import androidx.core.widget.TextViewCompat
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.ui.screens.StarfieldPrefsSupport
@@ -33,7 +39,12 @@ import com.flopster101.siliconplayer.ui.screens.ChannelScopePrefsSupport
 import com.flopster101.siliconplayer.ui.visualization.AndroidChannelScopeNameSource
 import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigSnapshot
 import com.flopster101.siliconplayer.ui.visualization.VisualizationExportTheme
+import com.flopster101.siliconplayer.ui.visualization.basic.BARS_FREQUENCY_MID_SHIFT_BIAS
+import com.flopster101.siliconplayer.ui.visualization.basic.computeBarsFrequencyGuideTicks
+import com.flopster101.siliconplayer.ui.visualization.basic.formatBarsFrequencyLabel
+import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeNameMaps
 import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMaps
+import com.flopster101.siliconplayer.ui.visualization.channel.loadChannelScopeNameMapsWhenReady
 import com.flopster101.siliconplayer.ui.visualization.deriveArtworkVisualizationColor
 import com.flopster101.siliconplayer.ui.visualization.extractArtworkAccentColor
 import com.flopster101.siliconplayer.ui.visualization.gl.AndroidNativeGlFramePayload
@@ -43,7 +54,16 @@ import com.flopster101.siliconplayer.ui.visualization.gl.XmlVisualizerNativeHost
 import com.flopster101.siliconplayer.ui.visualization.gl.toSiliconNativeGlFrame
 import com.google.android.material.color.MaterialColors
 import java.util.Locale
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * XML-side visualizer slot renderer. Reuses the shared preference snapshot and
@@ -63,7 +83,9 @@ internal class VisualizerXmlRenderer(
         val artwork: Bitmap?,
         val placeholderIconRes: Int,
         val fallbackMode: VisualizationMode = VisualizationMode.Bars,
-        val cornerRadiusPx: Float = 0f
+        val cornerRadiusPx: Float = 0f,
+        val sampleRateHz: Int = 0,
+        val channelCount: Int = 0
     )
 
     private var host: XmlVisualizerNativeHost? = null
@@ -77,6 +99,26 @@ internal class VisualizerXmlRenderer(
     private var cachedArtworkBitmap: Bitmap? = null
     private var cachedArtworkAccent: Int? = null
     private var cachedArtworkVizColor: Int? = null
+    private var scopeActiveReported = false
+
+    private val nameLoadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var nameLoadJob: Job? = null
+    private var cachedNamesKey: Pair<String?, String?>? = null
+    private var cachedNameMaps: ChannelScopeNameMaps? = null
+
+    private var barsGuideView: BarsFrequencyGridLabelView? = null
+
+    private var fadeAnimator: ValueAnimator? = null
+    private var currentVisualAlpha = 1f
+    private var visualAlphaTarget = 1f
+    private var starfieldPlaybackActive = true
+    private var lastCornerRadiusPx = 0f
+    private val starfieldPauseDelayRunnable = Runnable {
+        if (mountedMode == VisualizationMode.Starfield && lastInput?.isPlaying == false) {
+            starfieldPlaybackActive = false
+            animateVisualAlphaTo(0f, 450L)
+        }
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var debugOverlayView: TextView? = null
@@ -143,6 +185,8 @@ internal class VisualizerXmlRenderer(
         }
         val theme = resolveTheme()
         val scopePrefs = ChannelScopePrefsSupport.from(prefs)
+        val channelCount = input.channelCount.takeIf { it > 0 }
+            ?: runCatching { NativeBridge.getVisualizationChannelCount() }.getOrDefault(2).coerceAtLeast(1)
         val snapshot = runCatching {
             VisualizationConfigSnapshot.fromPrefs(
                 mode = resolvedMode,
@@ -151,7 +195,8 @@ internal class VisualizerXmlRenderer(
                 lineDensity = lineDensity,
                 theme = theme,
                 artworkAccentArgb = cachedArtworkAccent,
-                artworkVisualizationColorArgb = cachedArtworkVizColor
+                artworkVisualizationColorArgb = cachedArtworkVizColor,
+                channelCount = channelCount
             )
         }.getOrNull() ?: return
 
@@ -167,14 +212,70 @@ internal class VisualizerXmlRenderer(
             R.drawable.ic_placeholder_gamepad -> 3
             else -> 1
         }
-        val names = if (resolvedMode == VisualizationMode.ChannelScope) {
-            runCatching {
-                loadChannelScopeNameMaps(
-                    pluginNameForCoreName(input.decoderName),
-                    AndroidChannelScopeNameSource
-                )
-            }.getOrNull()
+        val namesKey = if (resolvedMode == VisualizationMode.ChannelScope) {
+            input.trackKey to input.decoderName
         } else null
+        if (namesKey != cachedNamesKey) {
+            nameLoadJob?.cancel()
+            nameLoadJob = null
+            cachedNamesKey = namesKey
+            cachedNameMaps = null
+            if (namesKey != null) {
+                val decoderName = input.decoderName
+                val pluginName = pluginNameForCoreName(decoderName)
+                nameLoadJob = nameLoadScope.launch {
+                    loadChannelScopeNameMapsWhenReady(pluginName, AndroidChannelScopeNameSource)?.let { maps ->
+                        withContext(Dispatchers.Main) {
+                            if (cachedNamesKey == namesKey) {
+                                cachedNameMaps = maps
+                                applyCachedNameMapsToFrame()
+                            }
+                        }
+                    }
+                    if (decoderName.equals(DecoderNames.FLUID_SYNTH, ignoreCase = true)) {
+                        while (isActive) {
+                            delay(500L)
+                            val maps = loadChannelScopeNameMaps(pluginName, AndroidChannelScopeNameSource)
+                            withContext(Dispatchers.Main) {
+                                if (cachedNamesKey == namesKey &&
+                                    maps.chipNamesByChannelIndex != cachedNameMaps?.chipNamesByChannelIndex
+                                ) {
+                                    cachedNameMaps = maps
+                                    applyCachedNameMapsToFrame()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val names = cachedNameMaps
+        val modeChanged = mountedMode != resolvedMode
+        val needsMount = host == null ||
+            mountedBackend != backend ||
+            modeChanged
+        if (needsMount) {
+            mainHandler.removeCallbacks(starfieldPauseDelayRunnable)
+            fadeAnimator?.cancel()
+            fadeAnimator = null
+            starfieldPlaybackActive = input.isPlaying
+            val initialAlpha = when (resolvedMode) {
+                VisualizationMode.Bars,
+                VisualizationMode.Oscilloscope,
+                VisualizationMode.VuMeters,
+                VisualizationMode.Starfield -> if (input.isPlaying) 1f else 0f
+                else -> 1f
+            }
+            currentVisualAlpha = initialAlpha
+            visualAlphaTarget = initialAlpha
+        } else {
+            syncFadeState(resolvedMode, input.isPlaying)
+        }
+        val effectiveMonochrome = if (resolvedMode == VisualizationMode.Starfield) {
+            snapshot.monochromeBackdrop && starfieldPlaybackActive
+        } else {
+            snapshot.monochromeBackdrop
+        }
         val frame = snapshot.toSiliconNativeGlFrame(
             trackKey = input.trackKey,
             isPlaying = input.isPlaying,
@@ -188,15 +289,28 @@ internal class VisualizerXmlRenderer(
             instrumentNamesByIndex = names?.instrumentNamesByIndex ?: emptyMap(),
             sampleNamesByIndex = names?.sampleNamesByIndex ?: emptyMap(),
             chipNamesByChannelIndex = names?.chipNamesByChannelIndex ?: emptyMap()
+        ).copy(
+            visualAlpha = currentVisualAlpha,
+            monochromeBackdrop = effectiveMonochrome
         )
         val cornerRadiusPx = input.cornerRadiusPx
+        lastCornerRadiusPx = cornerRadiusPx
 
         val resolvedBackend = resolveEffectiveBackend(backend)
-        val needsMount = host == null ||
-            mountedBackend != backend ||
-            mountedMode != resolvedMode
         if (needsMount) {
-            teardown()
+            val savedNamesKey = cachedNamesKey
+            val savedNameMaps = cachedNameMaps
+            val savedNameJob = nameLoadJob
+            val savedAlpha = currentVisualAlpha
+            val savedTarget = visualAlphaTarget
+            val savedStarfieldActive = starfieldPlaybackActive
+            teardown(clearNames = false)
+            cachedNamesKey = savedNamesKey
+            cachedNameMaps = savedNameMaps
+            nameLoadJob = savedNameJob
+            currentVisualAlpha = savedAlpha
+            visualAlphaTarget = savedTarget
+            starfieldPlaybackActive = savedStarfieldActive
             debugDrawFps = 0
             debugDrawFrameMs = 0
             debugScopeCadenceLine = null
@@ -241,10 +355,121 @@ internal class VisualizerXmlRenderer(
         } else if (lastFrame != frame) {
             host?.updateFrame(frame, cornerRadiusPx)
         }
+        syncChannelScopeActiveFlag(resolvedMode == VisualizationMode.ChannelScope)
+        syncBarsFrequencyGuideOverlay(resolvedMode, snapshot, input.sampleRateHz)
         syncDebugOverlay()
         lastFrame = frame
         lastSnapshot = snapshot
         lastInput = input
+    }
+
+    private fun syncChannelScopeActiveFlag(active: Boolean) {
+        if (scopeActiveReported == active) return
+        scopeActiveReported = active
+        runCatching { NativeBridge.setChannelScopeVisualizerActive(active) }
+    }
+
+    private fun applyCachedNameMapsToFrame() {
+        val current = lastFrame ?: return
+        val names = cachedNameMaps ?: return
+        val updated = current.copy(
+            instrumentNamesByIndex = names.instrumentNamesByIndex,
+            sampleNamesByIndex = names.sampleNamesByIndex,
+            chipNamesByChannelIndex = names.chipNamesByChannelIndex
+        )
+        if (updated != current) {
+            lastFrame = updated
+            host?.updateFrame(updated, lastCornerRadiusPx)
+        }
+    }
+
+    private fun syncFadeState(mode: VisualizationMode, isPlaying: Boolean) {
+        when (mode) {
+            VisualizationMode.Bars,
+            VisualizationMode.Oscilloscope,
+            VisualizationMode.VuMeters -> {
+                mainHandler.removeCallbacks(starfieldPauseDelayRunnable)
+                animateVisualAlphaTo(if (isPlaying) 1f else 0f, 220L)
+            }
+            VisualizationMode.Starfield -> {
+                if (isPlaying) {
+                    mainHandler.removeCallbacks(starfieldPauseDelayRunnable)
+                    starfieldPlaybackActive = true
+                    animateVisualAlphaTo(1f, 450L)
+                } else if (starfieldPlaybackActive) {
+                    mainHandler.removeCallbacks(starfieldPauseDelayRunnable)
+                    mainHandler.postDelayed(starfieldPauseDelayRunnable, 700L)
+                }
+            }
+            else -> {
+                mainHandler.removeCallbacks(starfieldPauseDelayRunnable)
+                fadeAnimator?.cancel()
+                fadeAnimator = null
+                currentVisualAlpha = 1f
+                visualAlphaTarget = 1f
+            }
+        }
+    }
+
+    private fun animateVisualAlphaTo(target: Float, durationMs: Long) {
+        if (visualAlphaTarget == target && fadeAnimator?.isRunning == true) return
+        visualAlphaTarget = target
+        if (currentVisualAlpha == target) {
+            fadeAnimator?.cancel()
+            fadeAnimator = null
+            return
+        }
+        fadeAnimator?.cancel()
+        val start = currentVisualAlpha
+        fadeAnimator = ValueAnimator.ofFloat(start, target).apply {
+            duration = durationMs
+            addUpdateListener { anim ->
+                val alpha = anim.animatedValue as Float
+                currentVisualAlpha = alpha
+                val frame = lastFrame ?: return@addUpdateListener
+                val snapshot = lastSnapshot
+                val monochrome = if (mountedMode == VisualizationMode.Starfield && snapshot != null) {
+                    snapshot.monochromeBackdrop && starfieldPlaybackActive
+                } else {
+                    frame.monochromeBackdrop
+                }
+                val updated = frame.copy(visualAlpha = alpha, monochromeBackdrop = monochrome)
+                lastFrame = updated
+                host?.updateFrame(updated, lastCornerRadiusPx)
+            }
+            start()
+        }
+    }
+
+    private fun syncBarsFrequencyGuideOverlay(
+        mode: VisualizationMode,
+        snapshot: VisualizationConfigSnapshot,
+        sampleRateInput: Int
+    ) {
+        val visible = mode == VisualizationMode.Bars && snapshot.barShowFrequencyGuide
+        if (!visible) {
+            barsGuideView?.isVisible = false
+            return
+        }
+        val sr = sampleRateInput.takeIf { it > 0 }
+            ?: runCatching { NativeBridge.getTrackSampleRate() }.getOrDefault(44_100)
+        val view = barsGuideView ?: BarsFrequencyGridLabelView(context).also { v ->
+            barsGuideView = v
+            slot.addView(
+                v,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        if (view.parent !== slot) {
+            (view.parent as? ViewGroup)?.removeView(view)
+            slot.addView(view)
+        }
+        view.update(sr, snapshot.barStartColorArgb)
+        view.isVisible = true
+        view.bringToFront()
     }
 
     fun setLifecyclePaused(paused: Boolean) {
@@ -258,15 +483,26 @@ internal class VisualizerXmlRenderer(
         lastInput = null
     }
 
-    private fun teardown() {
+    private fun teardown(clearNames: Boolean = true) {
+        syncChannelScopeActiveFlag(false)
         stopScopeCadencePolling()
         mainHandler.removeCallbacks(refreshDebugTextRunnable)
+        mainHandler.removeCallbacks(starfieldPauseDelayRunnable)
+        fadeAnimator?.cancel()
+        fadeAnimator = null
+        if (clearNames) {
+            nameLoadJob?.cancel()
+            nameLoadJob = null
+            cachedNamesKey = null
+            cachedNameMaps = null
+        }
         debugRefreshPosted = false
         debugDrawFps = 0
         debugDrawFrameMs = 0
         debugVulkanDeviceLine = null
         debugScopeCadenceLine = null
         debugOverlayView = null
+        barsGuideView = null
         host?.shutdown()
         host = null
         mountedBackend = null
@@ -449,6 +685,11 @@ internal class VisualizerXmlRenderer(
             com.google.android.material.R.attr.colorSurface,
             AndroidColor.BLACK
         )
+        val surfaceVariant = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorSurfaceVariant,
+            surface
+        )
         val isLight = ColorUtils.calculateLuminance(surface) > 0.5
         val dim = if (isLight) {
             blend(surface, AndroidColor.BLACK, 0.16f)
@@ -462,11 +703,86 @@ internal class VisualizerXmlRenderer(
             surfaceArgb = surface,
             isLight = isLight,
             surfaceDimArgb = dim,
-            surfaceBrightArgb = bright
+            surfaceBrightArgb = bright,
+            surfaceVariantArgb = surfaceVariant
         )
     }
 
     private fun blend(from: Int, to: Int, fraction: Float): Int {
         return ColorUtils.blendARGB(from, to, fraction.coerceIn(0f, 1f))
+    }
+}
+
+private class BarsFrequencyGridLabelView(context: Context) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val minGapPx = 3f * density
+    private val labelPadPx = 2f * density
+    private val labelTopPx = 3f * density
+    private val labelRadiusPx = 4f * density
+    private val baselineOffsetPx = 8f * density
+    private val rowGapPx = 2f * density
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x4D000000
+        style = Paint.Style.FILL
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 9f, resources.displayMetrics)
+        style = Paint.Style.FILL
+        setShadowLayer(2f, 0f, 1f, 0x7A000000)
+    }
+    private val rect = RectF()
+    private var sampleRateHz = 44_100
+    private var textColorArgb = AndroidColor.WHITE
+
+    init {
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun update(sampleRateHz: Int, textColorArgb: Int) {
+        val nextColor = ColorUtils.setAlphaComponent(textColorArgb, 235)
+        if (this.sampleRateHz == sampleRateHz && this.textColorArgb == nextColor) return
+        this.sampleRateHz = sampleRateHz
+        this.textColorArgb = nextColor
+        textPaint.color = nextColor
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val widthPx = width.toFloat().coerceAtLeast(1f)
+        if (widthPx <= 1f) return
+        val ticks = computeBarsFrequencyGuideTicks(
+            sampleRateHz = sampleRateHz,
+            sourceSize = 256,
+            midShiftBias = BARS_FREQUENCY_MID_SHIFT_BIAS,
+            minimumSpacingFraction = 0f
+        )
+        if (ticks.isEmpty()) return
+        val rowCount = 2
+        val lastRightByRow = FloatArray(rowCount) { Float.NEGATIVE_INFINITY }
+        val boxHeight = baselineOffsetPx + labelPadPx
+        for (tick in ticks) {
+            val label = formatBarsFrequencyLabel(tick.frequencyHz)
+            val textWidth = textPaint.measureText(label)
+            if (textWidth <= 0f) continue
+            val boxWidth = (textWidth + labelPadPx * 2f).coerceAtLeast(1f)
+            val idealLeft = tick.xFraction * widthPx - boxWidth * 0.5f
+            val maxLeft = (widthPx - boxWidth).coerceAtLeast(0f)
+            val anchoredLeft = idealLeft.coerceIn(0f, maxLeft)
+            var placed = false
+            for (row in 0 until rowCount) {
+                val left = max(anchoredLeft, lastRightByRow[row] + minGapPx).coerceAtMost(maxLeft)
+                if (left < lastRightByRow[row] + minGapPx) continue
+                lastRightByRow[row] = left + boxWidth
+                val top = labelTopPx + row * (boxHeight + rowGapPx)
+                rect.set(left, top, left + boxWidth, top + boxHeight)
+                canvas.drawRoundRect(rect, labelRadiusPx, labelRadiusPx, bgPaint)
+                canvas.drawText(label, left + labelPadPx, top + baselineOffsetPx, textPaint)
+                placed = true
+                break
+            }
+            if (!placed) return
+        }
     }
 }

@@ -909,7 +909,9 @@ class MainXmlShellHost(
             artwork = if (active) activeTrackArtwork else null,
             placeholderIconRes = placeholderIconRes,
             fallbackMode = fallback,
-            cornerRadiusPx = if (isVisualizationFullscreen) 0f else bodyCornerRadiusPx
+            cornerRadiusPx = if (isVisualizationFullscreen) 0f else bodyCornerRadiusPx,
+            sampleRateHz = activeTrackSampleRateHz,
+            channelCount = activeTrackChannelCount
         )
         val offInput = input.copy(
             mode = VisualizationMode.Off,

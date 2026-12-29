@@ -224,26 +224,59 @@ internal class SiliconNativeGlTextureView(
     }
 }
 
-private class FrameLimitState {
+internal class FrameLimitState {
     var nextTickNs = 0L
     var lastIntervalNs = -1L
+
+    fun reset() {
+        nextTickNs = 0L
+        lastIntervalNs = -1L
+    }
 }
+
+private const val FRAME_LIMIT_JITTER_TOLERANCE_NS = 1_500_000L
 
 // Drops this vsync tick until the target interval elapses. The deadline
 // advances by fixed steps (only when consumed) so the average rate stays
 // exact on any display rate; resyncs when stale by more than 2 frames.
-private fun shouldDropFrame(state: FrameLimitState, intervalNs: Long, nowNs: Long): Boolean {
+internal fun shouldDropFrame(state: FrameLimitState, intervalNs: Long, nowNs: Long): Boolean {
     if (intervalNs != state.lastIntervalNs || state.nextTickNs == 0L) {
         state.nextTickNs = nowNs + intervalNs
         state.lastIntervalNs = intervalNs
     } else if (nowNs - state.nextTickNs > intervalNs * 2) {
         state.nextTickNs = nowNs + intervalNs
     }
-    if (state.nextTickNs > nowNs) {
+    if (state.nextTickNs > nowNs + FRAME_LIMIT_JITTER_TOLERANCE_NS) {
         return true
     }
     state.nextTickNs += intervalNs
     return false
+}
+
+internal fun visualizationFpsPrefKey(mode: Int): String? = when (mode) {
+    1 -> AppPreferenceKeys.VISUALIZATION_BAR_FPS_MODE
+    2 -> AppPreferenceKeys.VISUALIZATION_OSC_FPS_MODE
+    3 -> AppPreferenceKeys.VISUALIZATION_VU_FPS_MODE
+    4 -> AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_FPS_MODE
+    100 -> AppPreferenceKeys.VISUALIZATION_PROJECTM_FPS_MODE
+    else -> null
+}
+
+internal fun resolveVisualizationFpsIntervalNs(prefs: CorePreferences, mode: Int, key: String): Long {
+    val defaultMode = when (mode) {
+        1 -> AppDefaults.Visualization.Bars.fpsMode
+        2 -> AppDefaults.Visualization.Oscilloscope.fpsMode
+        3 -> AppDefaults.Visualization.Vu.fpsMode
+        4 -> AppDefaults.Visualization.ChannelScope.fpsMode
+        100 -> AppDefaults.Visualization.ProjectM.fpsMode
+        else -> return 0L
+    }
+    val fpsMode = VisualizationOscFpsMode.fromStorage(prefs.getString(key, defaultMode.storageValue))
+    return when (fpsMode) {
+        VisualizationOscFpsMode.Default -> (1_000_000_000.0 / 30.0).roundToLong()
+        VisualizationOscFpsMode.Fps60 -> (1_000_000_000.0 / 60.0).roundToLong()
+        VisualizationOscFpsMode.NativeRefresh -> 0L
+    }
 }
 
 internal class SiliconNativeTextureRenderThread(
@@ -361,11 +394,10 @@ internal class SiliconNativeTextureRenderThread(
     // projectM frame-rate throttle (render thread only). The Choreographer loop
     // fires at vsync, so projectM must skip renders to honor the configured FPS;
     // projectm_set_fps only feeds the ctx.fps uniform and never gates rendering.
-    private var projectMTargetFps = 0
     private val projectMFrameLimit = FrameLimitState()
     private val siliconFrameLimit = FrameLimitState()
-    private var cachedFpsModeKey: String? = null
-    private var cachedFrameIntervalNs = 0L
+    @Volatile private var cachedFpsModeKey: String? = null
+    @Volatile private var cachedFrameIntervalNs = 0L
 
     private val visPrefs: CorePreferences by lazy {
         context.applicationContext.corePreferences(
@@ -378,23 +410,11 @@ internal class SiliconNativeTextureRenderThread(
         if (key == cachedFpsModeKey) cachedFpsModeKey = null
     }
 
-    // Per-visualizer frame limit from settings; 0 means display rate.
-    // Starfield has no frame-limit setting and always runs unlimited.
     private fun targetFrameIntervalNs(mode: Int): Long {
-        val key = when (mode) {
-            1 -> AppPreferenceKeys.VISUALIZATION_BAR_FPS_MODE
-            2 -> AppPreferenceKeys.VISUALIZATION_OSC_FPS_MODE
-            3 -> AppPreferenceKeys.VISUALIZATION_VU_FPS_MODE
-            4 -> AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_FPS_MODE
-            else -> null
-        } ?: return 0L
+        val key = visualizationFpsPrefKey(mode) ?: return 0L
         if (key != cachedFpsModeKey) {
+            cachedFrameIntervalNs = resolveVisualizationFpsIntervalNs(visPrefs, mode, key)
             cachedFpsModeKey = key
-            cachedFrameIntervalNs = when (VisualizationOscFpsMode.fromStorage(visPrefs.getString(key, null))) {
-                VisualizationOscFpsMode.Default -> (1_000_000_000.0 / 30.0).roundToLong()
-                VisualizationOscFpsMode.Fps60 -> (1_000_000_000.0 / 60.0).roundToLong()
-                VisualizationOscFpsMode.NativeRefresh -> 0L
-            }
         }
         return cachedFrameIntervalNs
     }
@@ -533,8 +553,11 @@ internal class SiliconNativeTextureRenderThread(
         // Honor the configured projectM frame rate. The vsync-driven loop fires
         // faster than the target, so drop renders (and the swap) until the
         // target tick elapses. Paused frames and resizes pass through.
-        if (frame.mode == 100 && frame.isPlaying && projectMTargetFps > 0 && !state.surfaceSizeChanged) {
-            if (shouldDropFrame(projectMFrameLimit, 1_000_000_000L / projectMTargetFps, System.nanoTime())) {
+        if (frame.mode == 100 && frame.isPlaying && !state.surfaceSizeChanged) {
+            val targetIntervalNs = targetFrameIntervalNs(100)
+            if (targetIntervalNs > 0L &&
+                shouldDropFrame(projectMFrameLimit, targetIntervalNs, System.nanoTime())
+            ) {
                 return
             }
         }
@@ -634,6 +657,10 @@ internal class SiliconNativeTextureRenderThread(
             }
             pausedFrameRendered = true
         } else {
+            if (pausedFrameRendered) {
+                drawFrameCount = 0L
+                drawWindowStartNs = System.nanoTime()
+            }
             pausedFrameRendered = false
         }
 
@@ -705,7 +732,6 @@ internal class SiliconNativeTextureRenderThread(
                                     VisualizationOscFpsMode.Fps60 -> 60
                                     VisualizationOscFpsMode.NativeRefresh -> 0
                                 }
-                                projectMTargetFps = fps
                                 SiliconVisNativeBridge.nativeProjectMSetFps(fps)
                             } catch (_: Throwable) {}
                         }

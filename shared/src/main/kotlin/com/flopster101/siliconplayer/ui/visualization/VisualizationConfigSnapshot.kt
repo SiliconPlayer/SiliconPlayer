@@ -26,7 +26,8 @@ data class VisualizationExportTheme(
     val surfaceArgb: Int,
     val isLight: Boolean = false,
     val surfaceDimArgb: Int? = null,
-    val surfaceBrightArgb: Int? = null
+    val surfaceBrightArgb: Int? = null,
+    val surfaceVariantArgb: Int? = null
 )
 
 /**
@@ -128,22 +129,32 @@ data class VisualizationConfigSnapshot(
             lineDensity: Float,
             theme: VisualizationExportTheme,
             artworkAccentArgb: Int? = null,
-            artworkVisualizationColorArgb: Int? = null
+            artworkVisualizationColorArgb: Int? = null,
+            channelCount: Int = 2
         ): VisualizationConfigSnapshot {
             val nativeMode = nativeMode(mode)
             val primary = Color(theme.primaryArgb)
             val tertiary = Color(theme.tertiaryArgb)
             val scope = ChannelScopePrefsSupport.from(prefs)
-            val common = commonValues(mode, prefs, scope, density, theme, artworkAccentArgb)
+            val common = commonValues(
+                mode = mode,
+                prefs = prefs,
+                scope = scope,
+                density = density,
+                theme = theme,
+                artworkAccentArgb = artworkAccentArgb,
+                hasArtwork = artworkVisualizationColorArgb != null,
+                channelCount = channelCount
+            )
             return when (mode) {
                 VisualizationMode.Bars -> fromBarsPrefs(
                     nativeMode, prefs, theme, density, common, artworkVisualizationColorArgb
                 )
                 VisualizationMode.Oscilloscope -> fromOscilloscopePrefs(
-                    nativeMode, prefs, primary, lineDensity, common, artworkVisualizationColorArgb
+                    nativeMode, prefs, primary, lineDensity, common, artworkVisualizationColorArgb, channelCount
                 )
                 VisualizationMode.VuMeters -> fromVuPrefs(
-                    nativeMode, prefs, primary, tertiary, common, artworkVisualizationColorArgb
+                    nativeMode, prefs, primary, tertiary, common, artworkVisualizationColorArgb, channelCount
                 )
                 VisualizationMode.ChannelScope -> fromChannelScopePrefs(
                     nativeMode, scope, density, lineDensity, primary, common,
@@ -161,9 +172,12 @@ data class VisualizationConfigSnapshot(
             scope: ChannelScopePrefs,
             density: Float,
             theme: VisualizationExportTheme,
-            artworkAccentArgb: Int?
+            artworkAccentArgb: Int?,
+            hasArtwork: Boolean,
+            channelCount: Int
         ): VisualizationConfigSnapshot {
             val star = if (mode == VisualizationMode.Starfield) StarfieldPrefsSupport.from(prefs) else null
+            val isStereo = channelCount > 1
             val contrastMode = when (mode) {
                 VisualizationMode.Bars -> if (prefs.getBoolean(
                     AppPreferenceKeys.VISUALIZATION_BAR_CONTRAST_BACKDROP_ENABLED,
@@ -173,7 +187,7 @@ data class VisualizationConfigSnapshot(
                     if (!prefs.getBoolean(
                         AppPreferenceKeys.VISUALIZATION_OSC_CONTRAST_BACKDROP_ENABLED,
                         AppDefaults.Visualization.Oscilloscope.contrastBackdropEnabled
-                    )) 0 else if (prefs.getBoolean(
+                    )) 0 else if (isStereo && prefs.getBoolean(
                         AppPreferenceKeys.VISUALIZATION_OSC_STEREO, AppDefaults.Visualization.Oscilloscope.stereo
                     )) 3 else 2
                 }
@@ -197,14 +211,38 @@ data class VisualizationConfigSnapshot(
                 VisualizationMode.ProjectM -> false
                 else -> true
             }
+            val surfaceVariant = theme.surfaceVariantArgb ?: theme.surfaceArgb
             val surface = when {
                 mode == VisualizationMode.ChannelScope ->
                     channelScopeSurface(scope, theme, artworkAccentArgb)
-                mode == VisualizationMode.Bars && !showArtwork ->
-                    Color(theme.surfaceArgb).copy(alpha = 0.82f).toArgb()
-                else -> theme.surfaceArgb
+                mode == VisualizationMode.Bars ->
+                    if (showArtwork) surfaceVariant else Color(theme.surfaceArgb).copy(alpha = 0.82f).toArgb()
+                else -> surfaceVariant
             }
-            val scrim = if (theme.isLight) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+            val visUsesArtworkColor = when (mode) {
+                VisualizationMode.Bars -> VisualizationOscColorMode.fromStorage(
+                    prefs.getString(AppPreferenceKeys.VISUALIZATION_BAR_COLOR_MODE_WITH_ARTWORK, null),
+                    AppDefaults.Visualization.Bars.colorModeWithArtwork
+                ) == VisualizationOscColorMode.Artwork
+                VisualizationMode.Oscilloscope -> VisualizationOscColorMode.fromStorage(
+                    prefs.getString(AppPreferenceKeys.VISUALIZATION_OSC_LINE_COLOR_MODE_WITH_ARTWORK, null),
+                    AppDefaults.Visualization.Oscilloscope.lineColorModeWithArtwork
+                ) == VisualizationOscColorMode.Artwork
+                VisualizationMode.VuMeters -> VisualizationOscColorMode.fromStorage(
+                    prefs.getString(AppPreferenceKeys.VISUALIZATION_VU_COLOR_MODE_WITH_ARTWORK, null),
+                    AppDefaults.Visualization.Vu.colorModeWithArtwork
+                ) == VisualizationOscColorMode.Artwork
+                VisualizationMode.ChannelScope ->
+                    scope.lineColorModeWithArtwork == VisualizationOscColorMode.Artwork
+                else -> false
+            }
+            val scrim = if (hasArtwork && visUsesArtworkColor) {
+                0xFF000000.toInt()
+            } else if (theme.isLight) {
+                0xFFFFFFFF.toInt()
+            } else {
+                0xFF000000.toInt()
+            }
             return VisualizationConfigSnapshot(
                 mode = nativeMode(mode),
                 primaryColorArgb = theme.primaryArgb,
@@ -332,7 +370,8 @@ data class VisualizationConfigSnapshot(
             primary: Color,
             density: Float,
             common: VisualizationConfigSnapshot,
-            artworkVisualizationColorArgb: Int?
+            artworkVisualizationColorArgb: Int?,
+            channelCount: Int
         ): VisualizationConfigSnapshot {
             val d = AppDefaults.Visualization.Oscilloscope
             val lineAlpha = 0.92f
@@ -371,7 +410,7 @@ data class VisualizationConfigSnapshot(
             )
             return common.copy(
                 mode = nativeMode,
-                oscStereo = prefs.getBoolean(AppPreferenceKeys.VISUALIZATION_OSC_STEREO, d.stereo),
+                oscStereo = prefs.getBoolean(AppPreferenceKeys.VISUALIZATION_OSC_STEREO, d.stereo) && channelCount > 1,
                 oscWindowMs = prefs.getInt(AppPreferenceKeys.VISUALIZATION_OSC_WINDOW_MS, d.windowMs),
                 oscTriggerMode = prefs.getString(
                     AppPreferenceKeys.VISUALIZATION_OSC_TRIGGER_MODE, null
@@ -400,7 +439,8 @@ data class VisualizationConfigSnapshot(
             primary: Color,
             tertiary: Color,
             common: VisualizationConfigSnapshot,
-            artworkVisualizationColorArgb: Int?
+            artworkVisualizationColorArgb: Int?,
+            channelCount: Int
         ): VisualizationConfigSnapshot {
             val d = AppDefaults.Visualization.Vu
             val accentAlpha = 0.9f
@@ -426,7 +466,7 @@ data class VisualizationConfigSnapshot(
                 .copy(alpha = 0.62f)
             return common.copy(
                 mode = nativeMode,
-                vuStereo = true,
+                vuStereo = channelCount > 1,
                 vuMetersAnchor = when (VisualizationVuAnchor.fromStorage(
                     prefs.getString(AppPreferenceKeys.VISUALIZATION_VU_ANCHOR, d.anchor.storageValue)
                 )) {

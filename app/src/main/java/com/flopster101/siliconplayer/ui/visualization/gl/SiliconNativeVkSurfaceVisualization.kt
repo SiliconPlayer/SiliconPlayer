@@ -476,10 +476,9 @@ internal class SiliconNativeVkRenderThread(
     private var localLastTextPollNs = 0L
     private var pausedFrameRendered = false
     private var lastTickNs = 0L
-    private var nextVulkanRenderTickNs = 0L
-    private var lastVulkanTargetIntervalNs = -1L
-    private var cachedFpsModeKey: String? = null
-    private var cachedFrameIntervalNs = 0L
+    private val vulkanFrameLimit = FrameLimitState()
+    @Volatile private var cachedFpsModeKey: String? = null
+    @Volatile private var cachedFrameIntervalNs = 0L
 
     private var lastRenderedTrackKey: String? = null
     private var forceRenderUntilNs = 0L
@@ -626,23 +625,11 @@ internal class SiliconNativeVkRenderThread(
         if (key == cachedFpsModeKey) cachedFpsModeKey = null
     }
 
-    // Per-visualizer frame limit from settings; 0 means display rate.
-    // Starfield has no frame-limit setting and always runs unlimited.
     private fun targetFrameIntervalNs(mode: Int): Long {
-        val key = when (mode) {
-            1 -> AppPreferenceKeys.VISUALIZATION_BAR_FPS_MODE
-            2 -> AppPreferenceKeys.VISUALIZATION_OSC_FPS_MODE
-            3 -> AppPreferenceKeys.VISUALIZATION_VU_FPS_MODE
-            4 -> AppPreferenceKeys.VISUALIZATION_CHANNEL_SCOPE_FPS_MODE
-            else -> null
-        } ?: return 0L
+        val key = visualizationFpsPrefKey(mode) ?: return 0L
         if (key != cachedFpsModeKey) {
+            cachedFrameIntervalNs = resolveVisualizationFpsIntervalNs(visPrefs, mode, key)
             cachedFpsModeKey = key
-            cachedFrameIntervalNs = when (VisualizationOscFpsMode.fromStorage(visPrefs.getString(key, null))) {
-                VisualizationOscFpsMode.Default -> (1_000_000_000.0 / 30.0).roundToLong()
-                VisualizationOscFpsMode.Fps60 -> (1_000_000_000.0 / 60.0).roundToLong()
-                VisualizationOscFpsMode.NativeRefresh -> 0L
-            }
         }
         return cachedFrameIntervalNs
     }
@@ -752,28 +739,18 @@ internal class SiliconNativeVkRenderThread(
             }
             pausedFrameRendered = true
         } else {
+            if (pausedFrameRendered) {
+                drawFrameCount = 0L
+                drawWindowStartNs = System.nanoTime()
+            }
             pausedFrameRendered = false
         }
 
-        // Honor the configured frame limit. The Choreographer loop fires at
-        // display rate, so drop renders until the target tick elapses. The
-        // deadline advances by fixed intervals (never re-anchored to late
-        // ticks) so the average rate stays exact on any display rate.
-        // Paused frames and resizes always pass through.
         val targetIntervalNs = targetFrameIntervalNs(frame.mode)
         if (frame.isPlaying && targetIntervalNs > 0L && !state.surfaceSizeChanged) {
-            val nowNs = System.nanoTime()
-            if (targetIntervalNs != lastVulkanTargetIntervalNs || nextVulkanRenderTickNs == 0L) {
-                nextVulkanRenderTickNs = nowNs + targetIntervalNs
-                lastVulkanTargetIntervalNs = targetIntervalNs
-            } else if (nowNs - nextVulkanRenderTickNs > targetIntervalNs * 2) {
-                // Stale deadline after a stall: resync to avoid a catch-up burst.
-                nextVulkanRenderTickNs = nowNs + targetIntervalNs
-            }
-            if (nextVulkanRenderTickNs > nowNs) {
+            if (shouldDropFrame(vulkanFrameLimit, targetIntervalNs, System.nanoTime())) {
                 return
             }
-            nextVulkanRenderTickNs += targetIntervalNs
         }
 
         if (visHandle != 0L) {
