@@ -846,6 +846,8 @@ class MainXmlShellHost(
         val mode = currentVisualizationMode()
         val fallback = currentVisualizationFallbackMode()
         val active = mode != VisualizationMode.Off && hasTrackLoaded && file != null
+        val bodyCornerRadiusPx = artworkCornerRadiusDp.coerceIn(0, 48) *
+            activity.resources.displayMetrics.density
         val input = VisualizerXmlRenderer.Input(
             mode = if (active) mode else VisualizationMode.Off,
             decoderName = activeTrackDecoder,
@@ -853,13 +855,15 @@ class MainXmlShellHost(
             trackKey = if (active) activeTrackSourceId ?: activeTrackPath else null,
             artwork = if (active) activeTrackArtwork else null,
             placeholderIconRes = placeholderIconRes,
-            fallbackMode = fallback
+            fallbackMode = fallback,
+            cornerRadiusPx = if (isVisualizationFullscreen) 0f else bodyCornerRadiusPx
         )
         val offInput = input.copy(
             mode = VisualizationMode.Off,
             isPlaying = false,
             trackKey = null,
-            artwork = null
+            artwork = null,
+            cornerRadiusPx = 0f
         )
         if (isVisualizationFullscreen) {
             visualizerActiveFlag = false

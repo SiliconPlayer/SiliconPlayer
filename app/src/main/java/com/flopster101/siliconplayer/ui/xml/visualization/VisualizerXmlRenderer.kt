@@ -51,7 +51,8 @@ internal class VisualizerXmlRenderer(
         val trackKey: String?,
         val artwork: Bitmap?,
         val placeholderIconRes: Int,
-        val fallbackMode: VisualizationMode = VisualizationMode.Bars
+        val fallbackMode: VisualizationMode = VisualizationMode.Bars,
+        val cornerRadiusPx: Float = 0f
     )
 
     private var host: XmlVisualizerNativeHost? = null
@@ -143,7 +144,7 @@ internal class VisualizerXmlRenderer(
             sampleNamesByIndex = names?.sampleNamesByIndex ?: emptyMap(),
             chipNamesByChannelIndex = names?.chipNamesByChannelIndex ?: emptyMap()
         )
-        val cornerRadiusPx = 0f
+        val cornerRadiusPx = input.cornerRadiusPx
 
         val needsMount = host == null ||
             mountedBackend != backend ||
