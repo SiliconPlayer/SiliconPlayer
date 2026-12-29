@@ -167,13 +167,19 @@ object LibraryRepository {
     suspend fun scanRoots(context: Context): List<LibraryScanRoot> = LibraryScanRootStore.loadRoots(context)
 
     suspend fun setScanRoots(context: Context, roots: List<LibraryScanRoot>) {
-        LibraryScanRootStore.saveRoots(context, roots)
+        syncMutex.withLock {
+            LibraryScanRootStore.saveRoots(context, roots)
+            LibraryDatabase.get(context).sourceDao().setSourceSynced(LibraryContract.SOURCE_SCANNER, 0L)
+        }
     }
 
     suspend fun scannerExtensions(context: Context): Set<String> = LibraryScanRootStore.loadExtensions(context)
 
     suspend fun setScannerExtensions(context: Context, extensions: Set<String>) {
-        LibraryScanRootStore.saveExtensions(context, extensions)
+        syncMutex.withLock {
+            LibraryScanRootStore.saveExtensions(context, extensions)
+            LibraryDatabase.get(context).sourceDao().setSourceSynced(LibraryContract.SOURCE_SCANNER, 0L)
+        }
     }
 
     suspend fun autoScanEnabled(context: Context): Boolean = LibraryScanRootStore.autoScanEnabled(context)
@@ -232,10 +238,8 @@ object LibraryRepository {
         if (scannerSource?.enabled == true) {
             val roots = LibraryScanRootStore.loadRoots(context)
             val extensions = LibraryScanRootStore.loadExtensions(context)
-            if (roots.isNotEmpty()) {
-                ScannerLibrarySource.sync(context, trackDao, roots, extensions) { progress ->
-                    onScannerProgress(progress.scannedFiles, progress.indexedTracks, progress.currentPath)
-                }
+            ScannerLibrarySource.sync(context, trackDao, roots, extensions) { progress ->
+                onScannerProgress(progress.scannedFiles, progress.indexedTracks, progress.currentPath)
             }
             sourceDao.setSourceSynced(LibraryContract.SOURCE_SCANNER, syncedAtMs)
         }

@@ -24,7 +24,6 @@ internal object ScannerLibrarySource {
         extensions: Set<String>,
         onProgress: (Progress) -> Unit = {}
     ): Int {
-        if (roots.isEmpty()) return 0
         val addedAtMs = System.currentTimeMillis()
         val seenPaths = HashSet<String>()
         var indexed = 0
