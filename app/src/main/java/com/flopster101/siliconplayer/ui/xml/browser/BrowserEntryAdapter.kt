@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
+import androidx.core.widget.TextViewCompat
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -36,7 +37,10 @@ data class BrowserEntryUiItem(
     val kind: BrowserEntryKind,
     val isPlaying: Boolean = false,
     val isFavorite: Boolean = false,
-    val isRemote: Boolean = false
+    val isRemote: Boolean = false,
+    val subtitleIconRes: Int? = null,
+    val styledSubtitle: CharSequence? = null,
+    val isLoadingMetadata: Boolean = false
 )
 
 class BrowserEntryAdapter(
@@ -70,6 +74,86 @@ class BrowserEntryAdapter(
         selectedKeys.addAll(keys)
         isSelectionMode = selectionMode
         notifyDataSetChanged()
+    }
+
+    fun showDefaultMenu(item: BrowserEntryUiItem, anchor: View) {
+        SiliconPopupMenu.show(anchor, buildDefaultMenuEntries(item))
+    }
+
+    private fun buildDefaultMenuEntries(item: BrowserEntryUiItem): List<SiliconPopupMenu.Entry> {
+        val isContainer = item.kind == BrowserEntryKind.DIRECTORY ||
+            item.kind == BrowserEntryKind.ARCHIVE ||
+            item.kind == BrowserEntryKind.SMB_SHARE ||
+            item.kind == BrowserEntryKind.HTTP_SOURCE
+        val isFile = !isContainer
+        val isUnsupported = item.kind == BrowserEntryKind.UNSUPPORTED
+        val isPlayableAudio = item.kind == BrowserEntryKind.AUDIO ||
+            item.kind == BrowserEntryKind.GAME ||
+            item.kind == BrowserEntryKind.TRACKED
+        val isPlaylistPreview = item.kind == BrowserEntryKind.PREVIEW_TEXT &&
+            isSupportedPlaylistFileName(item.title)
+
+        return buildList {
+            val primaryLabel = when {
+                !isFile -> "Open"
+                isUnsupported -> "Play with..."
+                else -> "Play"
+            }
+            val primaryIcon = when {
+                !isFile -> R.drawable.ic_folder_open
+                isUnsupported -> R.drawable.ic_tune
+                else -> R.drawable.ic_play_arrow
+            }
+            add(SiliconPopupMenu.Entry.Action(primaryLabel, iconRes = primaryIcon) {
+                callbacks.onOpenOrPlay(item)
+            })
+
+            if (isFile && !isUnsupported && (isPlayableAudio || isPlaylistPreview)) {
+                add(SiliconPopupMenu.Entry.Action("Play with...", iconRes = R.drawable.ic_tune) {
+                    callbacks.onPlayWith(item)
+                })
+            }
+            if (isPlayableAudio) {
+                add(SiliconPopupMenu.Entry.Action("Add to playlist...", iconRes = R.drawable.ic_playlist_add) {
+                    callbacks.onAddToPlaylist(item)
+                })
+            }
+            if (isPlayableAudio && !item.isRemote) {
+                add(SiliconPopupMenu.Entry.Action("Export audio", iconRes = R.drawable.ic_file_download) {
+                    callbacks.onExportAudio(item)
+                })
+            }
+            if (isPlayableAudio) {
+                val favLabel = if (item.isFavorite) "Remove from favorites" else "Add to favorites"
+                val favIcon = if (item.isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
+                add(SiliconPopupMenu.Entry.Action(favLabel, iconRes = favIcon, tintIconPrimary = true) {
+                    callbacks.onToggleFavorite(item)
+                })
+            }
+            add(SiliconPopupMenu.Entry.Action(if (isContainer) "Pin folder to home" else "Pin file to home", iconRes = R.drawable.ic_home) {
+                callbacks.onPinHome(item)
+            })
+            add(SiliconPopupMenu.Entry.Action("Details", iconRes = R.drawable.ic_info) {
+                callbacks.onDetails(item)
+            })
+            add(SiliconPopupMenu.Entry.Action("Select", iconRes = R.drawable.ic_check_circle) {
+                callbacks.onSelect(item)
+            })
+
+            val canDelete = (isFile && !item.isRemote) ||
+                item.kind == BrowserEntryKind.SMB_SHARE ||
+                item.kind == BrowserEntryKind.HTTP_SOURCE
+            if (canDelete) {
+                add(SiliconPopupMenu.Entry.Divider)
+                add(
+                    SiliconPopupMenu.Entry.Action(
+                        label = "Delete",
+                        iconRes = R.drawable.ic_delete,
+                        destructive = true
+                    ) { callbacks.onDelete(item) }
+                )
+            }
+        }
     }
 
     private var animationEpoch: Int = 0
@@ -177,11 +261,27 @@ class BrowserEntryAdapter(
                 } == true
             applyRowBackground(binding.browserEntryRow, isSelected, hasSelectedAbove, hasSelectedBelow)
 
+            val density = ctx.resources.displayMetrics.density
             binding.tvEntryTitle.text = item.title
             if (isNetworkSourceList) {
+                TextViewCompat.setTextAppearance(binding.tvEntryTitle, R.style.TextAppearance_SiliconPlayer_TitleSmall)
                 SiliconTypeface.applyWeight(binding.tvEntryTitle, 500, "title-small", 500)
+                (binding.entrySubtitleRow.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = 0
+                binding.btnEntryOverflow.layoutParams = binding.btnEntryOverflow.layoutParams.apply {
+                    width = (44 * density).toInt()
+                    height = (44 * density).toInt()
+                }
+                val pad = (12 * density).toInt()
+                binding.btnEntryOverflow.setPadding(pad, pad, pad, pad)
             } else {
                 SiliconTypeface.applyWeight(binding.tvEntryTitle, if (item.isPlaying) 700 else 400)
+                (binding.entrySubtitleRow.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = (2 * density).toInt()
+                binding.btnEntryOverflow.layoutParams = binding.btnEntryOverflow.layoutParams.apply {
+                    width = (32 * density).toInt()
+                    height = (32 * density).toInt()
+                }
+                val pad = (6 * density).toInt()
+                binding.btnEntryOverflow.setPadding(pad, pad, pad, pad)
             }
             val titleAttr = if (item.isPlaying) {
                 androidx.appcompat.R.attr.colorPrimary
@@ -189,8 +289,17 @@ class BrowserEntryAdapter(
                 com.google.android.material.R.attr.colorOnSurface
             }
             binding.tvEntryTitle.setTextColor(MaterialColors.getColor(ctx, titleAttr, 0))
-            binding.tvEntrySubtitle.text = item.subtitle
-            binding.tvEntrySubtitle.isVisible = item.subtitle.isNotBlank()
+            binding.entryLoadingRow.isVisible = item.isLoadingMetadata
+            val effectiveSubtitle = item.styledSubtitle ?: item.subtitle
+            binding.tvEntrySubtitle.text = effectiveSubtitle
+            val showSubtitle = effectiveSubtitle.isNotBlank()
+            binding.entrySubtitleRow.isVisible = showSubtitle
+            if (showSubtitle && item.subtitleIconRes != null) {
+                binding.ivEntrySubtitleIcon.setImageResource(item.subtitleIconRes)
+                binding.ivEntrySubtitleIcon.isVisible = true
+            } else {
+                binding.ivEntrySubtitleIcon.isVisible = false
+            }
             binding.ivEntryPlayingBadge.visibility = if (item.isPlaying) View.VISIBLE else View.GONE
 
             val isPrimaryChip = item.kind == BrowserEntryKind.PARENT_DIRECTORY ||
@@ -225,7 +334,6 @@ class BrowserEntryAdapter(
                 )
                 else -> MaterialColors.getColor(ctx, androidx.appcompat.R.attr.colorPrimary, 0)
             }
-            val density = ctx.resources.displayMetrics.density
             binding.iconChipContainer.radius = (if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) 14f else 11f) * density
             binding.iconChipContainer.setCardBackgroundColor(chipBgColor)
             ImageViewCompat.setImageTintList(
@@ -239,7 +347,7 @@ class BrowserEntryAdapter(
                     BrowserEntryKind.DIRECTORY -> R.drawable.ic_folder
                     BrowserEntryKind.ARCHIVE -> R.drawable.ic_folder_zip
                     BrowserEntryKind.SMB_SHARE -> R.drawable.ic_smb_share
-                    BrowserEntryKind.HTTP_SOURCE -> R.drawable.ic_public
+                    BrowserEntryKind.HTTP_SOURCE -> R.drawable.ic_world_code
                     BrowserEntryKind.GAME -> R.drawable.ic_file_game
                     BrowserEntryKind.TRACKED -> R.drawable.ic_file_tracked
                     BrowserEntryKind.PREVIEW_TEXT -> R.drawable.ic_description
@@ -367,85 +475,16 @@ class BrowserEntryAdapter(
         }
 
 
+        fun showDefaultMeatballMenu(item: BrowserEntryUiItem, anchor: View) {
+            SiliconPopupMenu.show(anchor, buildDefaultMenuEntries(item))
+        }
+
         private fun showMeatballMenu(item: BrowserEntryUiItem, anchor: View) {
             customMenuProvider?.let { provider ->
                 provider(item, anchor)
                 return
             }
-            val isContainer = item.kind == BrowserEntryKind.DIRECTORY ||
-                item.kind == BrowserEntryKind.ARCHIVE ||
-                item.kind == BrowserEntryKind.SMB_SHARE ||
-                item.kind == BrowserEntryKind.HTTP_SOURCE
-            val isFile = !isContainer
-            val isUnsupported = item.kind == BrowserEntryKind.UNSUPPORTED
-            val isPlayableAudio = item.kind == BrowserEntryKind.AUDIO ||
-                item.kind == BrowserEntryKind.GAME ||
-                item.kind == BrowserEntryKind.TRACKED
-            val isPlaylistPreview = item.kind == BrowserEntryKind.PREVIEW_TEXT &&
-                isSupportedPlaylistFileName(item.title)
-
-            val entries = buildList<SiliconPopupMenu.Entry> {
-                val primaryLabel = when {
-                    !isFile -> "Open"
-                    isUnsupported -> "Play with..."
-                    else -> "Play"
-                }
-                val primaryIcon = when {
-                    !isFile -> R.drawable.ic_folder_open
-                    isUnsupported -> R.drawable.ic_tune
-                    else -> R.drawable.ic_play_arrow
-                }
-                add(SiliconPopupMenu.Entry.Action(primaryLabel, iconRes = primaryIcon) {
-                    callbacks.onOpenOrPlay(item)
-                })
-
-                if (isFile && !isUnsupported && (isPlayableAudio || isPlaylistPreview)) {
-                    add(SiliconPopupMenu.Entry.Action("Play with...", iconRes = R.drawable.ic_tune) {
-                        callbacks.onPlayWith(item)
-                    })
-                }
-                if (isPlayableAudio) {
-                    add(SiliconPopupMenu.Entry.Action("Add to playlist...", iconRes = R.drawable.ic_playlist_add) {
-                        callbacks.onAddToPlaylist(item)
-                    })
-                }
-                if (isPlayableAudio && !item.isRemote) {
-                    add(SiliconPopupMenu.Entry.Action("Export audio", iconRes = R.drawable.ic_file_download) {
-                        callbacks.onExportAudio(item)
-                    })
-                }
-                if (isPlayableAudio) {
-                    val favLabel = if (item.isFavorite) "Remove from favorites" else "Add to favorites"
-                    val favIcon = if (item.isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
-                    add(SiliconPopupMenu.Entry.Action(favLabel, iconRes = favIcon, tintIconPrimary = true) {
-                        callbacks.onToggleFavorite(item)
-                    })
-                }
-                add(SiliconPopupMenu.Entry.Action(if (isContainer) "Pin folder to home" else "Pin file to home", iconRes = R.drawable.ic_home) {
-                    callbacks.onPinHome(item)
-                })
-                add(SiliconPopupMenu.Entry.Action("Details", iconRes = R.drawable.ic_info) {
-                    callbacks.onDetails(item)
-                })
-                add(SiliconPopupMenu.Entry.Action("Select", iconRes = R.drawable.ic_check_circle) {
-                    callbacks.onSelect(item)
-                })
-
-                val canDelete = (isFile && !item.isRemote) ||
-                    item.kind == BrowserEntryKind.SMB_SHARE ||
-                    item.kind == BrowserEntryKind.HTTP_SOURCE
-                if (canDelete) {
-                    add(SiliconPopupMenu.Entry.Divider)
-                    add(
-                        SiliconPopupMenu.Entry.Action(
-                            label = "Delete",
-                            iconRes = R.drawable.ic_delete,
-                            destructive = true
-                        ) { callbacks.onDelete(item) }
-                    )
-                }
-            }
-            SiliconPopupMenu.show(anchor, entries)
+            showDefaultMeatballMenu(item, anchor)
         }
     }
 
