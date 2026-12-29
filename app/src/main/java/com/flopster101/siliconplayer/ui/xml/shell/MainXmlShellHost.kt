@@ -175,6 +175,7 @@ import com.flopster101.siliconplayer.ui.xml.browser.BrowserEntryUiItem
 import com.flopster101.siliconplayer.ui.xml.browser.BrowserTransitionDirection
 import com.flopster101.siliconplayer.ui.xml.browser.FileBrowserXmlFragment
 import com.flopster101.siliconplayer.ui.xml.browser.NetworkBrowserXmlFragment
+import com.flopster101.siliconplayer.ui.xml.browser.RemoteBrowserXmlController
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlSession
 import com.flopster101.siliconplayer.VolumeDatabase
@@ -233,6 +234,9 @@ import com.flopster101.siliconplayer.ui.xml.player.PlayerViewController
 import com.flopster101.siliconplayer.ui.xml.settings.SettingsHostXmlFragment
 import com.flopster101.siliconplayer.ui.xml.theme.SiliconXmlThemeManager
 import com.flopster101.siliconplayer.writePinnedHomeEntries
+import com.flopster101.siliconplayer.readNetworkNodes
+import com.flopster101.siliconplayer.resolveNetworkNodeHttpRootPath
+import com.flopster101.siliconplayer.resolveNetworkNodeSourceId
 import com.flopster101.siliconplayer.writePlaylistLibraryState
 import com.flopster101.siliconplayer.writeRecentEntries
 import java.io.File
@@ -277,7 +281,56 @@ class MainXmlShellHost(
     private var swipeNextArtwork: Bitmap? = null
     private var swipeArtworkGeneration: Int = 0
     private var browserLoadingDirPath: String? = null
+    private var browserReturnView: MainView = MainView.Home
     private val xmlArchiveMounts = HashMap<String, XmlArchiveMountInfo>()
+    private val remoteBrowserController: RemoteBrowserXmlController by lazy {
+        RemoteBrowserXmlController(
+            activity = activity,
+            fragmentProvider = ::browserFragment,
+            callbacks = object : RemoteBrowserXmlController.Callbacks {
+                override fun onOpenRemoteSource(
+                    input: String,
+                    forceCaching: Boolean,
+                    title: String?,
+                    forcedDecoderName: String?
+                ) {
+                    openRemoteTrack(
+                        input = input,
+                        forceCaching = forceCaching,
+                        title = title,
+                        forcedDecoderName = forcedDecoderName
+                    )
+                }
+
+                override fun onPlayWith(name: String, onSelectCore: (String) -> Unit) {
+                    PlayWithXmlDialog.show(activity, name, buildPlayWithOptions(name), onSelectCore)
+                }
+
+                override fun onAddToPlaylist(sourceId: String, title: String) {
+                    showAddToPlaylistDialog(sourceId, title, artist = null)
+                }
+
+                override fun onToggleFavorite(sourceId: String, title: String) {
+                    toggleFavoriteSource(sourceId, title, artist = null)
+                }
+
+                override fun onPinHome(sourceId: String, isFolder: Boolean, title: String?) {
+                    togglePinnedHomeEntry(sourceId, isFolder = isFolder, title = title)
+                }
+
+                override fun onOpenCachedArchive(archiveFile: File) {
+                    remoteBrowserController.clearMode()
+                    openArchiveInBrowser(archiveFile)
+                }
+
+                override fun onOpenCachedPlaylist(playlistFile: File) {
+                    openLocalPlaylistFile(playlistFile)
+                }
+
+                override fun currentActiveSourceId(): String? = activeTrackSourceId
+            }
+        )
+    }
     private var activeTrackPath: String? = null
     private var activeTrackTitle: String = ""
     private var activeTrackArtist: String = ""
@@ -443,6 +496,11 @@ class MainXmlShellHost(
                 return
             }
             if (activeView == MainView.Browser && navigateBrowserUp()) {
+                return
+            }
+            if (activeView == MainView.Browser && remoteBrowserController.isActive) {
+                remoteBrowserController.clearMode()
+                selectDestination(browserReturnView)
                 return
             }
             if (activeView != MainView.Home) {
@@ -1081,7 +1139,17 @@ class MainXmlShellHost(
         val postNavigate: () -> Unit = {
             when (activeView) {
                 MainView.Home -> refreshHomeFragment()
-                MainView.Browser -> loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = false)
+                MainView.Browser -> {
+                    if (remoteBrowserController.isActive) {
+                        remoteBrowserController.loadCurrent(
+                            forceReload = false,
+                            transition = BrowserTransitionDirection.NONE
+                        )
+                    } else {
+                        browserFragment()?.setRemoteMode(null)
+                        loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = false)
+                    }
+                }
                 MainView.Network -> (fm.findFragmentByTag(tagFor(MainView.Network)) as? NetworkBrowserXmlFragment)?.refreshNodes()
                 MainView.Playlists -> (fm.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshData()
                 MainView.Settings -> Unit
@@ -1139,6 +1207,8 @@ class MainXmlShellHost(
                     override fun onOpenSettings() = selectDestination(MainView.Settings)
                     override fun onOpenPlayerSurface() = setPlayerExpanded(true)
                     override fun onOpenFiles() {
+                        remoteBrowserController.clearMode()
+                        browserReturnView = MainView.Home
                         currentBrowserDir = Environment.getExternalStorageDirectory()
                         selectDestination(MainView.Browser)
                     }
@@ -1199,10 +1269,18 @@ class MainXmlShellHost(
                 fragment.host = object : FileBrowserXmlFragment.Host {
                     override fun onNavigateUp() {
                         if (browserFragment()?.handleBack() == true) return
+                        if (remoteBrowserController.isActive) {
+                            if (!remoteBrowserController.navigateUp()) {
+                                remoteBrowserController.clearMode()
+                                selectDestination(browserReturnView)
+                            }
+                            return
+                        }
                         if (!navigateBrowserUp()) selectDestination(MainView.Home)
                     }
 
                     override fun onDirectoryTreeClick() {
+                        if (remoteBrowserController.isActive) return
                         DirectoryTreeXmlSheet.show(activity, currentBrowserDir, "Browse Folders") { dir ->
                             val direction = if (dir.absolutePath.length < currentBrowserDir.absolutePath.length) {
                                 BrowserTransitionDirection.BACKWARD
@@ -1216,6 +1294,7 @@ class MainXmlShellHost(
                     }
 
                     override fun onOpenStorageRoot(dir: File) {
+                        remoteBrowserController.clearMode()
                         currentBrowserDir = dir
                         loadDirectoryIntoBrowser(
                             dir,
@@ -1225,6 +1304,10 @@ class MainXmlShellHost(
                     }
 
                     override fun onRefresh() {
+                        if (remoteBrowserController.isActive) {
+                            remoteBrowserController.onRefresh()
+                            return
+                        }
                         folderSummaryCache.clear()
                         loadDirectoryIntoBrowser(
                             currentBrowserDir,
@@ -1237,6 +1320,10 @@ class MainXmlShellHost(
                     }
 
                     override fun onSearchQueryChanged(query: String) {
+                        if (remoteBrowserController.isActive) {
+                            remoteBrowserController.onSearchQueryChanged(query)
+                            return
+                        }
                         currentBrowserSearch = query
                         val dir = currentBrowserDir
                         if (currentBrowserListingDir == dir.absolutePath && browserLoadingDirPath == null) {
@@ -1263,20 +1350,17 @@ class MainXmlShellHost(
                         UrlOrPathXmlDialog.show(activity) { input -> openPathOrUrl(input) }
                     }
                     override fun onOpenSettings() = selectDestination(MainView.Settings)
-                    override fun onBreadcrumbClick(path: String) {
-                        val target = File(path)
-                        if (target.isDirectory) {
-                            val direction = if (target.absolutePath.length < currentBrowserDir.absolutePath.length) {
-                                BrowserTransitionDirection.BACKWARD
-                            } else {
-                                BrowserTransitionDirection.FORWARD
-                            }
-                            currentBrowserDir = target
-                            loadDirectoryIntoBrowser(target, restoreScroll = false, transition = direction)
-                        }
+
+                    override fun onShowEntryMenu(item: BrowserEntryUiItem, anchor: android.view.View): Boolean {
+                        return remoteBrowserController.onShowEntryMenu(item, anchor)
+                    }
+
+                    override fun onShowSelectionActions(items: List<BrowserEntryUiItem>, anchor: android.view.View): Boolean {
+                        return remoteBrowserController.onShowSelectionActions(items, anchor)
                     }
 
                     override fun onOpenOrPlay(item: BrowserEntryUiItem) {
+                        if (remoteBrowserController.onOpenOrPlay(item)) return
                         if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) {
                             if (!navigateBrowserUp()) selectDestination(MainView.Home)
                             return
@@ -1316,26 +1400,32 @@ class MainXmlShellHost(
                     }
 
                     override fun onPlayWith(item: BrowserEntryUiItem) {
+                        if (remoteBrowserController.onPlayWith(item)) return
                         showPlayWithDialog(item.key, item.title)
                     }
 
                     override fun onAddToPlaylist(item: BrowserEntryUiItem) {
+                        if (remoteBrowserController.onAddToPlaylist(item)) return
                         showAddToPlaylistDialog(item.key, item.title, artist = null)
                     }
 
                     override fun onExportAudio(item: BrowserEntryUiItem) {
+                        if (remoteBrowserController.isActive) return
                         showExportAudioDialog(item.key, item.title, artist = null)
                     }
 
                     override fun onToggleFavorite(item: BrowserEntryUiItem) {
+                        if (remoteBrowserController.onToggleFavorite(item)) return
                         toggleFavoriteSource(item.key, item.title, artist = null)
                     }
 
                     override fun onPinHome(item: BrowserEntryUiItem) {
+                        if (remoteBrowserController.onPinHome(item)) return
                         togglePinnedHomeEntry(item.key, isFolder = item.kind == BrowserEntryKind.DIRECTORY, title = item.title)
                     }
 
                     override fun onDetails(item: BrowserEntryUiItem) {
+                        if (remoteBrowserController.onDetails(item)) return
                         showFileDetailsDialog(item.key, item.title)
                     }
 
@@ -1391,6 +1481,20 @@ class MainXmlShellHost(
                 fragment.host = object : NetworkBrowserXmlFragment.Host {
                     override fun onNavigateBack() = selectDestination(MainView.Home)
                     override fun onOpenRemoteInput(input: String, forceCaching: Boolean) = openPathOrUrl(input, forceCaching)
+                    override fun onBrowseSmbSource(input: String, sourceNodeId: Long) {
+                        browserReturnView = MainView.Network
+                        if (remoteBrowserController.openSmb(input, sourceNodeId, allowHostShareNavigation = true)) {
+                            selectDestination(MainView.Browser)
+                        }
+                    }
+
+                    override fun onBrowseHttpSource(input: String, sourceNodeId: Long, rootPath: String?) {
+                        browserReturnView = MainView.Network
+                        if (remoteBrowserController.openHttp(input, sourceNodeId, rootPath)) {
+                            selectDestination(MainView.Browser)
+                        }
+                    }
+
                     override fun onPinsChanged() = refreshHomeFragment()
                 }
             }
@@ -1481,14 +1585,13 @@ class MainXmlShellHost(
         }
     }
 
-    private fun showPlayWithDialog(path: String, title: String?) {
-        val fileName = File(path).name.ifBlank { title ?: path }
-        val claimants = runCatching { NativeBridge.getDecoderClaimantsForFile(path).toList() }.getOrDefault(emptyList())
-        val supporters = runCatching { NativeBridge.getDecoderExtensionSupportersForFile(path).toList() }.getOrDefault(emptyList())
+    private fun buildPlayWithOptions(pathOrName: String): List<PlayWithCoreOption> {
+        val claimants = runCatching { NativeBridge.getDecoderClaimantsForFile(pathOrName).toList() }.getOrDefault(emptyList())
+        val supporters = runCatching { NativeBridge.getDecoderExtensionSupportersForFile(pathOrName).toList() }.getOrDefault(emptyList())
         val registered = runCatching { NativeBridge.getRegisteredDecoderNames().toList() }.getOrDefault(emptyList())
         val ordered = (claimants + supporters + registered).distinct()
         val defaultCore = claimants.firstOrNull() ?: supporters.firstOrNull()
-        val options = ordered.map { core ->
+        return ordered.map { core ->
             val desc = when {
                 core in claimants -> if (core == defaultCore) "Recommended • Default" else "Claims file"
                 core in supporters -> "Supports extension"
@@ -1500,6 +1603,11 @@ class MainXmlShellHost(
                 isDefault = core == defaultCore
             )
         }
+    }
+
+    private fun showPlayWithDialog(path: String, title: String?) {
+        val fileName = File(path).name.ifBlank { title ?: path }
+        val options = buildPlayWithOptions(path)
         if (options.isEmpty()) {
             loadAndPlayTrack(path, title, null)
             return
@@ -1709,7 +1817,11 @@ class MainXmlShellHost(
         refreshHomeFragment()
         refreshLibraryFragment()
         if (activeView == MainView.Browser) {
-            browserFragment()?.updateFavoriteState(path, isFavorite = !exists)
+            if (remoteBrowserController.isActive) {
+                remoteBrowserController.updateFavoriteState(path, isFavorite = !exists)
+            } else {
+                browserFragment()?.updateFavoriteState(path, isFavorite = !exists)
+            }
         }
         Toast.makeText(
             activity,
@@ -1904,7 +2016,8 @@ class MainXmlShellHost(
         input: String,
         forceCaching: Boolean = false,
         title: String? = null,
-        artist: String? = null
+        artist: String? = null,
+        forcedDecoderName: String? = null
     ) {
         val resolved = resolveManualSourceInput(input)
         if (resolved == null) {
@@ -1955,7 +2068,14 @@ class MainXmlShellHost(
                 is ManualRemoteOpenResult.Success -> {
                     val opened = result.value
                     val path = if (opened.displayFile.isFile) opened.displayFile.absolutePath else opened.requestUrl
-                    loadAndPlayTrack(path, title, artist, sourceIdOverride = opened.sourceId, alreadyLoaded = true)
+                    loadAndPlayTrack(
+                        path = path,
+                        title = title,
+                        artist = artist,
+                        sourceIdOverride = opened.sourceId,
+                        forcedDecoderName = forcedDecoderName,
+                        alreadyLoaded = true
+                    )
                 }
                 is ManualRemoteOpenResult.Failed ->
                     Toast.makeText(activity, "Unable to open the remote track", Toast.LENGTH_SHORT).show()
@@ -1979,11 +2099,21 @@ class MainXmlShellHost(
     }
 
     private fun openFolderPath(path: String) {
-        if (parseSmbSourceSpecFromInput(path) != null || parseHttpSourceSpecFromInput(path) != null) {
-            selectDestination(MainView.Network)
-            mainHandler.post {
-                (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Network)) as? NetworkBrowserXmlFragment)
-                    ?.openRemoteFolder(path)
+        if (parseSmbSourceSpecFromInput(path) != null) {
+            browserReturnView = activeView
+            if (remoteBrowserController.openSmb(path, sourceNodeId = null, allowHostShareNavigation = true)) {
+                selectDestination(MainView.Browser)
+            }
+            return
+        }
+        if (parseHttpSourceSpecFromInput(path) != null) {
+            browserReturnView = activeView
+            val node = runCatching {
+                readNetworkNodes(activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE))
+                    .firstOrNull { resolveNetworkNodeSourceId(it) == path }
+            }.getOrNull()
+            if (remoteBrowserController.openHttp(path, node?.id, node?.let(::resolveNetworkNodeHttpRootPath))) {
+                selectDestination(MainView.Browser)
             }
             return
         }
@@ -1995,6 +2125,8 @@ class MainXmlShellHost(
         }
         val dir = File(path)
         if (dir.isDirectory) {
+            remoteBrowserController.clearMode()
+            browserReturnView = MainView.Home
             currentBrowserDir = dir
             currentBrowserSearch = ""
             selectDestination(MainView.Browser)
@@ -2004,6 +2136,9 @@ class MainXmlShellHost(
     }
 
     private fun navigateBrowserUp(): Boolean {
+        if (remoteBrowserController.isActive) {
+            return remoteBrowserController.navigateUp()
+        }
         val archiveMount = findXmlArchiveMount(currentBrowserDir)
         if (archiveMount != null) {
             val currentMountPath = normalizedMountPath(currentBrowserDir)
@@ -2120,7 +2255,6 @@ class MainXmlShellHost(
         fragment.beginDirectoryLoad(
             pathKey = archiveFile.absolutePath,
             title = archiveFile.name,
-            breadcrumbs = buildBreadcrumbs(parentDir),
             showLoadingView = true,
             exitSelection = true,
             displayPath = archiveFile.absolutePath,
@@ -2257,7 +2391,6 @@ class MainXmlShellHost(
         fragment.beginDirectoryLoad(
             pathKey = dir.absolutePath,
             title = displayInfo.title,
-            breadcrumbs = buildBreadcrumbs(dir),
             showLoadingView = showLoadingView,
             exitSelection = exitSelection,
             displayPath = displayInfo.displayPath,
@@ -2417,12 +2550,10 @@ class MainXmlShellHost(
             }
         }
 
-        val crumbs = buildBreadcrumbs(dir)
         val displayInfo = browserDisplayInfo(dir)
         fragment.submitDirectory(
             pathKey = dir.absolutePath,
             title = displayInfo.title,
-            breadcrumbs = crumbs,
             entries = items,
             restoreScroll = restoreScroll,
             transition = transition,
@@ -2453,19 +2584,6 @@ class MainXmlShellHost(
                 }
             }
         }
-    }
-
-    private fun buildBreadcrumbs(dir: File): List<Pair<String, String>> {
-        val rootPath = Environment.getExternalStorageDirectory().absolutePath
-        val result = mutableListOf<Pair<String, String>>()
-        var cursor: File? = dir
-        while (cursor != null) {
-            val label = if (cursor.absolutePath == rootPath) "Internal" else cursor.name.ifBlank { "/" }
-            result.add(0, label to cursor.absolutePath)
-            if (cursor.absolutePath == rootPath) break
-            cursor = cursor.parentFile
-        }
-        return result
     }
 
     private fun loadPlayerPreferences() {

@@ -116,8 +116,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingStart="6dp">
+                    android:orientation="horizontal">
 
                     <ImageView
                         android:id="@+id/ivPathIcon"
@@ -253,22 +252,6 @@
                 android:src="@drawable/ic_close"
                 app:tint="?attr/colorOnSurface" />
         </LinearLayout>
-
-        <HorizontalScrollView
-            android:id="@+id/breadcrumbScroll"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:scrollbars="none"
-            android:visibility="gone">
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/breadcrumbChipGroup"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingHorizontal="16dp"
-                android:paddingBottom="6dp"
-                app:singleLine="true" />
-        </HorizontalScrollView>
     </com.google.android.material.appbar.AppBarLayout>
 
     <FrameLayout

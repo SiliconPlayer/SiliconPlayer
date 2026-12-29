@@ -28,7 +28,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.FragmentFileBrowserBinding
 import com.flopster101.siliconplayer.ExportFileItem
-import com.flopster101.siliconplayer.databinding.ItemBreadcrumbChipBinding
 import com.flopster101.siliconplayer.session.exportFilesToTree
 import com.flopster101.siliconplayer.ui.screens.BrowserInfoEntry
 import com.flopster101.siliconplayer.ui.screens.buildBrowserInfoFields
@@ -50,6 +49,12 @@ enum class BrowserTransitionDirection {
     BACKWARD
 }
 
+data class RemoteBrowserHeader(
+    val isSmb: Boolean,
+    val hostLabel: String,
+    val iconRes: Int
+)
+
 class FileBrowserXmlFragment : Fragment() {
 
     interface Host : BrowserEntryAdapter.Callbacks {
@@ -58,11 +63,12 @@ class FileBrowserXmlFragment : Fragment() {
         fun onOpenStorageRoot(dir: File) {}
         fun onRefresh()
         fun onSearchQueryChanged(query: String)
-        fun onBreadcrumbClick(path: String)
         fun onGoHome() {}
         fun onOpenUrlOrPath() {}
         fun onOpenSettings() {}
         fun onDeleteSelectedFiles(paths: List<String>) {}
+        fun onShowEntryMenu(item: BrowserEntryUiItem, anchor: View): Boolean = false
+        fun onShowSelectionActions(items: List<BrowserEntryUiItem>, anchor: View): Boolean = false
     }
 
     private var _binding: FragmentFileBrowserBinding? = null
@@ -83,21 +89,33 @@ class FileBrowserXmlFragment : Fragment() {
     private var paneTransitionOverlay: ImageView? = null
     private var paneTransitionAnimator: AnimatorSet? = null
     private var isShowingSkeleton: Boolean = false
+    private var remoteHeader: RemoteBrowserHeader? = null
+    private var pendingExportCallback: (() -> Unit)? = null
 
     private val exportTreeLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
         val targets = pendingExportFiles
+        val doneCallback = pendingExportCallback
         pendingExportFiles = emptyList()
-        if (treeUri == null || targets.isEmpty()) return@registerForActivityResult
-        if (!isAdded) return@registerForActivityResult
+        pendingExportCallback = null
+        if (treeUri == null || targets.isEmpty()) {
+            doneCallback?.invoke()
+            return@registerForActivityResult
+        }
+        if (!isAdded) {
+            doneCallback?.invoke()
+            return@registerForActivityResult
+        }
         val appContext = requireContext().applicationContext
         lifecycleScope.launch {
             val exportItems = targets.map { ExportFileItem(it) }
             val result = withContext(Dispatchers.IO) {
                 exportFilesToTree(appContext, treeUri, exportItems)
             }
-            Toast.makeText(appContext, "Saved ${result.exportedCount} file(s)", Toast.LENGTH_SHORT).show()
+            doneCallback?.invoke()
+            val prefix = if (remoteHeader != null) "Downloaded" else "Saved"
+            Toast.makeText(appContext, "$prefix ${result.exportedCount} file(s)", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -119,7 +137,13 @@ class FileBrowserXmlFragment : Fragment() {
             override fun onSelect(item: BrowserEntryUiItem) { enterSelectionMode(item) }
             override fun onDelete(item: BrowserEntryUiItem) { host?.onDelete(item) }
             override fun onLongPress(item: BrowserEntryUiItem) { handleEntryLongPress(item) }
-        })
+        }).also { entryAdapter ->
+            entryAdapter.customMenuProvider = { item, anchor ->
+                if (host?.onShowEntryMenu(item, anchor) != true) {
+                    entryAdapter.showDefaultMenu(item, anchor)
+                }
+            }
+        }
     }
 
     override fun onCreateView(
@@ -176,9 +200,39 @@ class FileBrowserXmlFragment : Fragment() {
             host?.onSearchQueryChanged(text?.toString().orEmpty())
         }
         SiliconTypeface.applyWeight(binding.tvStorageLocationsHeader, 600, "title-medium", 600)
+        applyRemoteChrome()
+    }
+
+    fun setRemoteMode(header: RemoteBrowserHeader?) {
+        remoteHeader = header
+        if (_binding != null) applyRemoteChrome()
+    }
+
+    private fun applyRemoteChrome() {
+        binding.btnRefresh.isVisible = remoteHeader == null
     }
 
     private fun showStorageSelectorPopup(anchor: View) {
+        val remote = remoteHeader
+        if (remote != null) {
+            val entries = listOf(
+                SiliconPopupMenu.Entry.SectionHeader("Storage locations"),
+                SiliconPopupMenu.Entry.Action(
+                    label = if (remote.isSmb) "SMB server" else "HTTP server",
+                    subtitle = remote.hostLabel,
+                    iconRes = remote.iconRes,
+                    enabled = false
+                ) {},
+                SiliconPopupMenu.Entry.Divider,
+                SiliconPopupMenu.Entry.SectionHeader("Directory tree"),
+                SiliconPopupMenu.Entry.Action(
+                    label = "Coming soon",
+                    enabled = false
+                ) {}
+            )
+            SiliconPopupMenu.show(anchor, entries, minWidthDp = 180)
+            return
+        }
         val entries = listOf(
             SiliconPopupMenu.Entry.SectionHeader("Storage locations"),
             SiliconPopupMenu.Entry.Action(
@@ -246,6 +300,8 @@ class FileBrowserXmlFragment : Fragment() {
         adapter.updateSelection(selectedKeys, isSelectionMode)
         binding.selectionControls.isVisible = isSelectionMode
     }
+
+    fun enterSelectionModeForExternal(item: BrowserEntryUiItem) = enterSelectionMode(item)
 
     private fun enterSelectionMode(item: BrowserEntryUiItem) {
         if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) return
@@ -342,6 +398,7 @@ class FileBrowserXmlFragment : Fragment() {
 
     private fun showSelectionActionsMenu() {
         val items = selectedItems()
+        if (host?.onShowSelectionActions(items, binding.btnSelectionActions) == true) return
         val regularFiles = items.filter(::isRegularFileItem)
         val singleRegular = regularFiles.singleOrNull()
         val singleAny = items.singleOrNull()
@@ -390,12 +447,18 @@ class FileBrowserXmlFragment : Fragment() {
         SiliconPopupMenu.show(binding.btnSelectionActions, entries, minWidthDp = 180)
     }
 
-    private fun startExport(files: List<File>) {
-        if (files.isEmpty()) return
+    fun launchExportFiles(files: List<File>, onComplete: (() -> Unit)? = null) {
+        if (files.isEmpty()) {
+            onComplete?.invoke()
+            return
+        }
         pendingExportFiles = files
+        pendingExportCallback = onComplete
         exitSelectionMode()
         exportTreeLauncher.launch(null)
     }
+
+    private fun startExport(files: List<File>) = launchExportFiles(files)
 
     private fun confirmDeleteSelection(regularFiles: List<BrowserEntryUiItem>) {
         PlaylistXmlDialogs.showDeleteConfirm(
@@ -451,6 +514,21 @@ class FileBrowserXmlFragment : Fragment() {
         }
     }
 
+    fun openTextPreviewContent(fileName: String, content: String) {
+        if (_binding == null || !isAdded) return
+        BrowserPreviewXmlDialogs.showTextPreview(requireContext(), fileName, content)
+    }
+
+    fun openImagePreviewFile(fileName: String, imageFile: File) {
+        if (_binding == null || !isAdded) return
+        BrowserPreviewXmlDialogs.showImagePreview(
+            context = requireContext(),
+            fileName = fileName,
+            imageFile = imageFile,
+            scope = viewLifecycleOwner.lifecycleScope
+        )
+    }
+
     fun openImagePreview(item: BrowserEntryUiItem) {
         if (_binding == null) return
         BrowserPreviewXmlDialogs.showImagePreview(
@@ -480,7 +558,6 @@ class FileBrowserXmlFragment : Fragment() {
         binding.pathSubtitleRow.isVisible = true
         binding.ivPathIcon.setImageResource(R.drawable.ic_home)
         binding.tvCurrentPath.text = "Storage locations"
-        binding.breadcrumbScroll.isVisible = false
         binding.storageLocationsView.isVisible = true
         binding.swipeRefresh.isVisible = false
         binding.emptyView.isVisible = false
@@ -807,14 +884,14 @@ class FileBrowserXmlFragment : Fragment() {
     fun beginDirectoryLoad(
         pathKey: String,
         title: String,
-        breadcrumbs: List<Pair<String, String>>,
         showLoadingView: Boolean = true,
         exitSelection: Boolean = true,
         displayPath: String = pathKey,
         storageLabelOverride: String? = null,
         pathIconRes: Int? = null,
         transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE,
-        showParentEntry: Boolean = true
+        showParentEntry: Boolean = true,
+        parentKeyOverride: String? = null
     ) {
         if (_binding == null) return
         val oldPaneView = visiblePaneView()
@@ -826,7 +903,6 @@ class FileBrowserXmlFragment : Fragment() {
         saveCurrentScrollPosition()
         currentPathKey = pathKey
         updatePathHeader(pathKey, title, displayPath, storageLabelOverride, pathIconRes)
-        renderBreadcrumbs(breadcrumbs)
         if (showLoadingView) {
             isShowingSkeleton = true
             binding.emptyView.isVisible = false
@@ -836,10 +912,10 @@ class FileBrowserXmlFragment : Fragment() {
             binding.rvBrowserEntries.visibility = View.VISIBLE
             val skeletonEntries = buildList {
                 if (showParentEntry) {
-                    val parent = File(pathKey).parentFile
+                    val parentKey = parentKeyOverride ?: File(pathKey).parentFile?.absolutePath ?: pathKey
                     add(
                         BrowserEntryUiItem(
-                            key = parent?.absolutePath ?: pathKey,
+                            key = parentKey,
                             title = "..",
                             subtitle = "Parent directory",
                             kind = BrowserEntryKind.PARENT_DIRECTORY
@@ -878,6 +954,14 @@ class FileBrowserXmlFragment : Fragment() {
         storageLabelOverride: String? = null,
         pathIconRes: Int? = null
     ) {
+        val remote = remoteHeader
+        if (remote != null) {
+            currentDisplayPath = displayPath
+            binding.tvStorageLabel.text = storageLabelOverride ?: "File Browser"
+            binding.ivPathIcon.setImageResource(pathIconRes ?: remote.iconRes)
+            binding.tvCurrentPath.text = displayPath
+            return
+        }
         val internalRoot = Environment.getExternalStorageDirectory().absolutePath
         val isInternal = pathKey.startsWith(internalRoot)
         currentDisplayPath = displayPath
@@ -895,7 +979,6 @@ class FileBrowserXmlFragment : Fragment() {
     fun submitDirectory(
         pathKey: String,
         title: String,
-        breadcrumbs: List<Pair<String, String>>,
         entries: List<BrowserEntryUiItem>,
         restoreScroll: Boolean,
         transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE,
@@ -910,7 +993,6 @@ class FileBrowserXmlFragment : Fragment() {
         currentPathKey = pathKey
         adapter.showFileIconChipBackground = showFileIconChipBackground
         updatePathHeader(pathKey, title, displayPath, storageLabelOverride, pathIconRes)
-        renderBreadcrumbs(breadcrumbs)
 
         val wasSkeleton = isShowingSkeleton
         val shouldAnimateRows = transition != BrowserTransitionDirection.NONE ||
@@ -1003,20 +1085,6 @@ class FileBrowserXmlFragment : Fragment() {
         val firstPos = lm.findFirstVisibleItemPosition()
         val firstView = lm.findViewByPosition(firstPos)
         scrollPositions[currentPathKey] = firstPos to (firstView?.top ?: 0)
-    }
-
-    private fun renderBreadcrumbs(breadcrumbs: List<Pair<String, String>>) {
-        binding.breadcrumbChipGroup.removeAllViews()
-        val inflater = LayoutInflater.from(requireContext())
-        breadcrumbs.forEach { (path, label) ->
-            val chipBinding = ItemBreadcrumbChipBinding.inflate(inflater, binding.breadcrumbChipGroup, false)
-            chipBinding.root.text = label
-            chipBinding.root.setOnClickListener { host?.onBreadcrumbClick(path) }
-            binding.breadcrumbChipGroup.addView(chipBinding.root)
-        }
-        binding.breadcrumbScroll.post {
-            _binding?.breadcrumbScroll?.fullScroll(View.FOCUS_RIGHT)
-        }
     }
 
     override fun onDestroyView() {
