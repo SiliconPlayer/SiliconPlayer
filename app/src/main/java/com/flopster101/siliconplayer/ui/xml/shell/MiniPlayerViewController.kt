@@ -67,10 +67,13 @@ class MiniPlayerViewController(
     init {
         val surface = MaterialColors.getColor(binding.miniPlayerCard, com.google.android.material.R.attr.colorSurface)
         binding.miniPlayerCard.setCardBackgroundColor(ColorUtils.setAlphaComponent(surface, (0.98f * 255).roundToInt()))
+        val cardRadius = binding.root.resources.getDimension(R.dimen.radius_dialog)
         binding.miniBackdropScrim.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.TRANSPARENT, Color.argb(82, 0, 0, 0))
-        )
+        ).apply {
+            cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, cardRadius, cardRadius, cardRadius, cardRadius)
+        }
         SiliconTypeface.applyWeight(binding.miniTitle, 500, "title-small", 500)
         binding.miniPlayerCard.setOnClickListener { callbacks.onExpand() }
         binding.miniBtnStop.setOnClickListener { callbacks.onStop() }
@@ -99,6 +102,9 @@ class MiniPlayerViewController(
             binding.miniPlayerCard.translationX = 0f
             binding.miniPlayerCard.translationY = 0f
             binding.miniPlayerCard.alpha = 1f
+            binding.miniBackdropScrim.translationX = 0f
+            binding.miniBackdropScrim.translationY = 0f
+            binding.miniBackdropScrim.alpha = 1f
             return
         }
 
@@ -148,14 +154,20 @@ class MiniPlayerViewController(
     private fun applyPreviewProgress(progress: Float) {
         val clamped = progress.coerceIn(0f, 1f)
         previewProgress = clamped
-        binding.miniPlayerCard.alpha = (1f - clamped).coerceIn(0f, 1f)
-        binding.miniPlayerCard.translationY = -previewLiftPx * clamped
+        val alpha = (1f - clamped).coerceIn(0f, 1f)
+        val translationY = -previewLiftPx * clamped
+        binding.miniPlayerCard.alpha = alpha
+        binding.miniPlayerCard.translationY = translationY
+        binding.miniBackdropScrim.alpha = alpha
+        binding.miniBackdropScrim.translationY = translationY
         callbacks.onExpandPreviewProgress(clamped)
     }
 
     private fun resetPreviewVisuals(clearProgress: Boolean = true) {
         binding.miniPlayerCard.alpha = 1f
         binding.miniPlayerCard.translationY = 0f
+        binding.miniBackdropScrim.alpha = 1f
+        binding.miniBackdropScrim.translationY = 0f
         if (clearProgress) {
             previewProgress = 0f
             callbacks.onExpandPreviewProgress(0f)
@@ -195,6 +207,7 @@ class MiniPlayerViewController(
                     verticalDrag = false
                     horizontalDrag = false
                     v.animate().cancel()
+                    binding.miniBackdropScrim.animate().cancel()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -220,6 +233,7 @@ class MiniPlayerViewController(
                             }
                         } else if (horizontalDrag) {
                             v.translationX = dx
+                            binding.miniBackdropScrim.translationX = dx
                         }
                     }
                     true
@@ -259,10 +273,13 @@ class MiniPlayerViewController(
                         } else {
                             v.translationX = 0f
                             v.translationY = 0f
+                            binding.miniBackdropScrim.translationX = 0f
+                            binding.miniBackdropScrim.translationY = 0f
                             v.performClick()
                         }
                     } else {
                         v.animate().translationX(0f).translationY(0f).setDuration(160L).start()
+                        binding.miniBackdropScrim.animate().translationX(0f).translationY(0f).setDuration(160L).start()
                         if (horizontalDrag && abs(dx) > dismissThresholdPx) {
                             callbacks.onDismissWhenPaused()
                         }
