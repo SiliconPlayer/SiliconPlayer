@@ -391,6 +391,11 @@ Java_com_flopster101_siliconplayer_ui_visualization_gl_SiliconVisNativeBridge_na
     jlong handle
 ) {
     if (!handle) return;
+    std::lock_guard<std::mutex> lock(s_projectMMutex);
+    if (s_projectMRegisteredHandle == handle) {
+        s_projectMPlugin = nullptr;
+        s_projectMRegisteredHandle = 0;
+    }
     silicon_vis_destroy(reinterpret_cast<SiliconVisHandle>(handle));
 }
 
