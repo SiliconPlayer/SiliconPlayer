@@ -5,19 +5,18 @@
     android:id="@+id/player_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/colorSurface"
-    android:orientation="vertical"
-    android:paddingStart="14dp"
-    android:paddingEnd="14dp"
-    android:paddingBottom="8dp">
+    android:background="?android:attr/colorBackground"
+    android:orientation="vertical">
 
     <LinearLayout
         android:id="@+id/player_top_bar"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:gravity="center_vertical"
+        android:layout_height="38dp"
+        android:gravity="top"
         android:orientation="horizontal"
-        android:paddingTop="6dp">
+        android:paddingStart="7dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="7dp">
 
         <ImageButton
             android:id="@+id/player_btn_collapse"
@@ -108,18 +107,24 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/player_body_content"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp">
 
         <FrameLayout
             android:id="@+id/player_artwork_stage"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="20dp"
-            android:layout_weight="0.45">
+            android:layout_weight="0.45"
+            android:padding="24dp">
 
             <androidx.constraintlayout.widget.ConstraintLayout
                 android:layout_width="match_parent"
@@ -140,12 +145,43 @@
                     app:layout_constraintTop_toTopOf="parent"
                     app:strokeWidth="0dp">
 
-                    <ImageView
-                        android:id="@+id/player_artwork_swipe_prev_image"
+                    <FrameLayout
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:importantForAccessibility="no"
-                        android:scaleType="fitCenter" />
+                        android:layout_height="match_parent">
+
+                        <View
+                            android:id="@+id/player_artwork_swipe_prev_bg"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:importantForAccessibility="no" />
+
+                        <ImageView
+                            android:id="@+id/player_artwork_swipe_prev_image"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:importantForAccessibility="no"
+                            android:scaleType="fitCenter" />
+
+                        <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/player_artwork_swipe_prev_placeholder"
+                            android:layout_width="120dp"
+                            android:layout_height="120dp"
+                            android:layout_gravity="center"
+                            android:visibility="gone"
+                            app:cardCornerRadius="60dp"
+                            app:cardElevation="0dp"
+                            app:strokeWidth="0dp">
+
+                            <ImageView
+                                android:id="@+id/player_artwork_swipe_prev_placeholder_icon"
+                                android:layout_width="64dp"
+                                android:layout_height="64dp"
+                                android:layout_gravity="center"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_placeholder_music_note"
+                                app:tint="?attr/colorPrimary" />
+                        </com.google.android.material.card.MaterialCardView>
+                    </FrameLayout>
                 </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.card.MaterialCardView
@@ -163,12 +199,43 @@
                     app:layout_constraintTop_toTopOf="parent"
                     app:strokeWidth="0dp">
 
-                    <ImageView
-                        android:id="@+id/player_artwork_swipe_next_image"
+                    <FrameLayout
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:importantForAccessibility="no"
-                        android:scaleType="fitCenter" />
+                        android:layout_height="match_parent">
+
+                        <View
+                            android:id="@+id/player_artwork_swipe_next_bg"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:importantForAccessibility="no" />
+
+                        <ImageView
+                            android:id="@+id/player_artwork_swipe_next_image"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:importantForAccessibility="no"
+                            android:scaleType="fitCenter" />
+
+                        <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/player_artwork_swipe_next_placeholder"
+                            android:layout_width="120dp"
+                            android:layout_height="120dp"
+                            android:layout_gravity="center"
+                            android:visibility="gone"
+                            app:cardCornerRadius="60dp"
+                            app:cardElevation="0dp"
+                            app:strokeWidth="0dp">
+
+                            <ImageView
+                                android:id="@+id/player_artwork_swipe_next_placeholder_icon"
+                                android:layout_width="64dp"
+                                android:layout_height="64dp"
+                                android:layout_gravity="center"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_placeholder_music_note"
+                                app:tint="?attr/colorPrimary" />
+                        </com.google.android.material.card.MaterialCardView>
+                    </FrameLayout>
                 </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.card.MaterialCardView
@@ -194,6 +261,14 @@
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
                             android:importantForAccessibility="no" />
+
+                        <ImageView
+                            android:id="@+id/player_artwork_blur_fill"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:importantForAccessibility="no"
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
 
                         <ImageView
                             android:id="@+id/player_artwork_image"
@@ -386,15 +461,17 @@
             android:layout_weight="0.55"
             android:gravity="center_vertical"
             android:orientation="vertical"
-            android:paddingStart="22dp"
-            android:paddingEnd="24dp">
+            android:paddingStart="32dp"
+            android:paddingEnd="32dp">
 
             <LinearLayout
+                android:id="@+id/player_metadata_text"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
                 <LinearLayout
+                    android:id="@+id/player_title_row"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
@@ -406,10 +483,7 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingTop="3dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="3dp">
+                        android:orientation="horizontal">
 
                         <com.flopster101.siliconplayer.ui.xml.player.PlayerMarqueeTextView
                             android:id="@+id/player_title"
@@ -472,6 +546,12 @@
                     android:textColor="?attr/colorOnSurfaceVariant" />
             </LinearLayout>
 
+            <com.flopster101.siliconplayer.ui.xml.shell.MiniMetadataSkeletonView
+                android:id="@+id/player_metadata_skeleton"
+                android:layout_width="match_parent"
+                android:layout_height="68dp"
+                android:visibility="gone" />
+
             <com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
                 android:id="@+id/player_seek_slider"
                 android:layout_width="match_parent"
@@ -483,7 +563,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="0dp"
+                android:layout_marginTop="4dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -511,28 +591,29 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_horizontal"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="16dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <ImageButton
                     android:id="@+id/player_btn_stop"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/action_stop"
                     android:nextFocusRight="@id/player_btn_prev"
                     android:nextFocusUp="@id/player_seek_slider"
-                    android:padding="10dp"
+                    android:padding="12.5dp"
+                    android:scaleType="fitCenter"
                     android:src="@drawable/ic_stop"
                     app:tint="?attr/colorOnSurfaceVariant" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/player_btn_prev"
                     style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:layout_marginStart="14dp"
+                    android:layout_width="56dp"
+                    android:layout_height="56dp"
+                    android:layout_marginStart="18dp"
                     android:contentDescription="@string/action_previous"
                     android:nextFocusLeft="@id/player_btn_stop"
                     android:nextFocusRight="@id/player_btn_play_pause"
@@ -541,22 +622,22 @@
                     app:icon="@drawable/ic_skip_previous"
                     app:iconGravity="textStart"
                     app:iconPadding="0dp"
-                    app:iconSize="25dp"
+                    app:iconSize="27dp"
                     app:iconTint="?attr/colorOnSurface" />
 
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/player_btn_play_pause"
-                    android:layout_width="74dp"
-                    android:layout_height="74dp"
-                    android:layout_marginStart="14dp"
-                    android:layout_marginEnd="14dp"
+                    android:layout_width="82dp"
+                    android:layout_height="82dp"
+                    android:layout_marginStart="18dp"
+                    android:layout_marginEnd="18dp"
                     android:clickable="true"
                     android:focusable="true"
                     android:nextFocusLeft="@id/player_btn_prev"
                     android:nextFocusRight="@id/player_btn_next"
                     android:nextFocusUp="@id/player_seek_slider"
                     app:cardBackgroundColor="?attr/colorPrimary"
-                    app:cardCornerRadius="37dp"
+                    app:cardCornerRadius="41dp"
                     app:cardElevation="0dp"
                     app:strokeWidth="0dp">
 
@@ -566,8 +647,8 @@
 
                         <ImageView
                             android:id="@+id/player_btn_play_pause_icon"
-                            android:layout_width="35dp"
-                            android:layout_height="35dp"
+                            android:layout_width="39dp"
+                            android:layout_height="39dp"
                             android:layout_gravity="center"
                             android:importantForAccessibility="no"
                             android:src="@drawable/ic_play_arrow"
@@ -575,13 +656,13 @@
 
                         <com.google.android.material.progressindicator.CircularProgressIndicator
                             android:id="@+id/player_play_loading"
-                            android:layout_width="30dp"
-                            android:layout_height="30dp"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
                             android:layout_gravity="center"
                             android:indeterminate="true"
                             android:visibility="gone"
                             app:indicatorColor="?attr/colorOnPrimary"
-                            app:indicatorSize="30dp"
+                            app:indicatorSize="32dp"
                             app:trackThickness="3dp" />
                     </FrameLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -589,8 +670,8 @@
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/player_btn_next"
                     style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
+                    android:layout_width="56dp"
+                    android:layout_height="56dp"
                     android:contentDescription="@string/action_next"
                     android:nextFocusLeft="@id/player_btn_play_pause"
                     android:nextFocusRight="@id/player_btn_repeat"
@@ -599,13 +680,13 @@
                     app:icon="@drawable/ic_skip_next"
                     app:iconGravity="textStart"
                     app:iconPadding="0dp"
-                    app:iconSize="25dp"
+                    app:iconSize="27dp"
                     app:iconTint="?attr/colorOnSurface" />
 
                 <FrameLayout
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="14dp">
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="18dp">
 
                     <ImageButton
                         android:id="@+id/player_btn_repeat"
@@ -615,7 +696,8 @@
                         android:contentDescription="@string/action_repeat"
                         android:nextFocusLeft="@id/player_btn_next"
                         android:nextFocusUp="@id/player_seek_slider"
-                        android:padding="10dp"
+                        android:padding="12dp"
+                        android:scaleType="fitCenter"
                         android:src="@drawable/ic_loop"
                         app:tint="?attr/colorOnSurfaceVariant" />
 
@@ -623,10 +705,7 @@
                         android:id="@+id/player_repeat_badge"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_gravity="top|end"
-                        android:layout_marginTop="4dp"
-                        android:layout_marginEnd="2dp"
-                        android:gravity="center"
+                        android:layout_gravity="center"
                         android:visibility="gone">
 
                         <TextView
@@ -635,18 +714,14 @@
                             android:layout_height="wrap_content"
                             android:fontFeatureSettings="tnum"
                             android:includeFontPadding="false"
-                            android:paddingStart="4dp"
-                            android:paddingTop="1dp"
-                            android:paddingEnd="4dp"
-                            android:paddingBottom="1dp"
-                            android:textAppearance="?attr/textAppearanceLabelSmall"
                             android:textColor="?attr/colorOnPrimary"
+                            android:textSize="8.6sp"
                             android:textStyle="bold" />
 
                         <ImageView
                             android:id="@+id/player_repeat_badge_icon"
-                            android:layout_width="12dp"
-                            android:layout_height="12dp"
+                            android:layout_width="10.6dp"
+                            android:layout_height="10.6dp"
                             android:importantForAccessibility="no"
                             android:src="@drawable/ic_view_list"
                             android:visibility="gone"
@@ -654,6 +729,17 @@
                     </FrameLayout>
                 </FrameLayout>
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/player_loading_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/colorPrimary"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

@@ -1,25 +1,35 @@
 package com.flopster101.siliconplayer.ui.xml.player
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
+import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
+import androidx.core.widget.TextViewCompat
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.RepeatMode
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
 import com.flopster101.siliconplayer.formatTime
+import com.flopster101.siliconplayer.ui.visualization.artworkNeedsBlurFill
+import com.flopster101.siliconplayer.ui.visualization.computeBlurThumbArgb
 import com.flopster101.siliconplayer.ui.xml.common.RadialGradientDrawable
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.shape.CornerFamily
+import com.google.android.material.shape.ShapeAppearanceModel
 import kotlin.math.roundToInt
 
 class PlayerViewController(
@@ -73,6 +83,8 @@ class PlayerViewController(
         val isLoopPointRepeat: Boolean = false,
         val isPlaying: Boolean = false,
         val isLoading: Boolean = false,
+        val loadingStatusText: String = "Loading track...",
+        val showMetadataLoading: Boolean = false,
         val seekInProgress: Boolean = false,
         val canPlayPause: Boolean = false,
         val canPrevious: Boolean = false,
@@ -83,6 +95,7 @@ class PlayerViewController(
         val canOpenPlaylistSelector: Boolean = false,
         val canOpenSubtunes: Boolean = false,
         val canOpenDecoderSettings: Boolean = false,
+        val canOpenAudioExport: Boolean = true,
         val artwork: Bitmap? = null,
         val placeholderIconRes: Int = R.drawable.ic_placeholder_music_note,
         val visualizerActive: Boolean = false,
@@ -110,6 +123,14 @@ class PlayerViewController(
     private val primaryColor = MaterialColors.getColor(
         binding.root,
         androidx.appcompat.R.attr.colorPrimary
+    )
+    private val backgroundColor = MaterialColors.getColor(
+        binding.root,
+        android.R.attr.colorBackground
+    )
+    private val surfaceColor = MaterialColors.getColor(
+        binding.root,
+        com.google.android.material.R.attr.colorSurface
     )
     private val onSurfaceColor = MaterialColors.getColor(
         binding.root,
@@ -151,16 +172,38 @@ class PlayerViewController(
     private var lastTypographyWidth = -1
     private var lastTypographyHeight = -1
     private var titleTypefaceApplied = false
+    private var playPauseCornerAnimator: ValueAnimator? = null
+    private var playPauseCornerTargetDp = -1f
+    private var playPausePressed = false
+    private var prevPressed = false
+    private var nextPressed = false
+    private var prevCornerAnimator: ValueAnimator? = null
+    private var nextCornerAnimator: ValueAnimator? = null
+    private var blurSourceBitmap: Bitmap? = null
+    private var blurThumbBitmap: Bitmap? = null
+    private var lastFlashedSubtuneKey: String? = null
+    private var subtuneFlashAnimator: ValueAnimator? = null
 
     val visualizerSurfaceSlot: FrameLayout
         get() = binding.playerVisualizerSurfaceSlot
 
     init {
+        binding.playerRoot.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                backgroundColor,
+                ColorUtils.blendARGB(backgroundColor, surfaceColor, 0.95f)
+            )
+        )
         binding.playerTitle.setTextColor(onSurfaceColor)
         binding.playerTitle.setTypeface(SiliconTypeface.resolve(700, "headline-small", 700))
         titleTypefaceApplied = true
         binding.playerRoot.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            applyPortraitTypography()
+            applyResponsiveLayout()
+        }
+        binding.playerArtworkCard.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateArtworkBlurFill(currentState.artwork)
+            updatePlaceholderSizing()
         }
         binding.playerTitleCluster.setOnClickListener {
             val state = currentState
@@ -197,6 +240,26 @@ class PlayerViewController(
         }
         wireVisualizerSwitcher()
 
+        attachCornerMorphOnPress(binding.playerBtnPrev) { pressed ->
+            prevPressed = pressed
+            animateButtonCorners(
+                view = binding.playerBtnPrev,
+                targetDp = if (pressed) 16f else 28f,
+                current = prevCornerAnimator
+            ).also { prevCornerAnimator = it }
+        }
+        attachCornerMorphOnPress(binding.playerBtnNext) { pressed ->
+            nextPressed = pressed
+            animateButtonCorners(
+                view = binding.playerBtnNext,
+                targetDp = if (pressed) 16f else 28f,
+                current = nextCornerAnimator
+            ).also { nextCornerAnimator = it }
+        }
+        attachCornerMorphOnPress(binding.playerBtnPlayPause) { pressed ->
+            playPausePressed = pressed
+            updatePlayPauseCornerRadius(currentState.isPlaying, animate = true)
+        }
         applyArtworkBackground()
         wireSeekSlider()
         attachCollapseDrag()
@@ -204,7 +267,11 @@ class PlayerViewController(
 
     fun render(state: UiState) {
         currentState = state
-        applyPortraitTypography()
+        applyResponsiveLayout()
+
+        val showMetadataSkeleton = state.showMetadataLoading
+        binding.playerMetadataText.isVisible = !showMetadataSkeleton
+        binding.playerMetadataSkeleton.isVisible = showMetadataSkeleton
 
         binding.playerTitle.text = state.title
         binding.playerArtistAlbum.text = state.artistAlbum
@@ -225,17 +292,23 @@ class PlayerViewController(
         binding.playerSubtuneBadge.setTextColor(
             ColorUtils.setAlphaComponent(onSurfaceVariantColor, (0.72f * 255f).roundToInt())
         )
-        binding.playerTitleCluster.isClickable = state.subtuneTitleClickable && state.canOpenSubtunes
-        binding.playerTitleCluster.isFocusable = state.subtuneTitleClickable && state.canOpenSubtunes
-        val desiredClusterEndPad = if (badge != null) (6f * density).roundToInt() else 0
-        if (binding.playerTitleCluster.paddingRight != desiredClusterEndPad) {
+        val subtuneClickable = state.subtuneTitleClickable && state.canOpenSubtunes
+        binding.playerTitleCluster.isClickable = subtuneClickable
+        binding.playerTitleCluster.isFocusable = subtuneClickable
+        val desiredEndPad = if (badge != null) (6f * density).roundToInt() else 0
+        val desiredVertPad = if (badge != null) (3f * density).roundToInt() else 0
+        if (binding.playerTitleCluster.paddingRight != desiredEndPad ||
+            binding.playerTitleCluster.paddingTop != desiredVertPad ||
+            binding.playerTitleCluster.paddingBottom != desiredVertPad
+        ) {
             binding.playerTitleCluster.setPadding(
-                binding.playerTitleCluster.paddingLeft,
-                binding.playerTitleCluster.paddingTop,
-                desiredClusterEndPad,
-                binding.playerTitleCluster.paddingBottom
+                0,
+                desiredVertPad,
+                desiredEndPad,
+                desiredVertPad
             )
         }
+        updateSubtuneTitleFlash(state, subtuneClickable)
 
         configureSwipePreview(state)
         if (state.seekStepSeconds > 0) canvasTapToSeekSeconds = state.seekStepSeconds
@@ -266,15 +339,19 @@ class PlayerViewController(
 
         if (state.visualizerActive) {
             binding.playerArtworkImage.visibility = View.GONE
+            binding.playerArtworkBlurFill.visibility = View.GONE
             binding.playerArtworkPlaceholder.visibility = View.GONE
         } else if (state.artwork != null) {
             binding.playerArtworkImage.setImageBitmap(state.artwork)
             binding.playerArtworkImage.visibility = View.VISIBLE
+            updateArtworkBlurFill(state.artwork)
             binding.playerArtworkPlaceholder.visibility = View.GONE
         } else {
             binding.playerArtworkImage.visibility = View.GONE
+            binding.playerArtworkBlurFill.visibility = View.GONE
             binding.playerArtworkPlaceholderIcon.setImageResource(state.placeholderIconRes)
             binding.playerArtworkPlaceholder.visibility = View.VISIBLE
+            updatePlaceholderSizing()
         }
         binding.playerArtworkCard.radius = state.artworkCornerRadiusDp.coerceIn(0, 48) * density
 
@@ -282,7 +359,7 @@ class PlayerViewController(
         val playEnabled = state.canPlayPause && !controlsBusy
         binding.playerBtnPlayPause.isEnabled = playEnabled
         binding.playerBtnPlayPause.alpha = if (playEnabled) 1f else 0.38f
-        binding.playerBtnPlayPause.radius = if (state.isPlaying) 24f * density else 41f * density
+        updatePlayPauseCornerRadius(state.isPlaying, animate = true)
         binding.playerBtnPlayPause.contentDescription =
             if (state.isPlaying) "Pause" else "Play"
         binding.playerPlayLoading.visibility = if (state.isLoading) View.VISIBLE else View.GONE
@@ -290,6 +367,10 @@ class PlayerViewController(
         binding.playerBtnPlayPauseIcon.setImageResource(
             if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
         )
+        binding.playerLoadingStatus.isVisible = state.isLoading
+        if (state.isLoading) {
+            binding.playerLoadingStatus.text = state.loadingStatusText
+        }
 
         val prevIcon = if (state.useSubtuneTransport) {
             R.drawable.ic_keyboard_double_arrow_left
@@ -356,6 +437,10 @@ class PlayerViewController(
 
     fun release() {
         clearSeekFeedback()
+        playPauseCornerAnimator?.cancel()
+        prevCornerAnimator?.cancel()
+        nextCornerAnimator?.cancel()
+        subtuneFlashAnimator?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         binding.playerBtnFullscreen.animate().cancel()
     }
@@ -619,6 +704,15 @@ class PlayerViewController(
         val badge = binding.playerRepeatBadge
         badge.visibility = if (visible) View.VISIBLE else View.GONE
         if (!visible) return
+
+        val buttonSizeDp = 48f
+        val textSizeSp = (buttonSizeDp * 0.18f).coerceIn(8f, 10f)
+        val iconSizePx = ((textSizeSp + 2f) * density).roundToInt()
+        val hPad = ((buttonSizeDp * 0.08f).coerceIn(3f, 5f) * density).roundToInt()
+        val vPad = ((buttonSizeDp * 0.03f).coerceIn(1f, 2f) * density).roundToInt()
+        badge.translationX = buttonSizeDp * 0.22f * density
+        badge.translationY = buttonSizeDp * -0.20f * density
+        badge.setPadding(hPad, vPad, hPad, vPad)
         badge.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 999f * density
@@ -629,17 +723,27 @@ class PlayerViewController(
         binding.playerRepeatBadgeIcon.visibility =
             if (showIcon) View.VISIBLE else View.GONE
         if (showIcon) {
-            val pad = (3f * density).roundToInt()
-            badge.setPadding(pad, pad, pad, pad)
+            val lp = binding.playerRepeatBadgeIcon.layoutParams
+            if (lp.width != iconSizePx || lp.height != iconSizePx) {
+                lp.width = iconSizePx
+                lp.height = iconSizePx
+                binding.playerRepeatBadgeIcon.layoutParams = lp
+            }
         } else {
             binding.playerRepeatBadgeText.text = badgeText
-            val hPad = (4f * density).roundToInt()
-            val vPad = (1f * density).roundToInt()
-            badge.setPadding(hPad, vPad, hPad, vPad)
+            binding.playerRepeatBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+            TextViewCompat.setLineHeight(
+                binding.playerRepeatBadgeText,
+                TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    textSizeSp,
+                    binding.root.resources.displayMetrics
+                ).roundToInt()
+            )
         }
     }
 
-    private fun applyPortraitTypography() {
+    private fun applyResponsiveLayout() {
         val width = binding.playerRoot.width
         val height = binding.playerRoot.height
         if (width <= 0 || height <= 0) return
@@ -652,12 +756,13 @@ class PlayerViewController(
         val layoutScale: Float
         val titleBoost: Float
         val supportingBoost: Float
+
         if (landscape) {
             val widthScale = ((widthDp - 640f) / (1280f - 640f)).coerceIn(0f, 1f)
             val heightScale = ((heightDp - 320f) / (720f - 320f)).coerceIn(0f, 1f)
             layoutScale = (heightScale * 0.65f + widthScale * 0.35f).coerceIn(0f, 1f)
-            titleBoost = 2f + (4f - 2f) * layoutScale
-            supportingBoost = 1f + (2.2f - 1f) * layoutScale
+            titleBoost = 2f + 2f * layoutScale
+            supportingBoost = 1f + 1.2f * layoutScale
         } else {
             val widthScale = ((widthDp - 320f) / (840f - 320f)).coerceIn(0f, 1f)
             val heightScale = ((heightDp - 560f) / (1100f - 560f)).coerceIn(0f, 1f)
@@ -666,34 +771,246 @@ class PlayerViewController(
             supportingBoost = 0f
         }
 
-        fun lerp(start: Float, end: Float): Float = start + (end - start) * layoutScale
-        binding.playerTitle.setTextSizeSp(lerp(20f, 28f) + titleBoost)
-        binding.playerTitle.setLineHeightSp(lerp(25f, 34f) + titleBoost * 1.25f)
+        fun lerp(start: Float, end: Float, t: Float = layoutScale): Float =
+            start + (end - start) * t.coerceIn(0f, 1f)
+
+        if (landscape) {
+            val hPad = (lerp(10f, 16f) * density).roundToInt()
+            val vPad = (lerp(6f, 12f) * density).roundToInt()
+            binding.playerBodyContent.setPadding(hPad, vPad, hPad, vPad)
+            val artPad = (lerp(24f, 32f) * density).roundToInt()
+            binding.playerArtworkStage.setPadding(artPad, artPad, artPad, artPad)
+            setTopMargin(binding.playerSeekSlider, (lerp(12f, 16f) * density).roundToInt())
+            setTopMargin(binding.playerTransportDock, (lerp(16f, 20f) * density).roundToInt())
+        } else {
+            val hPad = (lerp(16f, 20f) * density).roundToInt()
+            val vPad = (lerp(8f, 12f) * density).roundToInt()
+            val availDp = (heightDp - 52f - lerp(8f, 12f) * 2f).coerceAtLeast(lerp(128f, 240f))
+            val contentScale = ((availDp - 300f) / (620f - 300f)).coerceIn(0f, 1f)
+            val sectionSpacingScale = (layoutScale * 0.55f + contentScale * 0.45f).coerceIn(0f, 1f)
+            val bottomSectionPad = (lerp(16f, 20f, sectionSpacingScale) * density).roundToInt()
+            binding.playerBodyContent.setPadding(hPad, vPad, hPad, vPad + bottomSectionPad)
+            val shortHeader = heightDp / widthDp < 1.9f || heightDp < 640f
+            val topBarH = ((if (shortHeader) 44f else 52f) * density).roundToInt()
+            val topInset = ((if (shortHeader) 10f else 14f) * density).roundToInt()
+            val sideInset = ((if (shortHeader) 7f else 9f) * density).roundToInt()
+            val topBarLp = binding.playerTopBar.layoutParams
+            topBarLp.height = topBarH
+            binding.playerTopBar.layoutParams = topBarLp
+            binding.playerTopBar.setPadding(sideInset, topInset, sideInset, 0)
+            setTopMargin(binding.playerSeekSlider, (12f * density).roundToInt())
+            setTopMargin(
+                binding.playerTransportDock,
+                (lerp(12f, 16f, sectionSpacingScale) * density).roundToInt()
+            )
+        }
+
+        val titleSizeSp = lerp(20f, 28f) + titleBoost
+        val titleLineHeightSp = lerp(25f, 34f) + titleBoost * 1.25f
+        binding.playerTitle.setTextSizeSp(titleSizeSp)
+        binding.playerTitle.setLineHeightSp(titleLineHeightSp)
+        binding.playerTitleRow.minimumHeight = (TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            titleLineHeightSp,
+            binding.root.resources.displayMetrics
+        ) + 6f * density).roundToInt()
         binding.playerArtistAlbum.setTextSize(
-            android.util.TypedValue.COMPLEX_UNIT_SP,
+            TypedValue.COMPLEX_UNIT_SP,
             lerp(12.5f, 15f) + supportingBoost
         )
         binding.playerFilenameLine.setTextSize(
-            android.util.TypedValue.COMPLEX_UNIT_SP,
+            TypedValue.COMPLEX_UNIT_SP,
             lerp(11f, 14f) + supportingBoost
         )
         binding.playerTechSummary.setTextSize(
-            android.util.TypedValue.COMPLEX_UNIT_SP,
+            TypedValue.COMPLEX_UNIT_SP,
             lerp(10.5f, 13f) + supportingBoost
         )
+        setTopMargin(binding.playerArtistAlbum, (lerp(2f, 5f) * density).roundToInt())
+        setTopMargin(binding.playerFilenameLine, (lerp(2f, 4f) * density).roundToInt())
+        setTopMargin(binding.playerTechSummary, (lerp(2f, 4f) * density).roundToInt())
         if (!titleTypefaceApplied) {
             binding.playerTitle.setTypeface(SiliconTypeface.resolve(700, "headline-small", 700))
             titleTypefaceApplied = true
         }
     }
 
+    private fun setTopMargin(view: View, topPx: Int) {
+        val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        if (lp.topMargin != topPx) {
+            lp.topMargin = topPx
+            view.layoutParams = lp
+        }
+    }
+
     private fun applyArtworkBackground() {
         val centerColor = ColorUtils.setAlphaComponent(primaryColor, (0.28f * 255f).roundToInt())
+        val discColor = ColorUtils.setAlphaComponent(primaryColor, (0.14f * 255f).roundToInt())
         binding.playerArtworkBackground.background =
             RadialGradientDrawable(centerColor, surfaceVariantColor)
-        binding.playerArtworkPlaceholder.setCardBackgroundColor(
-            ColorUtils.setAlphaComponent(primaryColor, (0.14f * 255f).roundToInt())
+        binding.playerArtworkPlaceholder.setCardBackgroundColor(discColor)
+        binding.playerArtworkSwipePrevBg.background =
+            RadialGradientDrawable(centerColor, surfaceVariantColor)
+        binding.playerArtworkSwipeNextBg.background =
+            RadialGradientDrawable(centerColor, surfaceVariantColor)
+        binding.playerArtworkSwipePrevPlaceholder.setCardBackgroundColor(discColor)
+        binding.playerArtworkSwipeNextPlaceholder.setCardBackgroundColor(discColor)
+    }
+
+    private fun updateArtworkBlurFill(artwork: Bitmap?) {
+        val blurView = binding.playerArtworkBlurFill
+        if (artwork == null || artwork.isRecycled) {
+            blurView.visibility = View.GONE
+            return
+        }
+        val cw = binding.playerArtworkCard.width.toFloat()
+        val ch = binding.playerArtworkCard.height.toFloat()
+        if (cw <= 0f || ch <= 0f || !artworkNeedsBlurFill(artwork.width, artwork.height, cw, ch)) {
+            blurView.visibility = View.GONE
+            return
+        }
+        if (blurSourceBitmap !== artwork || blurThumbBitmap == null) {
+            blurSourceBitmap = artwork
+            blurThumbBitmap = runCatching {
+                val srcW = artwork.width
+                val srcH = artwork.height
+                val pixels = IntArray(srcW * srcH)
+                val sw = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                    artwork.config == Bitmap.Config.HARDWARE
+                ) {
+                    artwork.copy(Bitmap.Config.ARGB_8888, false)
+                } else artwork
+                sw.getPixels(pixels, 0, srcW, 0, 0, srcW, srcH)
+                if (sw !== artwork) sw.recycle()
+                val thumb = computeBlurThumbArgb(pixels, srcW, srcH) ?: return@runCatching null
+                Bitmap.createBitmap(
+                    thumb.argb,
+                    0,
+                    thumb.width,
+                    thumb.width,
+                    thumb.height,
+                    Bitmap.Config.ARGB_8888
+                )
+            }.getOrNull()
+        }
+        val thumb = blurThumbBitmap
+        if (thumb != null) {
+            blurView.setImageBitmap(thumb)
+            blurView.visibility = View.VISIBLE
+        } else {
+            blurView.visibility = View.GONE
+        }
+    }
+
+    private fun updatePlaceholderSizing() {
+        val minDimPx = minOf(binding.playerArtworkCard.width, binding.playerArtworkCard.height)
+        if (minDimPx <= 0) return
+        val radiusPx = minOf(60f * density, minDimPx * 0.35f)
+        val diameterPx = (radiusPx * 2f).roundToInt()
+        val iconSizePx = minOf(64f * density, radiusPx * (64f / 60f)).roundToInt()
+        listOf(
+            binding.playerArtworkPlaceholder to binding.playerArtworkPlaceholderIcon,
+            binding.playerArtworkSwipePrevPlaceholder to binding.playerArtworkSwipePrevPlaceholderIcon,
+            binding.playerArtworkSwipeNextPlaceholder to binding.playerArtworkSwipeNextPlaceholderIcon
+        ).forEach { (disc, icon) ->
+            val dlp = disc.layoutParams
+            if (dlp.width != diameterPx || dlp.height != diameterPx) {
+                dlp.width = diameterPx
+                dlp.height = diameterPx
+                disc.layoutParams = dlp
+                disc.radius = radiusPx
+            }
+            val ilp = icon.layoutParams
+            if (ilp.width != iconSizePx || ilp.height != iconSizePx) {
+                ilp.width = iconSizePx
+                ilp.height = iconSizePx
+                icon.layoutParams = ilp
+            }
+        }
+    }
+
+    private fun updatePlayPauseCornerRadius(isPlaying: Boolean, animate: Boolean) {
+        val targetDp = when {
+            playPausePressed -> 18f
+            isPlaying -> 24f
+            else -> 41f
+        }
+        if (targetDp == playPauseCornerTargetDp) return
+        val startPx = binding.playerBtnPlayPause.radius
+        val endPx = targetDp * density
+        playPauseCornerTargetDp = targetDp
+        playPauseCornerAnimator?.cancel()
+        if (!animate || !binding.playerBtnPlayPause.isAttachedToWindow) {
+            binding.playerBtnPlayPause.radius = endPx
+            return
+        }
+        playPauseCornerAnimator = ValueAnimator.ofFloat(startPx, endPx).apply {
+            duration = 160L
+            interpolator = FastOutSlowInInterpolator()
+            addUpdateListener { binding.playerBtnPlayPause.radius = it.animatedValue as Float }
+            start()
+        }
+    }
+
+    private fun animateButtonCorners(
+        view: com.google.android.material.button.MaterialButton,
+        targetDp: Float,
+        current: ValueAnimator?
+    ): ValueAnimator {
+        current?.cancel()
+        val startPx = view.shapeAppearanceModel.topLeftCornerSize.getCornerSize(
+            android.graphics.RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
         )
+        val endPx = targetDp * density
+        return ValueAnimator.ofFloat(startPx, endPx).apply {
+            duration = 140L
+            interpolator = FastOutSlowInInterpolator()
+            addUpdateListener {
+                val r = it.animatedValue as Float
+                view.shapeAppearanceModel = ShapeAppearanceModel.builder()
+                    .setAllCorners(CornerFamily.ROUNDED, r)
+                    .build()
+            }
+            start()
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachCornerMorphOnPress(view: View, onPressed: (Boolean) -> Unit) {
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> onPressed(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onPressed(false)
+            }
+            false
+        }
+    }
+
+    private fun updateSubtuneTitleFlash(state: UiState, clickable: Boolean) {
+        if (!clickable) {
+            lastFlashedSubtuneKey = null
+            subtuneFlashAnimator?.cancel()
+            binding.playerTitleCluster.background = null
+            return
+        }
+        val key = state.filenameLine ?: state.swipeTrackKey ?: state.title
+        if (key == lastFlashedSubtuneKey) return
+        lastFlashedSubtuneKey = key
+        subtuneFlashAnimator?.cancel()
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 16f * density
+            setColor(ColorUtils.setAlphaComponent(primaryColor, 0))
+        }
+        binding.playerTitleCluster.background = bg
+        subtuneFlashAnimator = ValueAnimator.ofFloat(0f, 0.18f, 0f, 0f, 0.18f, 0f).apply {
+            duration = 1380L
+            addUpdateListener {
+                val alpha = ((it.animatedValue as Float) * 255f).roundToInt()
+                bg.setColor(ColorUtils.setAlphaComponent(primaryColor, alpha))
+            }
+            start()
+        }
     }
 
     private fun wireSeekSlider() {
@@ -914,25 +1231,24 @@ class PlayerViewController(
         prevCard.isVisible = state.canSwipePrevious
         nextCard.isVisible = state.canSwipeNext
         if (state.canSwipePrevious) {
-            val artwork = state.swipePrevArtwork
-            if (artwork != null) {
-                prevImage.setImageBitmap(artwork)
-                prevImage.imageTintList = null
-            } else {
-                prevImage.setImageResource(state.placeholderIconRes)
-                prevImage.imageTintList = android.content.res.ColorStateList.valueOf(primaryColor)
-            }
+            bindSwipePreviewSlot(
+                artwork = state.swipePrevArtwork,
+                placeholderIconRes = state.placeholderIconRes,
+                imageView = prevImage,
+                placeholderView = binding.playerArtworkSwipePrevPlaceholder,
+                placeholderIconView = binding.playerArtworkSwipePrevPlaceholderIcon
+            )
         }
         if (state.canSwipeNext) {
-            val artwork = state.swipeNextArtwork
-            if (artwork != null) {
-                nextImage.setImageBitmap(artwork)
-                nextImage.imageTintList = null
-            } else {
-                nextImage.setImageResource(state.placeholderIconRes)
-                nextImage.imageTintList = android.content.res.ColorStateList.valueOf(primaryColor)
-            }
+            bindSwipePreviewSlot(
+                artwork = state.swipeNextArtwork,
+                placeholderIconRes = state.placeholderIconRes,
+                imageView = nextImage,
+                placeholderView = binding.playerArtworkSwipeNextPlaceholder,
+                placeholderIconView = binding.playerArtworkSwipeNextPlaceholderIcon
+            )
         }
+        updatePlaceholderSizing()
         val cardWidth = binding.playerArtworkCard.width.takeIf { it > 0 }
             ?: binding.playerArtworkCard.layoutParams?.width ?: 0
         if (cardWidth > 0) {
@@ -943,36 +1259,55 @@ class PlayerViewController(
         }
     }
 
+    private fun bindSwipePreviewSlot(
+        artwork: Bitmap?,
+        placeholderIconRes: Int,
+        imageView: ImageView,
+        placeholderView: View,
+        placeholderIconView: ImageView
+    ) {
+        if (artwork != null) {
+            imageView.setImageBitmap(artwork)
+            imageView.visibility = View.VISIBLE
+            placeholderView.visibility = View.GONE
+        } else {
+            imageView.visibility = View.GONE
+            placeholderIconView.setImageResource(placeholderIconRes)
+            placeholderView.visibility = View.VISIBLE
+        }
+    }
+
     private fun showOverflowMenu(anchor: View) {
         val state = currentState
-        SiliconPopupMenu.show(
-            anchor,
-            listOf(
-                SiliconPopupMenu.Entry.Action("Add to playlist...", iconRes = R.drawable.ic_playlist_add) {
-                    callbacks.onAddToPlaylist()
-                },
-                SiliconPopupMenu.Entry.Divider,
-                SiliconPopupMenu.Entry.Action("Audio effects", iconRes = R.drawable.ic_tune) {
-                    callbacks.onAudioEffects()
-                },
-                SiliconPopupMenu.Entry.Action("Channel controls", iconRes = R.drawable.ic_airwave) {
-                    callbacks.onChannelControls()
-                },
-                SiliconPopupMenu.Entry.Divider,
-                SiliconPopupMenu.Entry.Action("Visualizations", iconRes = R.drawable.ic_graphic_eq) {
-                    callbacks.onVisualizations()
-                },
-                SiliconPopupMenu.Entry.Action("Track and decoder info", iconRes = R.drawable.ic_info) {
-                    callbacks.onTrackInfo()
-                },
-                SiliconPopupMenu.Entry.Action(
-                    label = "Decoder settings",
-                    iconRes = R.drawable.ic_settings_applications,
-                    enabled = state.canOpenDecoderSettings
-                ) {
-                    callbacks.onDecoderSettings()
-                },
-                SiliconPopupMenu.Entry.Divider,
+        val entries = mutableListOf<SiliconPopupMenu.Entry>(
+            SiliconPopupMenu.Entry.Action("Add to playlist...", iconRes = R.drawable.ic_playlist_add) {
+                callbacks.onAddToPlaylist()
+            },
+            SiliconPopupMenu.Entry.Divider,
+            SiliconPopupMenu.Entry.Action("Audio effects", iconRes = R.drawable.ic_tune) {
+                callbacks.onAudioEffects()
+            },
+            SiliconPopupMenu.Entry.Action("Channel controls", iconRes = R.drawable.ic_airwave) {
+                callbacks.onChannelControls()
+            },
+            SiliconPopupMenu.Entry.Divider,
+            SiliconPopupMenu.Entry.Action("Visualizations", iconRes = R.drawable.ic_graphic_eq) {
+                callbacks.onVisualizations()
+            },
+            SiliconPopupMenu.Entry.Action("Track and decoder info", iconRes = R.drawable.ic_info) {
+                callbacks.onTrackInfo()
+            },
+            SiliconPopupMenu.Entry.Action(
+                label = "Decoder settings",
+                iconRes = R.drawable.ic_settings_applications,
+                enabled = state.canOpenDecoderSettings
+            ) {
+                callbacks.onDecoderSettings()
+            }
+        )
+        if (state.canOpenAudioExport) {
+            entries.add(SiliconPopupMenu.Entry.Divider)
+            entries.add(
                 SiliconPopupMenu.Entry.Action(
                     label = "More",
                     iconRes = R.drawable.ic_more_horiz,
@@ -981,7 +1316,8 @@ class PlayerViewController(
                     showOverflowMoreSubmenu(anchor)
                 }
             )
-        )
+        }
+        SiliconPopupMenu.show(anchor, entries)
     }
 
     private fun showOverflowMoreSubmenu(anchor: View) {
