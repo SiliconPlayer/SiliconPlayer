@@ -17,9 +17,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
+import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.RepeatMode
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.databinding.ViewFullscreenVisualizationBinding
+import com.flopster101.siliconplayer.ui.xml.dialogs.VisualizationPickerXmlDialogs
 import com.google.android.material.slider.Slider
 import java.util.Locale
 import kotlin.math.abs
@@ -236,9 +238,12 @@ class FullscreenVisualizationXmlController(
         binding.tvArtistAlbum.text = state.displayArtistAlbum
         binding.tvArtistAlbum.isVisible = state.displayArtistAlbum.isNotBlank()
         binding.tvVisModeLabel.text = state.visualizationMode.label
+        binding.ivVisModeIcon.setImageResource(
+            VisualizationPickerXmlDialogs.modeIconRes(state.visualizationMode)
+        )
 
         binding.btnPlayPause.setIconResource(
-            if (state.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
         )
         binding.btnPrevious.isEnabled = state.canPrevious || state.hasSubtuneBefore
         binding.btnNext.isEnabled = state.canNext || state.hasSubtuneAfter

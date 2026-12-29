@@ -25,17 +25,27 @@ object VisualizationPickerXmlDialogs {
         val iconRes: Int
     )
 
+    internal fun modeIconRes(mode: VisualizationMode): Int = when (mode) {
+        VisualizationMode.Off -> R.drawable.ic_visibility_off
+        VisualizationMode.Bars -> R.drawable.ic_graphic_eq
+        VisualizationMode.Oscilloscope -> R.drawable.ic_monitor_heart
+        VisualizationMode.VuMeters -> R.drawable.ic_equalizer
+        VisualizationMode.ChannelScope -> R.drawable.ic_monitor_heart
+        VisualizationMode.ProjectM -> R.drawable.ic_auto_awesome
+        VisualizationMode.Starfield -> R.drawable.ic_star_filled
+    }
+
     private val universalModes = listOf(
-        ModeCardSpec(VisualizationMode.Off, "Off", R.drawable.ic_visibility_off),
-        ModeCardSpec(VisualizationMode.Bars, "Bars", R.drawable.ic_graphic_eq),
-        ModeCardSpec(VisualizationMode.Oscilloscope, "Oscilloscope", R.drawable.ic_monitor_heart),
-        ModeCardSpec(VisualizationMode.VuMeters, "VU meters", R.drawable.ic_equalizer)
+        ModeCardSpec(VisualizationMode.Off, "Off", modeIconRes(VisualizationMode.Off)),
+        ModeCardSpec(VisualizationMode.Bars, "Bars", modeIconRes(VisualizationMode.Bars)),
+        ModeCardSpec(VisualizationMode.Oscilloscope, "Oscilloscope", modeIconRes(VisualizationMode.Oscilloscope)),
+        ModeCardSpec(VisualizationMode.VuMeters, "VU meters", modeIconRes(VisualizationMode.VuMeters))
     )
 
     private val advancedModes = listOf(
-        ModeCardSpec(VisualizationMode.ChannelScope, "Channel scope", R.drawable.ic_monitor_heart),
-        ModeCardSpec(VisualizationMode.ProjectM, "projectM", R.drawable.ic_auto_awesome),
-        ModeCardSpec(VisualizationMode.Starfield, "Starfield", R.drawable.ic_star_filled)
+        ModeCardSpec(VisualizationMode.ChannelScope, "Channel scope", modeIconRes(VisualizationMode.ChannelScope)),
+        ModeCardSpec(VisualizationMode.ProjectM, "projectM", modeIconRes(VisualizationMode.ProjectM)),
+        ModeCardSpec(VisualizationMode.Starfield, "Starfield", modeIconRes(VisualizationMode.Starfield))
     )
 
     fun showModePicker(

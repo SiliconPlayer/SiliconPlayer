@@ -100,8 +100,13 @@
         android:layout_gravity="top|end"
         android:layout_margin="12dp"
         android:contentDescription="Exit fullscreen"
+        android:insetLeft="0dp"
         android:insetTop="0dp"
+        android:insetRight="0dp"
         android:insetBottom="0dp"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:stateListAnimator="@null"
         app:backgroundTint="#73000000"
         app:cornerRadius="20dp"
         app:icon="@drawable/ic_close"
@@ -144,10 +149,14 @@
                     android:layout_width="36dp"
                     android:layout_height="36dp"
                     android:contentDescription="Previous visualization"
+                    android:insetLeft="0dp"
                     android:insetTop="0dp"
+                    android:insetRight="0dp"
                     android:insetBottom="0dp"
-                    app:icon="@android:drawable/ic_media_previous"
-                    app:iconSize="20dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    app:icon="@drawable/ic_keyboard_arrow_left"
+                    app:iconSize="22dp"
                     app:iconTint="@android:color/white" />
 
                 <LinearLayout
@@ -159,7 +168,7 @@
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="6dp"
                     android:paddingVertical="8dp">
 
                     <ImageView
@@ -167,7 +176,7 @@
                         android:layout_width="18dp"
                         android:layout_height="18dp"
                         android:contentDescription="@null"
-                        android:src="@drawable/ic_airwave"
+                        android:src="@drawable/ic_graphic_eq"
                         app:tint="@android:color/white" />
 
                     <TextView
@@ -186,10 +195,14 @@
                     android:layout_width="36dp"
                     android:layout_height="36dp"
                     android:contentDescription="Next visualization"
+                    android:insetLeft="0dp"
                     android:insetTop="0dp"
+                    android:insetRight="0dp"
                     android:insetBottom="0dp"
-                    app:icon="@android:drawable/ic_media_next"
-                    app:iconSize="20dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    app:icon="@drawable/ic_keyboard_arrow_right"
+                    app:iconSize="22dp"
                     app:iconTint="@android:color/white" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
