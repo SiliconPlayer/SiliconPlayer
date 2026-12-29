@@ -4274,105 +4274,32 @@ class MainXmlShellHost(
     }
 
     private fun showAudioOutputDetailsDialog() {
-        val file = activeTrackPath?.let(::File)
-        val sourceId = activeTrackSourceId ?: activeTrackPath
-        val fileName = when {
-            sourceId != null && (sourceId.startsWith("smb://", ignoreCase = true) ||
-                sourceId.startsWith("http://", ignoreCase = true) ||
-                sourceId.startsWith("https://", ignoreCase = true)) -> {
-                val leaf = sourceId.substringAfterLast('/').trim()
-                decodePercentEncodedForDisplay(leaf) ?: leaf
-            }
-            file != null -> {
-                val stripped = stripRemoteCacheHashPrefix(file.name)
-                decodePercentEncodedForDisplay(stripped) ?: stripped
-            }
-            else -> "Unknown audio"
-        }
-        val sourceParts = buildList {
-            if (activeTrackSampleRateHz > 0) add(formatSampleRateForDetails(activeTrackSampleRateHz))
-            if (activeTrackChannelCount > 0) add("${activeTrackChannelCount} ch")
-            val depth = activeTrackBitDepthLabel.trim()
-            if (depth.isNotBlank() && !depth.equals("Unknown", ignoreCase = true)) add(depth)
-            val bitrate = runCatching { NativeBridge.getTrackBitrate() }.getOrDefault(0L)
-            if (bitrate > 0L) {
-                val isVbr = runCatching { NativeBridge.isTrackVBR() }.getOrDefault(false)
-                add(formatBitrate(bitrate, isVbr))
-            }
-            if (sourceId != null && (sourceId.startsWith("smb://", ignoreCase = true) ||
-                    sourceId.startsWith("http://", ignoreCase = true) ||
-                    sourceId.startsWith("https://", ignoreCase = true))) {
-                add(if (sourceId.startsWith("smb://", ignoreCase = true)) "SMB share" else "HTTP stream")
-            }
-        }
-        val decoderRate = runCatching { NativeBridge.getDecoderRenderSampleRateHz() }.getOrDefault(0)
-        val outputRate = runCatching { NativeBridge.getOutputStreamSampleRateHz() }.getOrDefault(0)
-        val decoderName = activeTrackDecoder?.takeIf { it.isNotBlank() } ?: "Unknown"
-        val nodes = mutableListOf<AudioOutputDetailsXmlDialog.SignalNode>()
-        nodes.add(
-            AudioOutputDetailsXmlDialog.SignalNode(
-                role = "Source",
-                title = fileName,
-                detail = sourceParts.joinToString(" • ")
-            )
-        )
-        nodes.add(
-            AudioOutputDetailsXmlDialog.SignalNode(
-                role = "Decoder",
-                title = decoderName,
-                detail = if (decoderRate > 0) "Rendering at ${formatSampleRateForDetails(decoderRate)}" else ""
-            )
-        )
-        if (decoderRate > 0 && outputRate > 0 && decoderRate != outputRate) {
-            nodes.add(
-                AudioOutputDetailsXmlDialog.SignalNode(
-                    role = "Resampler",
-                    title = "Resampling",
-                    detail = "${formatSampleRateForDetails(decoderRate)} -> ${formatSampleRateForDetails(outputRate)}"
-                )
-            )
-        }
-        val activeEffects = runCatching {
-            com.flopster101.siliconplayer.audio.EffectChain.fromJson(NativeBridge.getEffectChain())
-                .nodes.count { it.enabled }
-        }.getOrDefault(0)
-        if (activeEffects > 0) {
-            nodes.add(
-                AudioOutputDetailsXmlDialog.SignalNode(
-                    role = "Effects",
-                    title = if (activeEffects == 1) "1 active effect" else "$activeEffects active effects",
-                    detail = ""
-                )
-            )
-        }
         val routeName = if (currentAudioRoute.type == AudioOutputRouteType.Usb) {
             runCatching { AndroidAudioRouteManager(activity).formatUsbAudioName(currentAudioRoute.name) }
                 .getOrDefault(currentAudioRoute.name)
         } else currentAudioRoute.name
-        val backendLabel = runCatching { NativeBridge.getAudioBackendLabel() }.getOrDefault("")
-        val outputParts = buildList {
-            if (backendLabel.isNotBlank() && backendLabel != "(inactive)" && backendLabel != "Unknown") {
-                add(backendLabel)
-            }
-            if (outputRate > 0) add(formatSampleRateForDetails(outputRate))
-            val channels = if (activeTrackChannelCount > 0) activeTrackChannelCount else 2
-            add("$channels ch")
-        }
-        nodes.add(
-            AudioOutputDetailsXmlDialog.SignalNode(
-                role = "Output",
-                title = routeName,
-                detail = outputParts.joinToString(" • ")
+        val routeInfo = currentAudioRoute.copy(name = routeName)
+        val prefs = audioPrefs()
+        AudioOutputDetailsXmlDialog.show(
+            context = activity,
+            params = AudioOutputDetailsXmlDialog.Params(
+                routeInfo = routeInfo,
+                displayFile = activeTrackPath?.let(::File),
+                sourceId = activeTrackSourceId,
+                requestUrl = activeTrackSourceId,
+                decoderName = activeTrackDecoder,
+                trackSampleRateHz = activeTrackSampleRateHz,
+                channelCount = activeTrackChannelCount,
+                bitDepthLabel = activeTrackBitDepthLabel,
+                isPlaying = lastKnownPlaying,
+                playbackCapabilitiesFlags = activeTrackPlaybackCapabilities,
+                bitPerfectEnabled = prefs.getBoolean(AppPreferenceKeys.BIT_PERFECT_USB_AUDIO, false),
+                onBitPerfectToggled = { enabled ->
+                    prefs.edit().putBoolean(AppPreferenceKeys.BIT_PERFECT_USB_AUDIO, enabled).apply()
+                },
+                onRestartTrack = { restartCurrentTrack() }
             )
         )
-        val usbBitPerfect = if (currentAudioRoute.type == AudioOutputRouteType.Usb) {
-            val active = runCatching { NativeBridge.isBitPerfectActive() }.getOrDefault(false)
-            AudioOutputDetailsXmlDialog.UsbBitPerfectInfo(
-                deviceName = routeName,
-                statusSummary = if (active) "Bit-perfect output active" else "Bit-perfect output not active"
-            )
-        } else null
-        AudioOutputDetailsXmlDialog.show(activity, nodes, usbBitPerfect)
     }
 
     private fun enabledVisualizationModesFromPrefs(): Set<VisualizationMode> =

@@ -39,6 +39,7 @@ import kotlin.math.roundToInt
 internal class XmlDialogPalette(context: Context) {
     val density: Float = context.resources.displayMetrics.density
     val primary: Int = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, Color.BLACK)
+    val onPrimary: Int = matColor(context, com.google.android.material.R.attr.colorOnPrimary, Color.WHITE)
     val onSurface: Int = matColor(context, com.google.android.material.R.attr.colorOnSurface, Color.WHITE)
     val onSurfaceVariant: Int = matColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
     val primaryContainer: Int = matColor(context, com.google.android.material.R.attr.colorPrimaryContainer, Color.DKGRAY)
@@ -678,8 +679,9 @@ internal fun showFloatingConfirmDialog(
     title: String,
     message: String,
     confirmText: String,
-    dismissText: String = "Cancel",
+    dismissText: String? = "Cancel",
     destructive: Boolean = false,
+    onDismissClick: (() -> Unit)? = null,
     onConfirm: () -> Unit
 ): AlertDialog {
     val palette = XmlDialogPalette(context)
@@ -690,6 +692,7 @@ internal fun showFloatingConfirmDialog(
         confirmText = confirmText,
         confirmIsDestructive = destructive,
         dismissText = dismissText,
+        onDismissClick = onDismissClick,
         onConfirmClick = { dialog ->
             dialog.dismiss()
             onConfirm()
