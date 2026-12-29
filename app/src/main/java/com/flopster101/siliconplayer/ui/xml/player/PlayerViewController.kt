@@ -6,7 +6,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -21,7 +20,6 @@ import com.flopster101.siliconplayer.ui.xml.common.RadialGradientDrawable
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.slider.Slider
 import kotlin.math.roundToInt
 
 class PlayerViewController(
@@ -314,12 +312,15 @@ class PlayerViewController(
         if (!isScrubbing) {
             val maxSec = state.durationSeconds.coerceAtLeast(0.0).toFloat()
             val rangeEnd = if (maxSec > 0f) maxSec else 1f
-            if (binding.playerSeekSlider.valueTo != rangeEnd) {
-                binding.playerSeekSlider.valueTo = rangeEnd
-            }
+            binding.playerSeekSlider.valueTo = rangeEnd
             binding.playerSeekSlider.value = state.positionSeconds.toFloat().coerceIn(0f, rangeEnd)
             binding.playerSeekSlider.isEnabled = state.canSeek && state.durationSeconds > 0.0
-            updateTimeLabels(state.positionSeconds)
+            val elapsedForLabel = if (state.isLoopPointRepeat) {
+                state.positionSeconds.coerceAtLeast(0.0)
+            } else {
+                state.positionSeconds.coerceIn(0.0, state.durationSeconds.coerceAtLeast(0.0))
+            }
+            updateTimeLabels(elapsedForLabel)
         }
     }
 
@@ -678,74 +679,24 @@ class PlayerViewController(
         )
     }
 
-    private fun alignSliderTrackToContent(slider: Slider) {
-        // Material Slider insets its track by trackSidePadding (16dp min +
-        // half the track thickness delta + thumb overhang) inside the view.
-        // Bleed the view out by that inset so the track ends line up with the
-        // time labels, which sit on the root content padding.
-        val metrics = slider.resources.displayMetrics
-        val minSide = 16f * metrics.density
-        // Mirrors the slider's own resolved style dims.
-        val trackThickness = 12f * metrics.density // slider_track_height
-        val defaultTrack = 4f * metrics.density // mtrl_slider_track_height
-        val defaultThumbRadius = 10f * metrics.density // mtrl_slider_thumb_radius
-        val thumbWidth = 4f * metrics.density // m3_comp_slider_active_handle_width
-        val extra = Math.max(
-            0f,
-            Math.max(
-                (thumbWidth / 2f) - defaultThumbRadius,
-                (trackThickness - defaultTrack) / 2f
-            )
-        )
-        val trackSidePadding = minSide + extra
-        val lp = slider.layoutParams
-        if (lp is android.view.ViewGroup.MarginLayoutParams) {
-            // The parent already applies the content padding, so bleed the
-            // slider out by its own internal track inset only.
-            val margin = -trackSidePadding.toInt()
-            if (lp.leftMargin != margin || lp.rightMargin != margin) {
-                lp.leftMargin = margin
-                lp.rightMargin = margin
-                slider.layoutParams = lp
-                slider.requestLayout()
-            }
-        }
-    }
-
     private fun wireSeekSlider() {
-        alignSliderTrackToContent(binding.playerSeekSlider)
-        binding.playerSeekSlider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
-            override fun onStartTrackingTouch(slider: Slider) {
+        binding.playerSeekSlider.listener = object : ExpressiveSeekSliderView.Listener {
+            override fun onStartTrackingTouch(slider: ExpressiveSeekSliderView) {
                 isScrubbing = true
             }
 
-            override fun onStopTrackingTouch(slider: Slider) {
-                isScrubbing = false
-                val target = slider.value.toDouble()
-                scheduleSeekBusyLabel()
-                callbacks.onSeekToSeconds(target)
+            override fun onValueChanged(
+                slider: ExpressiveSeekSliderView,
+                value: Float,
+                fromUser: Boolean
+            ) {
+                if (fromUser) updateTimeLabels(value.toDouble())
             }
-        })
-        binding.playerSeekSlider.addOnChangeListener { _, value, fromUser ->
-            if (fromUser) updateTimeLabels(value.toDouble())
-        }
-        binding.playerSeekSlider.setOnKeyListener { _, keyCode, event ->
-            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-            val duration = currentState.durationSeconds.coerceAtLeast(0.0)
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    val target = (currentState.positionSeconds - 5.0).coerceAtLeast(0.0)
-                    scheduleSeekBusyLabel()
-                    callbacks.onSeekToSeconds(target)
-                    true
-                }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val target = (currentState.positionSeconds + 5.0).coerceAtMost(duration)
-                    scheduleSeekBusyLabel()
-                    callbacks.onSeekToSeconds(target)
-                    true
-                }
-                else -> false
+
+            override fun onStopTrackingTouch(slider: ExpressiveSeekSliderView) {
+                isScrubbing = false
+                scheduleSeekBusyLabel()
+                callbacks.onSeekToSeconds(slider.value.toDouble())
             }
         }
     }

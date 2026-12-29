@@ -465,17 +465,13 @@
             android:textColor="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
 
-    <!-- MD3 Seekbar & time labels -->
-    <com.google.android.material.slider.Slider
+    <com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
         android:id="@+id/player_seek_slider"
-        style="@style/Widget.SiliconPlayer.Slider"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="12dp"
         android:nextFocusDown="@id/player_btn_play_pause"
-        android:nextFocusUp="@id/player_btn_collapse"
-        android:valueFrom="0.0"
-        android:valueTo="1.0" />
+        android:nextFocusUp="@id/player_btn_collapse" />
 
     <LinearLayout
         android:layout_width="match_parent"
