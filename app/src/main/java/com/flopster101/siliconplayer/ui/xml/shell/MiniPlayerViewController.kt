@@ -9,6 +9,7 @@ import android.view.View
 import androidx.core.graphics.ColorUtils
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.ViewMiniPlayerBinding
+import com.flopster101.siliconplayer.ui.xml.common.PlayerAnimations
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.shape.CornerFamily
@@ -63,6 +64,20 @@ class MiniPlayerViewController(
     private val expandPreviewDistancePx =
         binding.root.resources.displayMetrics.heightPixels * 0.72f
     private val previewLiftPx = 28f * density
+    private var lastShowMetadataLoading: Boolean? = null
+    private var lastTitleTarget: String? = null
+    private var lastArtistTarget: String? = null
+    private var lastIsLoading: Boolean? = null
+    private var lastPlayPauseIconRes: Int? = null
+    private var lastPlayEnabled: Boolean? = null
+    private var lastArtworkVisual: Pair<Bitmap?, Int>? = null
+    private var lastRenderedArtwork: Bitmap? = null
+    private val metadataToken = PlayerAnimations.Token()
+    private val skeletonToken = PlayerAnimations.Token()
+    private val titleToken = PlayerAnimations.Token()
+    private val artistToken = PlayerAnimations.Token()
+    private val playPauseToken = PlayerAnimations.Token()
+    private val artworkToken = PlayerAnimations.Token()
 
     init {
         val surface = MaterialColors.getColor(binding.miniPlayerCard, com.google.android.material.R.attr.colorSurface)
@@ -93,7 +108,6 @@ class MiniPlayerViewController(
 
     fun render(state: UiState) {
         currentState = state
-        binding.miniPlayerRoot.visibility = if (state.visible) View.VISIBLE else View.GONE
         if (!state.visible) {
             previewAnimator?.cancel()
             previewAnimator = null
@@ -108,22 +122,60 @@ class MiniPlayerViewController(
             return
         }
 
-        binding.miniTitle.text = state.title
-        binding.miniArtist.text = state.artist
-        binding.miniMeta.text = state.metaLine
-        binding.miniMetadataText.visibility = if (state.showMetadataLoading) View.GONE else View.VISIBLE
-        binding.miniMetadataSkeleton.visibility = if (state.showMetadataLoading) View.VISIBLE else View.GONE
+        val animate = binding.miniPlayerRoot.isShown && binding.miniPlayerCard.isLaidOut
+        val loading = state.isLoading
+        val showSkeleton = state.showMetadataLoading
+        val skeletonChanged = lastShowMetadataLoading != null && lastShowMetadataLoading != showSkeleton
+        val titleChanged = lastTitleTarget != null && lastTitleTarget != state.title
+        val artistChanged = lastArtistTarget != null && lastArtistTarget != state.artist
 
-        if (state.artwork != null) {
-            binding.miniArtworkImage.setImageBitmap(state.artwork)
-            binding.miniArtworkImage.visibility = View.VISIBLE
-            binding.miniArtworkPlaceholder.visibility = View.GONE
-        } else {
-            binding.miniArtworkImage.visibility = View.GONE
-            binding.miniArtworkPlaceholder.setImageResource(state.placeholderIconRes)
-            binding.miniArtworkPlaceholder.visibility = View.VISIBLE
+        if (!animate || lastShowMetadataLoading == null) {
+            PlayerAnimations.animateFadeVisibility(binding.miniMetadataText, !showSkeleton, 180L, 120L, false, metadataToken)
+            PlayerAnimations.animateFadeVisibility(binding.miniMetadataSkeleton, showSkeleton, 180L, 120L, false, skeletonToken)
+        } else if (skeletonChanged) {
+            PlayerAnimations.animateFadeVisibility(
+                binding.miniMetadataText,
+                visible = !showSkeleton,
+                fadeInMs = 180L,
+                fadeOutMs = 120L,
+                animate = true,
+                token = metadataToken,
+                startDelayMs = if (!showSkeleton) 20L else 0L
+            )
+            PlayerAnimations.animateFadeVisibility(
+                binding.miniMetadataSkeleton,
+                visible = showSkeleton,
+                fadeInMs = 180L,
+                fadeOutMs = 120L,
+                animate = true,
+                token = skeletonToken,
+                startDelayMs = if (showSkeleton) 20L else 0L
+            )
         }
-        val density = binding.root.resources.displayMetrics.density
+
+        if (!animate || showSkeleton || skeletonChanged) {
+            PlayerAnimations.cancelTextSwap(binding.miniTitle, titleToken)
+            binding.miniTitle.text = state.title
+        } else if (titleChanged) {
+            PlayerAnimations.animateTextSwap(binding.miniTitle, state.title, 110L, 170L, 35L, titleToken)
+        } else if (lastTitleTarget == null) {
+            binding.miniTitle.text = state.title
+        }
+        if (!animate || showSkeleton || skeletonChanged) {
+            PlayerAnimations.cancelTextSwap(binding.miniArtist, artistToken)
+            binding.miniArtist.text = state.artist
+        } else if (artistChanged) {
+            PlayerAnimations.animateTextSwap(binding.miniArtist, state.artist, 100L, 170L, 25L, artistToken)
+        } else if (lastArtistTarget == null) {
+            binding.miniArtist.text = state.artist
+        }
+        binding.miniMeta.text = state.metaLine
+
+        lastShowMetadataLoading = showSkeleton
+        lastTitleTarget = state.title
+        lastArtistTarget = state.artist
+
+        renderArtwork(state, animate)
         val cornerRatio = state.artworkCornerRadiusDp.coerceIn(0, 48) / 48f
         val cornerRadiusPx = 23f * cornerRatio * density
         binding.miniArtworkContainer.radius = cornerRadiusPx
@@ -131,24 +183,104 @@ class MiniPlayerViewController(
             .setAllCorners(CornerFamily.ROUNDED, cornerRadiusPx)
             .build()
 
-        val loading = state.isLoading
-        binding.miniPlayLoading.visibility = if (loading) View.VISIBLE else View.GONE
-        binding.miniBtnPlayPause.visibility = if (loading) View.INVISIBLE else View.VISIBLE
-        binding.miniBtnPlayPause.setImageResource(
-            if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
-        )
+        val playEnabled = state.canPlayPause && !loading
+        val iconRes = if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
+        val isFirstPlayState = lastIsLoading == null || lastPlayPauseIconRes == null
+        val loadingChanged = lastIsLoading != null && lastIsLoading != loading
+        val iconChanged = lastPlayPauseIconRes != null && lastPlayPauseIconRes != iconRes
+        val enabledChanged = lastPlayEnabled != null && lastPlayEnabled != playEnabled
+        lastIsLoading = loading
+        lastPlayPauseIconRes = iconRes
+        lastPlayEnabled = playEnabled
+        val targetPlayAlpha = if (playEnabled) 1f else 0.38f
+        binding.miniBtnPlayPause.isEnabled = playEnabled
+        if (!animate || isFirstPlayState || loadingChanged || iconChanged) {
+            PlayerAnimations.animatePlayPauseSwap(
+                iconView = binding.miniBtnPlayPause,
+                spinner = binding.miniPlayLoading,
+                iconRes = iconRes,
+                isLoading = loading,
+                loadingChanged = loadingChanged,
+                animate = animate && !isFirstPlayState,
+                token = playPauseToken,
+                iconHiddenVisibility = View.INVISIBLE,
+                iconTargetAlpha = targetPlayAlpha
+            )
+        } else if (enabledChanged) {
+            binding.miniBtnPlayPause.alpha = targetPlayAlpha
+        }
         binding.miniBtnPlayPause.contentDescription = if (state.isPlaying) "Pause" else "Play"
         binding.miniBtnPrev.contentDescription = "Previous track"
         binding.miniBtnNext.contentDescription = "Next track"
         binding.miniBtnStop.contentDescription = "Stop"
-        val playEnabled = state.canPlayPause && !loading
-        binding.miniBtnPlayPause.isEnabled = playEnabled
-        binding.miniBtnPlayPause.alpha = if (playEnabled) 1f else 0.38f
         binding.miniBtnPrev.isEnabled = state.canPrevious
         binding.miniBtnPrev.alpha = if (state.canPrevious) 1f else 0.38f
         binding.miniBtnNext.isEnabled = state.canNext
         binding.miniBtnNext.alpha = if (state.canNext) 1f else 0.38f
         binding.miniProgressBar.progress = (state.progressFraction.coerceIn(0f, 1f) * 1000f).toInt()
+    }
+
+    private fun renderArtwork(state: UiState, animate: Boolean) {
+        val visual = state.artwork to state.placeholderIconRes
+        if (visual == lastArtworkVisual) return
+        val prevVisual = lastArtworkVisual
+        val prevArtwork = lastRenderedArtwork
+        lastArtworkVisual = visual
+
+        val imageView = binding.miniArtworkImage
+        val placeholder = binding.miniArtworkPlaceholder
+        val canCrossfade = animate && prevVisual != null
+        val token = artworkToken.next()
+        imageView.animate().cancel()
+        placeholder.animate().cancel()
+
+        val nextArtwork = state.artwork?.takeUnless { it.isRecycled }
+        if (nextArtwork != null) {
+            PlayerAnimations.crossfadeBitmap(
+                imageView = imageView,
+                prevBitmap = prevArtwork,
+                nextBitmap = nextArtwork,
+                animate = canCrossfade,
+                hadPreviousImage = prevVisual?.first != null
+            )
+            if (canCrossfade && placeholder.visibility == View.VISIBLE) {
+                placeholder.animate()
+                    .alpha(0f)
+                    .setDuration(PlayerAnimations.ARTWORK_CROSSFADE_MS)
+                    .withEndAction {
+                        if (!artworkToken.matches(token)) return@withEndAction
+                        placeholder.visibility = View.GONE
+                        placeholder.alpha = 1f
+                    }
+                    .start()
+            } else {
+                placeholder.visibility = View.GONE
+                placeholder.alpha = 1f
+            }
+            lastRenderedArtwork = nextArtwork
+        } else {
+            placeholder.setImageResource(state.placeholderIconRes)
+            if (canCrossfade && imageView.visibility == View.VISIBLE) {
+                imageView.animate()
+                    .alpha(0f)
+                    .setDuration(PlayerAnimations.ARTWORK_CROSSFADE_MS)
+                    .withEndAction {
+                        if (!artworkToken.matches(token)) return@withEndAction
+                        imageView.visibility = View.GONE
+                        imageView.alpha = 1f
+                    }
+                    .start()
+                placeholder.alpha = 0f
+                placeholder.visibility = View.VISIBLE
+                placeholder.animate().alpha(1f).setDuration(PlayerAnimations.ARTWORK_CROSSFADE_MS).start()
+            } else {
+                imageView.visibility = View.GONE
+                imageView.alpha = 1f
+                placeholder.alpha = 1f
+                placeholder.visibility = View.VISIBLE
+            }
+            lastRenderedArtwork = null
+        }
     }
 
     private fun applyPreviewProgress(progress: Float) {

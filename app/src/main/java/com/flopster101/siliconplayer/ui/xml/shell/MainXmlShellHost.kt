@@ -166,6 +166,7 @@ import com.flopster101.siliconplayer.parseEnabledVisualizationModes
 import com.flopster101.siliconplayer.selectableVisualizationModes
 import com.flopster101.siliconplayer.ui.screens.FullscreenTickerPrefs
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
+import com.flopster101.siliconplayer.ui.xml.common.PlayerAnimations
 import com.flopster101.siliconplayer.ui.xml.visualization.FullscreenVisualizationXmlController
 import com.flopster101.siliconplayer.ui.xml.visualization.VisualizerXmlRenderer
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
@@ -384,6 +385,8 @@ class MainXmlShellHost(
     @Volatile
     private var artworkGeneration: Int = 0
     private var lastPublishedMiniState: MiniPlayerViewController.UiState? = null
+    private val miniOverlayAnimToken = PlayerAnimations.Token()
+    private var miniOverlayTargetVisible = false
     private var lastPublishedPlayerState: PlayerViewController.UiState? = null
     private var lastPersistedResumeAtMs: Long = 0L
     private var lastPersistedResumeSource: String? = null
@@ -1087,8 +1090,7 @@ class MainXmlShellHost(
         } else if (!miniExpandCommitInProgress) {
             container.translationY = 0f
             container.isVisible = false
-            binding.miniPlayerOverlayContainer.isVisible = isPlayerSurfaceVisible
-            updateChildBottomInsets()
+            setMiniOverlayVisible(isPlayerSurfaceVisible, animated = false)
         }
     }
 
@@ -1100,10 +1102,70 @@ class MainXmlShellHost(
         miniExpandCommitInProgress = false
     }
 
+    private fun setMiniOverlayVisible(visible: Boolean, animated: Boolean) {
+        val container = binding.miniPlayerOverlayContainer
+        if (miniOverlayTargetVisible == visible && container.isVisible == visible) return
+        miniOverlayTargetVisible = visible
+        val token = miniOverlayAnimToken.next()
+        container.animate().cancel()
+        if (!animated) {
+            container.alpha = 1f
+            container.translationY = 0f
+            container.scaleX = 1f
+            container.scaleY = 1f
+            container.isVisible = visible
+            updateChildBottomInsets()
+            return
+        }
+        if (visible) {
+            val startEnter = {
+                if (miniOverlayAnimToken.matches(token)) {
+                    val shiftY = (container.height.takeIf { it > 0 } ?: (84f * activity.resources.displayMetrics.density).toInt()) / 2f
+                    container.translationY = shiftY
+                    container.scaleX = 0.96f
+                    container.scaleY = 0.96f
+                    container.alpha = 0f
+                    container.animate()
+                        .translationY(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .alpha(1f)
+                        .setDuration(320L)
+                        .setInterpolator(PlayerAnimations.LINEAR_OUT_SLOW_IN)
+                        .start()
+                    updateChildBottomInsets()
+                }
+            }
+            if (!container.isVisible || container.height == 0) {
+                container.alpha = 0f
+                container.isVisible = true
+                container.post(startEnter)
+            } else {
+                startEnter()
+            }
+        } else if (container.isVisible) {
+            val shiftY = (container.height.takeIf { it > 0 } ?: (84f * activity.resources.displayMetrics.density).toInt()) / 2f
+            container.animate()
+                .translationY(shiftY)
+                .alpha(0f)
+                .setDuration(230L)
+                .setInterpolator(PlayerAnimations.LINEAR_OUT_SLOW_IN)
+                .withEndAction {
+                    if (!miniOverlayAnimToken.matches(token)) return@withEndAction
+                    container.isVisible = false
+                    container.alpha = 1f
+                    container.translationY = 0f
+                    container.scaleX = 1f
+                    container.scaleY = 1f
+                    updateChildBottomInsets()
+                }
+                .start()
+        }
+    }
+
     fun renderMiniPlayer(state: MiniPlayerViewController.UiState) {
         miniPlayerController.render(state)
-        binding.miniPlayerOverlayContainer.isVisible = state.visible && !isPlayerExpanded
-        updateChildBottomInsets()
+        setMiniOverlayVisible(state.visible && !isPlayerExpanded, animated = true)
     }
 
     fun renderExpandedPlayer(state: PlayerViewController.UiState) {
@@ -1129,22 +1191,20 @@ class MainXmlShellHost(
         if (!animated) {
             container.isVisible = expanded
             container.translationY = 0f
-            binding.miniPlayerOverlayContainer.isVisible = !expanded && isPlayerSurfaceVisible
-            updateChildBottomInsets()
+            setMiniOverlayVisible(!expanded && isPlayerSurfaceVisible, animated = false)
             return
         }
         if (expanded) {
             container.isVisible = true
             container.translationY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
             container.animate().translationY(0f).setDuration(240L).start()
-            binding.miniPlayerOverlayContainer.isVisible = false
+            setMiniOverlayVisible(false, animated = false)
         } else {
             val targetY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
             container.animate().translationY(targetY).setDuration(200L).withEndAction {
                 container.isVisible = false
                 container.translationY = 0f
-                binding.miniPlayerOverlayContainer.isVisible = isPlayerSurfaceVisible
-                updateChildBottomInsets()
+                setMiniOverlayVisible(isPlayerSurfaceVisible, animated = true)
             }.start()
         }
     }
@@ -3973,6 +4033,7 @@ class MainXmlShellHost(
             (runCatching { (activity as? MainActivity)?.isSeekInProgress() }.getOrNull() == true)
 
         val canResume = canResumeStoppedTrack()
+        val showMetadataLoading = file != null && activeTrackLoading && rawTitle.isBlank()
         val miniState = MiniPlayerViewController.UiState(
             visible = isPlayerSurfaceVisible,
             title = resolveMiniPlayerTitle(rawTitle, file),
@@ -3980,7 +4041,7 @@ class MainXmlShellHost(
             metaLine = "$formatLabel • $posText / $durText",
             isPlaying = isPlaying,
             isLoading = activeTrackLoading,
-            showMetadataLoading = hasTrackLoaded && activeTrackLoading && rawTitle.isBlank(),
+            showMetadataLoading = showMetadataLoading,
             canPlayPause = hasTrackLoaded || canResume,
             canPrevious = transport.previousEnabled,
             canNext = transport.nextEnabled,
@@ -3993,7 +4054,7 @@ class MainXmlShellHost(
             lastPublishedMiniState = miniState
             renderMiniPlayer(miniState)
         } else if (isPlayerSurfaceVisible) {
-            binding.miniPlayerOverlayContainer.isVisible = !isPlayerExpanded
+            setMiniOverlayVisible(!isPlayerExpanded, animated = !isPlayerExpanded)
         }
         updateKeepScreenOnFlag()
         val swipePrevKey = swipeAdjacentFileKey(-1)
@@ -4030,7 +4091,7 @@ class MainXmlShellHost(
             isLoopPointRepeat = activeRepeatMode == RepeatMode.LoopPoint,
             isPlaying = isPlaying,
             isLoading = activeTrackLoading,
-            showMetadataLoading = hasTrackLoaded && activeTrackLoading && rawTitle.isBlank(),
+            showMetadataLoading = showMetadataLoading,
             seekInProgress = seekBusy,
             hasTrack = hasTrackLoaded && file != null,
             canPlayPause = hasTrackLoaded || canResume,
@@ -4325,14 +4386,12 @@ class MainXmlShellHost(
         refreshHomeFragment()
         (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
         pushPlaybackUiState(false)
-        binding.miniPlayerOverlayContainer.isVisible = isPlayerSurfaceVisible && !isPlayerExpanded
-        updateChildBottomInsets()
+        setMiniOverlayVisible(isPlayerSurfaceVisible && !isPlayerExpanded, animated = true)
     }
 
     private fun dismissMiniPlayerWhenPaused() {
         isPlayerSurfaceVisible = false
-        binding.miniPlayerOverlayContainer.isVisible = false
-        updateChildBottomInsets()
+        setMiniOverlayVisible(false, animated = true)
     }
 
     private var playlistMetadataRefreshJob: Job? = null

@@ -3,9 +3,7 @@ package com.flopster101.siliconplayer.ui.xml.player
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.TransitionDrawable
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
@@ -13,11 +11,9 @@ import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -34,6 +30,7 @@ import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
 import com.flopster101.siliconplayer.formatTime
 import com.flopster101.siliconplayer.ui.visualization.artworkNeedsBlurFill
 import com.flopster101.siliconplayer.ui.xml.common.ArtworkBlurThumbnail
+import com.flopster101.siliconplayer.ui.xml.common.PlayerAnimations
 import com.flopster101.siliconplayer.ui.xml.common.RadialGradientDrawable
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
@@ -192,7 +189,6 @@ class PlayerViewController(
     private var prevCornerAnimator: ValueAnimator? = null
     private var nextCornerAnimator: ValueAnimator? = null
     private val artworkBlurThumbnail = ArtworkBlurThumbnail()
-    private val linearOutSlowIn = PathInterpolator(0f, 0f, 0.2f, 1f)
     private var lastFlashedSubtuneKey: String? = null
     private var subtuneFlashAnimator: ValueAnimator? = null
 
@@ -219,15 +215,15 @@ class PlayerViewController(
     private var lastArtworkVisualState: ArtworkVisualState? = null
     private var lastRenderedArtwork: Bitmap? = null
     private var lastRenderedBlurThumb: Bitmap? = null
-    private var titleSwapToken = 0L
-    private var artistSwapToken = 0L
-    private var filenameSwapToken = 0L
-    private var techSwapToken = 0L
-    private var playPauseAnimToken = 0L
-    private var artworkAnimToken = 0L
-    private var seekBackwardAnimToken = 0L
-    private var seekForwardAnimToken = 0L
-    private var routePillAnimToken = 0L
+    private val titleSwapToken = PlayerAnimations.Token()
+    private val artistSwapToken = PlayerAnimations.Token()
+    private val filenameSwapToken = PlayerAnimations.Token()
+    private val techSwapToken = PlayerAnimations.Token()
+    private val playPauseAnimToken = PlayerAnimations.Token()
+    private val artworkAnimToken = PlayerAnimations.Token()
+    private val seekBackwardAnimToken = PlayerAnimations.Token()
+    private val seekForwardAnimToken = PlayerAnimations.Token()
+    private val routePillAnimToken = PlayerAnimations.Token()
 
     val visualizerSurfaceSlot: FrameLayout
         get() = binding.playerVisualizerSurfaceSlot
@@ -372,7 +368,7 @@ class PlayerViewController(
         val techChanged = lastTechTarget != null && lastTechTarget != techText
 
         if (!animate || showMetadataSkeleton || skeletonChanged) {
-            cancelTitleSwap()
+            PlayerAnimations.cancelTextSwap(binding.playerTitle, titleSwapToken)
             binding.playerTitle.text = state.title
         } else if (titleChanged) {
             animateTitleSwap(state.title)
@@ -380,54 +376,30 @@ class PlayerViewController(
             binding.playerTitle.text = state.title
         }
         if (!animate || showMetadataSkeleton || skeletonChanged) {
-            cancelTextSwap(binding.playerArtistAlbum)
+            PlayerAnimations.cancelTextSwap(binding.playerArtistAlbum, artistSwapToken)
             binding.playerArtistAlbum.text = state.artistAlbum
         } else if (artistChanged) {
-            animateTextSwap(
-                view = binding.playerArtistAlbum,
-                nextText = state.artistAlbum,
-                fadeOutMs = 110L,
-                fadeInMs = 180L,
-                fadeInDelayMs = 25L,
-                nextToken = { ++artistSwapToken },
-                currentToken = { artistSwapToken }
-            )
+            PlayerAnimations.animateTextSwap(binding.playerArtistAlbum, state.artistAlbum, 110L, 180L, 25L, artistSwapToken)
         } else if (lastArtistAlbumTarget == null) {
             binding.playerArtistAlbum.text = state.artistAlbum
         }
 
         binding.playerFilenameLine.visibility = if (showFilename) View.VISIBLE else View.GONE
         if (!animate || !showFilename || filenameVisChanged || showMetadataSkeleton || skeletonChanged) {
-            cancelTextSwap(binding.playerFilenameLine)
+            PlayerAnimations.cancelTextSwap(binding.playerFilenameLine, filenameSwapToken)
             binding.playerFilenameLine.text = filenameText
         } else if (filenameChanged) {
-            animateTextSwap(
-                view = binding.playerFilenameLine,
-                nextText = filenameText,
-                fadeOutMs = 110L,
-                fadeInMs = 180L,
-                fadeInDelayMs = 20L,
-                nextToken = { ++filenameSwapToken },
-                currentToken = { filenameSwapToken }
-            )
+            PlayerAnimations.animateTextSwap(binding.playerFilenameLine, filenameText, 110L, 180L, 20L, filenameSwapToken)
         } else if (lastFilenameTarget == null) {
             binding.playerFilenameLine.text = filenameText
         }
 
         binding.playerTechSummary.visibility = if (showTech) View.VISIBLE else View.GONE
         if (!animate || !showTech || techVisChanged || showMetadataSkeleton || skeletonChanged) {
-            cancelTextSwap(binding.playerTechSummary)
+            PlayerAnimations.cancelTextSwap(binding.playerTechSummary, techSwapToken)
             binding.playerTechSummary.text = techText
         } else if (techChanged) {
-            animateTextSwap(
-                view = binding.playerTechSummary,
-                nextText = techText,
-                fadeOutMs = 110L,
-                fadeInMs = 180L,
-                fadeInDelayMs = 20L,
-                nextToken = { ++techSwapToken },
-                currentToken = { techSwapToken }
-            )
+            PlayerAnimations.animateTextSwap(binding.playerTechSummary, techText, 110L, 180L, 20L, techSwapToken)
         } else if (lastTechTarget == null) {
             binding.playerTechSummary.text = techText
         }
@@ -484,14 +456,13 @@ class PlayerViewController(
         val showPill = state.showOutputRoutePill && routeLabel.isNotEmpty()
         if (lastShowOutputRoutePill != showPill) {
             lastShowOutputRoutePill = showPill
-            animateFadeVisibility(
+            PlayerAnimations.animateFadeVisibility(
                 view = binding.playerOutputRoutePill,
                 visible = showPill,
                 fadeInMs = 180L,
                 fadeOutMs = 120L,
                 animate = animate,
-                nextToken = { ++routePillAnimToken },
-                currentToken = { routePillAnimToken }
+                token = routePillAnimToken
             )
         }
         binding.playerOutputRouteLabel.text = routeLabel
@@ -589,10 +560,10 @@ class PlayerViewController(
         nextCornerAnimator?.cancel()
         subtuneFlashAnimator?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
-        cancelTitleSwap()
-        cancelTextSwap(binding.playerArtistAlbum)
-        cancelTextSwap(binding.playerFilenameLine)
-        cancelTextSwap(binding.playerTechSummary)
+        PlayerAnimations.cancelTextSwap(binding.playerTitle, titleSwapToken)
+        PlayerAnimations.cancelTextSwap(binding.playerArtistAlbum, artistSwapToken)
+        PlayerAnimations.cancelTextSwap(binding.playerFilenameLine, filenameSwapToken)
+        PlayerAnimations.cancelTextSwap(binding.playerTechSummary, techSwapToken)
         binding.playerBtnFullscreen.animate().cancel()
         binding.playerVisualizerSwitcher.animate().cancel()
         binding.playerBtnPlayPauseIcon.animate().cancel()
@@ -609,7 +580,7 @@ class PlayerViewController(
         val timeRow = binding.playerElapsedTime.parent as? View
         val bounds = ChangeBounds().apply {
             duration = 220L
-            interpolator = linearOutSlowIn
+            interpolator = PlayerAnimations.LINEAR_OUT_SLOW_IN
             addTarget(binding.playerArtworkStage)
             addTarget(binding.playerMetadataText)
             addTarget(binding.playerMetadataSkeleton)
@@ -653,21 +624,15 @@ class PlayerViewController(
         )
     }
 
-    private fun cancelTitleSwap() {
-        titleSwapToken++
-        binding.playerTitle.animate().cancel()
-        binding.playerTitle.alpha = 1f
-    }
-
     private fun animateTitleSwap(nextText: String) {
         val view = binding.playerTitle
-        val token = ++titleSwapToken
+        val token = titleSwapToken.next()
         view.animate().cancel()
         view.animate()
             .alpha(0f)
             .setDuration(120L)
             .withEndAction {
-                if (token != titleSwapToken) return@withEndAction
+                if (!titleSwapToken.matches(token)) return@withEndAction
                 view.text = nextText
                 view.animate()
                     .alpha(1f)
@@ -678,147 +643,23 @@ class PlayerViewController(
             .start()
     }
 
-    private fun cancelTextSwap(view: TextView) {
-        when (view.id) {
-            binding.playerArtistAlbum.id -> artistSwapToken++
-            binding.playerFilenameLine.id -> filenameSwapToken++
-            binding.playerTechSummary.id -> techSwapToken++
-        }
-        view.animate().cancel()
-        view.alpha = 1f
-    }
-
-    private fun animateTextSwap(
-        view: TextView,
-        nextText: String,
-        fadeOutMs: Long,
-        fadeInMs: Long,
-        fadeInDelayMs: Long,
-        nextToken: () -> Long,
-        currentToken: () -> Long
-    ) {
-        val token = nextToken()
-        view.animate().cancel()
-        view.animate()
-            .alpha(0f)
-            .setDuration(fadeOutMs)
-            .withEndAction {
-                if (token != currentToken()) return@withEndAction
-                view.text = nextText
-                view.animate()
-                    .alpha(1f)
-                    .setStartDelay(fadeInDelayMs)
-                    .setDuration(fadeInMs)
-                    .start()
-            }
-            .start()
-    }
-
-    private fun animateFadeVisibility(
-        view: View,
-        visible: Boolean,
-        fadeInMs: Long,
-        fadeOutMs: Long,
-        animate: Boolean,
-        nextToken: () -> Long,
-        currentToken: () -> Long
-    ) {
-        val token = nextToken()
-        view.animate().cancel()
-        if (!animate) {
-            view.alpha = 1f
-            view.visibility = if (visible) View.VISIBLE else View.GONE
-            return
-        }
-        if (visible) {
-            if (view.visibility != View.VISIBLE) {
-                view.alpha = 0f
-                view.visibility = View.VISIBLE
-            }
-            view.animate()
-                .alpha(1f)
-                .setDuration(fadeInMs)
-                .start()
-        } else if (view.visibility == View.VISIBLE) {
-            view.animate()
-                .alpha(0f)
-                .setDuration(fadeOutMs)
-                .withEndAction {
-                    if (token != currentToken()) return@withEndAction
-                    view.visibility = View.GONE
-                    view.alpha = 1f
-                }
-                .start()
-        }
-    }
-
     private fun renderPlayPauseVisuals(isPlaying: Boolean, isLoading: Boolean, animate: Boolean) {
         val iconRes = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
-        val iconView = binding.playerBtnPlayPauseIcon
-        val spinner = binding.playerPlayLoading
         val isFirst = lastIsLoading == null || lastPlayPauseIconRes == null
         val loadingChanged = lastIsLoading != null && lastIsLoading != isLoading
         val iconChanged = lastPlayPauseIconRes != null && lastPlayPauseIconRes != iconRes
         lastIsLoading = isLoading
         lastPlayPauseIconRes = iconRes
-
-        if (!animate || isFirst) {
-            playPauseAnimToken++
-            iconView.animate().cancel()
-            spinner.animate().cancel()
-            iconView.setImageResource(iconRes)
-            iconView.alpha = 1f
-            spinner.alpha = 1f
-            spinner.visibility = if (isLoading) View.VISIBLE else View.GONE
-            iconView.visibility = if (isLoading) View.GONE else View.VISIBLE
-            return
-        }
-        if (!loadingChanged && !iconChanged) return
-
-        val token = ++playPauseAnimToken
-        iconView.animate().cancel()
-        spinner.animate().cancel()
-        if (loadingChanged) {
-            if (isLoading) {
-                iconView.animate()
-                    .alpha(0f)
-                    .setDuration(120L)
-                    .withEndAction {
-                        if (token != playPauseAnimToken) return@withEndAction
-                        iconView.visibility = View.GONE
-                        iconView.alpha = 1f
-                    }
-                    .start()
-                spinner.alpha = 0f
-                spinner.visibility = View.VISIBLE
-                spinner.animate().alpha(1f).setDuration(180L).start()
-            } else {
-                spinner.animate()
-                    .alpha(0f)
-                    .setDuration(120L)
-                    .withEndAction {
-                        if (token != playPauseAnimToken) return@withEndAction
-                        spinner.visibility = View.GONE
-                        spinner.alpha = 1f
-                    }
-                    .start()
-                iconView.setImageResource(iconRes)
-                iconView.alpha = 0f
-                iconView.visibility = View.VISIBLE
-                iconView.animate().alpha(1f).setDuration(180L).start()
-            }
-            return
-        }
-
-        iconView.animate()
-            .alpha(0f)
-            .setDuration(90L)
-            .withEndAction {
-                if (token != playPauseAnimToken) return@withEndAction
-                iconView.setImageResource(iconRes)
-                iconView.animate().alpha(1f).setDuration(120L).start()
-            }
-            .start()
+        if (animate && !isFirst && !loadingChanged && !iconChanged) return
+        PlayerAnimations.animatePlayPauseSwap(
+            iconView = binding.playerBtnPlayPauseIcon,
+            spinner = binding.playerPlayLoading,
+            iconRes = iconRes,
+            isLoading = isLoading,
+            loadingChanged = loadingChanged,
+            animate = animate && !isFirst,
+            token = playPauseAnimToken
+        )
     }
 
     private fun renderArtworkVisuals(state: UiState, animate: Boolean) {
@@ -841,7 +682,7 @@ class PlayerViewController(
 
         val canCrossfade = animate && prevState != null &&
             !prevState.visualizerActive && !state.visualizerActive
-        val token = ++artworkAnimToken
+        val token = artworkAnimToken.next()
         imageView.animate().cancel()
         blurView.animate().cancel()
         placeholder.animate().cancel()
@@ -860,59 +701,32 @@ class PlayerViewController(
 
         val nextArtwork = state.artwork?.takeUnless { it.isRecycled }
         if (nextArtwork != null) {
-            val res = binding.root.resources
-            val validPrev = prevArtwork?.takeUnless { it.isRecycled }
-            if (canCrossfade && validPrev != null && validPrev !== nextArtwork) {
-                val transition = TransitionDrawable(
-                    arrayOf(BitmapDrawable(res, validPrev), BitmapDrawable(res, nextArtwork))
-                ).apply { isCrossFadeEnabled = true }
-                imageView.setImageDrawable(transition)
-                imageView.alpha = 1f
-                imageView.visibility = View.VISIBLE
-                transition.startTransition(ARTWORK_CROSSFADE_MS.toInt())
-            } else {
-                imageView.setImageBitmap(nextArtwork)
-                if (canCrossfade && prevState?.artwork == null) {
-                    imageView.alpha = 0f
-                    imageView.visibility = View.VISIBLE
-                    imageView.animate().alpha(1f).setDuration(ARTWORK_CROSSFADE_MS).start()
-                } else {
-                    imageView.alpha = 1f
-                    imageView.visibility = View.VISIBLE
-                }
-            }
+            PlayerAnimations.crossfadeBitmap(
+                imageView = imageView,
+                prevBitmap = prevArtwork,
+                nextBitmap = nextArtwork,
+                animate = canCrossfade,
+                hadPreviousImage = prevState?.artwork != null
+            )
             val nextBlurThumb = resolveBlurThumb(nextArtwork)
-            if (canCrossfade && nextBlurThumb != null && prevBlurThumb != null &&
-                prevBlurThumb !== nextBlurThumb && !prevBlurThumb.isRecycled
-            ) {
-                val blurTransition = TransitionDrawable(
-                    arrayOf(BitmapDrawable(res, prevBlurThumb), BitmapDrawable(res, nextBlurThumb))
-                ).apply { isCrossFadeEnabled = true }
-                blurView.setImageDrawable(blurTransition)
-                blurView.alpha = 1f
-                blurView.visibility = View.VISIBLE
-                blurTransition.startTransition(ARTWORK_CROSSFADE_MS.toInt())
-            } else if (canCrossfade && nextBlurThumb != null && prevBlurThumb == null) {
-                blurView.setImageBitmap(nextBlurThumb)
-                blurView.alpha = 0f
-                blurView.visibility = View.VISIBLE
-                blurView.animate().alpha(1f).setDuration(ARTWORK_CROSSFADE_MS).start()
-            } else if (canCrossfade && nextBlurThumb == null && prevBlurThumb != null &&
-                blurView.visibility == View.VISIBLE
-            ) {
+            if (nextBlurThumb != null) {
+                PlayerAnimations.crossfadeBitmap(
+                    imageView = blurView,
+                    prevBitmap = prevBlurThumb,
+                    nextBitmap = nextBlurThumb,
+                    animate = canCrossfade,
+                    hadPreviousImage = prevBlurThumb != null
+                )
+            } else if (canCrossfade && prevBlurThumb != null && blurView.visibility == View.VISIBLE) {
                 blurView.animate()
                     .alpha(0f)
-                    .setDuration(ARTWORK_CROSSFADE_MS)
+                    .setDuration(PlayerAnimations.ARTWORK_CROSSFADE_MS)
                     .withEndAction {
-                        if (token != artworkAnimToken) return@withEndAction
+                        if (!artworkAnimToken.matches(token)) return@withEndAction
                         blurView.visibility = View.GONE
                         blurView.alpha = 1f
                     }
                     .start()
-            } else if (nextBlurThumb != null) {
-                blurView.setImageBitmap(nextBlurThumb)
-                blurView.alpha = 1f
-                blurView.visibility = View.VISIBLE
             } else {
                 blurView.visibility = View.GONE
                 blurView.alpha = 1f
@@ -920,9 +734,9 @@ class PlayerViewController(
             if (canCrossfade && placeholder.visibility == View.VISIBLE) {
                 placeholder.animate()
                     .alpha(0f)
-                    .setDuration(ARTWORK_CROSSFADE_MS)
+                    .setDuration(PlayerAnimations.ARTWORK_CROSSFADE_MS)
                     .withEndAction {
-                        if (token != artworkAnimToken) return@withEndAction
+                        if (!artworkAnimToken.matches(token)) return@withEndAction
                         placeholder.visibility = View.GONE
                         placeholder.alpha = 1f
                     }
@@ -939,9 +753,9 @@ class PlayerViewController(
             if (canCrossfade && imageView.visibility == View.VISIBLE) {
                 imageView.animate()
                     .alpha(0f)
-                    .setDuration(ARTWORK_CROSSFADE_MS)
+                    .setDuration(PlayerAnimations.ARTWORK_CROSSFADE_MS)
                     .withEndAction {
-                        if (token != artworkAnimToken) return@withEndAction
+                        if (!artworkAnimToken.matches(token)) return@withEndAction
                         imageView.visibility = View.GONE
                         imageView.alpha = 1f
                     }
@@ -949,9 +763,9 @@ class PlayerViewController(
                 if (blurView.visibility == View.VISIBLE) {
                     blurView.animate()
                         .alpha(0f)
-                        .setDuration(ARTWORK_CROSSFADE_MS)
+                        .setDuration(PlayerAnimations.ARTWORK_CROSSFADE_MS)
                         .withEndAction {
-                            if (token != artworkAnimToken) return@withEndAction
+                            if (!artworkAnimToken.matches(token)) return@withEndAction
                             blurView.visibility = View.GONE
                             blurView.alpha = 1f
                         }
@@ -959,7 +773,7 @@ class PlayerViewController(
                 }
                 placeholder.alpha = 0f
                 placeholder.visibility = View.VISIBLE
-                placeholder.animate().alpha(1f).setDuration(ARTWORK_CROSSFADE_MS).start()
+                placeholder.animate().alpha(1f).setDuration(PlayerAnimations.ARTWORK_CROSSFADE_MS).start()
             } else {
                 imageView.visibility = View.GONE
                 imageView.alpha = 1f
@@ -977,10 +791,9 @@ class PlayerViewController(
         pill: View,
         visible: Boolean,
         animate: Boolean,
-        nextToken: () -> Long,
-        currentToken: () -> Long
+        token: PlayerAnimations.Token
     ) {
-        val token = nextToken()
+        val current = token.next()
         pill.animate().cancel()
         if (!animate) {
             pill.alpha = 1f
@@ -1001,14 +814,14 @@ class PlayerViewController(
                 .scaleX(1f)
                 .scaleY(1f)
                 .setDuration(120L)
-                .setInterpolator(linearOutSlowIn)
+                .setInterpolator(PlayerAnimations.LINEAR_OUT_SLOW_IN)
                 .start()
         } else if (pill.visibility == View.VISIBLE) {
             pill.animate()
                 .alpha(0f)
                 .setDuration(220L)
                 .withEndAction {
-                    if (token != currentToken()) return@withEndAction
+                    if (!token.matches(current)) return@withEndAction
                     pill.visibility = View.GONE
                     pill.alpha = 1f
                     pill.scaleX = 1f
@@ -1028,20 +841,8 @@ class PlayerViewController(
         lastTapSideForward = null
         lastTapTimestampMs = 0L
         val animate = binding.playerRoot.isShown
-        animateSeekFeedbackPill(
-            binding.playerSeekFeedbackBackward,
-            visible = false,
-            animate = animate,
-            nextToken = { ++seekBackwardAnimToken },
-            currentToken = { seekBackwardAnimToken }
-        )
-        animateSeekFeedbackPill(
-            binding.playerSeekFeedbackForward,
-            visible = false,
-            animate = animate,
-            nextToken = { ++seekForwardAnimToken },
-            currentToken = { seekForwardAnimToken }
-        )
+        animateSeekFeedbackPill(binding.playerSeekFeedbackBackward, false, animate, seekBackwardAnimToken)
+        animateSeekFeedbackPill(binding.playerSeekFeedbackForward, false, animate, seekForwardAnimToken)
     }
 
     private fun showSeekFeedback(forward: Boolean, accumulated: Int) {
@@ -1054,20 +855,8 @@ class PlayerViewController(
             binding.playerSeekFeedbackBackwardText.text = "-${accumulated}s"
         }
         val animate = binding.playerRoot.isShown
-        animateSeekFeedbackPill(
-            backwardPill,
-            visible = !forward,
-            animate = animate,
-            nextToken = { ++seekBackwardAnimToken },
-            currentToken = { seekBackwardAnimToken }
-        )
-        animateSeekFeedbackPill(
-            forwardPill,
-            visible = forward,
-            animate = animate,
-            nextToken = { ++seekForwardAnimToken },
-            currentToken = { seekForwardAnimToken }
-        )
+        animateSeekFeedbackPill(backwardPill, !forward, animate, seekBackwardAnimToken)
+        animateSeekFeedbackPill(forwardPill, forward, animate, seekForwardAnimToken)
     }
 
     private fun handleArtworkTapSeek(rawX: Float) {
@@ -1933,6 +1722,5 @@ class PlayerViewController(
 
     companion object {
         private const val SEEK_BUSY_DELAY_MS = 250L
-        private const val ARTWORK_CROSSFADE_MS = 300L
     }
 }
