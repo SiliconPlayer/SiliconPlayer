@@ -3,24 +3,32 @@ package com.flopster101.siliconplayer.ui.xml.visualization
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.isVisible
+import androidx.core.widget.TextViewCompat
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.ui.screens.StarfieldPrefsSupport
 import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.VisualizationRenderBackend
-import com.flopster101.siliconplayer.VisualizationVuAnchor
 import com.flopster101.siliconplayer.isVisualizationModeSupported
 import com.flopster101.siliconplayer.pluginNameForCoreName
 import com.flopster101.siliconplayer.platform.AndroidAppPreferences
 import com.flopster101.siliconplayer.platform.corePreferences
 import com.flopster101.siliconplayer.supportsProjectM
+import com.flopster101.siliconplayer.supportsVulkanRendering
 import com.flopster101.siliconplayer.ui.screens.ChannelScopePrefsSupport
 import com.flopster101.siliconplayer.ui.visualization.AndroidChannelScopeNameSource
 import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigSnapshot
@@ -30,9 +38,12 @@ import com.flopster101.siliconplayer.ui.visualization.deriveArtworkVisualization
 import com.flopster101.siliconplayer.ui.visualization.extractArtworkAccentColor
 import com.flopster101.siliconplayer.ui.visualization.gl.AndroidNativeGlFramePayload
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconNativeGlFrame
+import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import com.flopster101.siliconplayer.ui.visualization.gl.XmlVisualizerNativeHost
 import com.flopster101.siliconplayer.ui.visualization.gl.toSiliconNativeGlFrame
 import com.google.android.material.color.MaterialColors
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * XML-side visualizer slot renderer. Reuses the shared preference snapshot and
@@ -57,6 +68,7 @@ internal class VisualizerXmlRenderer(
 
     private var host: XmlVisualizerNativeHost? = null
     private var mountedBackend: VisualizationRenderBackend? = null
+    private var effectiveBackend: VisualizationRenderBackend? = null
     private var mountedMode: VisualizationMode = VisualizationMode.Off
     private var paused = false
     private var lastFrame: SiliconNativeGlFrame? = null
@@ -65,6 +77,39 @@ internal class VisualizerXmlRenderer(
     private var cachedArtworkBitmap: Bitmap? = null
     private var cachedArtworkAccent: Int? = null
     private var cachedArtworkVizColor: Int? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var debugOverlayView: TextView? = null
+    private var showDebugOverlay = false
+    @Volatile private var debugDrawFps = 0
+    @Volatile private var debugDrawFrameMs = 0
+    @Volatile private var debugRefreshPosted = false
+    private var debugVulkanDeviceLine: String? = null
+    private var debugScopeCadenceLine: String? = null
+    private var scopeCadenceRunning = false
+
+    private val refreshDebugTextRunnable = Runnable {
+        debugRefreshPosted = false
+        updateDebugOverlayText()
+    }
+    private val scopeCadenceRunnable = object : Runnable {
+        override fun run() {
+            if (!showDebugOverlay || paused || mountedMode != VisualizationMode.ChannelScope) {
+                scopeCadenceRunning = false
+                debugScopeCadenceLine = null
+                return
+            }
+            val rates = runCatching { NativeBridge.getChannelScopeCadence() }.getOrNull()
+            debugScopeCadenceLine = if (rates != null && rates.size >= 5) {
+                "Scope: ${rates[0]} draws/s, ${rates[1]} updates/s, " +
+                    "${rates[2]}% stale, ${rates[3]}% static, ${rates[4]} rewinds/s"
+            } else {
+                null
+            }
+            updateDebugOverlayText()
+            mainHandler.postDelayed(this, 350L)
+        }
+    }
 
     private val prefs: AndroidAppPreferences by lazy {
         AndroidAppPreferences(
@@ -146,22 +191,42 @@ internal class VisualizerXmlRenderer(
         )
         val cornerRadiusPx = input.cornerRadiusPx
 
+        val resolvedBackend = resolveEffectiveBackend(backend)
         val needsMount = host == null ||
             mountedBackend != backend ||
             mountedMode != resolvedMode
         if (needsMount) {
             teardown()
+            debugDrawFps = 0
+            debugDrawFrameMs = 0
+            debugScopeCadenceLine = null
+            debugVulkanDeviceLine = if (resolvedBackend == VisualizationRenderBackend.VulkanSurface) {
+                runCatching {
+                    val name = SiliconVisNativeBridge.nativeVulkanGetDeviceName()
+                    val tier = SiliconVisNativeBridge.nativeVulkanGetTier()
+                    if (name.isNullOrBlank()) null else "$name (T$tier)"
+                }.getOrNull()
+            } else null
             val newHost = runCatching {
                 XmlVisualizerNativeHost.create(
                     context = context,
                     backend = backend,
                     density = density,
                     cornerRadiusPx = cornerRadiusPx,
-                    frame = frame
+                    frame = frame,
+                    onFrameStats = { fps, frameMs ->
+                        debugDrawFps = fps.coerceAtLeast(0)
+                        debugDrawFrameMs = frameMs.coerceAtLeast(0)
+                        if (showDebugOverlay && !debugRefreshPosted) {
+                            debugRefreshPosted = true
+                            mainHandler.post(refreshDebugTextRunnable)
+                        }
+                    }
                 )
             }.getOrNull() ?: return
             host = newHost
             mountedBackend = backend
+            effectiveBackend = resolvedBackend
             mountedMode = resolvedMode
             slot.removeAllViews()
             val parent = newHost.view.parent as? ViewGroup
@@ -176,6 +241,7 @@ internal class VisualizerXmlRenderer(
         } else if (lastFrame != frame) {
             host?.updateFrame(frame, cornerRadiusPx)
         }
+        syncDebugOverlay()
         lastFrame = frame
         lastSnapshot = snapshot
         lastInput = input
@@ -184,6 +250,7 @@ internal class VisualizerXmlRenderer(
     fun setLifecyclePaused(paused: Boolean) {
         this.paused = paused
         host?.setLifecyclePaused(paused)
+        syncScopeCadencePolling()
     }
 
     fun release() {
@@ -192,13 +259,120 @@ internal class VisualizerXmlRenderer(
     }
 
     private fun teardown() {
+        stopScopeCadencePolling()
+        mainHandler.removeCallbacks(refreshDebugTextRunnable)
+        debugRefreshPosted = false
+        debugDrawFps = 0
+        debugDrawFrameMs = 0
+        debugVulkanDeviceLine = null
+        debugScopeCadenceLine = null
+        debugOverlayView = null
         host?.shutdown()
         host = null
         mountedBackend = null
+        effectiveBackend = null
         mountedMode = VisualizationMode.Off
         lastFrame = null
         lastSnapshot = null
         slot.removeAllViews()
+    }
+
+    private fun resolveEffectiveBackend(backend: VisualizationRenderBackend): VisualizationRenderBackend {
+        val supportsVulkan = runCatching { supportsVulkanRendering() }.getOrDefault(false)
+        return when (backend) {
+            VisualizationRenderBackend.VulkanSurface ->
+                if (supportsVulkan) VisualizationRenderBackend.VulkanSurface else VisualizationRenderBackend.OpenGlSurface
+            VisualizationRenderBackend.VulkanTexture ->
+                if (supportsVulkan) VisualizationRenderBackend.VulkanTexture else VisualizationRenderBackend.OpenGlTexture
+            VisualizationRenderBackend.Compose -> VisualizationRenderBackend.OpenGlSurface
+            else -> backend
+        }
+    }
+
+    private fun syncDebugOverlay() {
+        val enabled = prefs.getBoolean(
+            AppPreferenceKeys.VISUALIZATION_SHOW_DEBUG_INFO,
+            AppDefaults.Visualization.showDebugInfo
+        )
+        showDebugOverlay = enabled && mountedMode != VisualizationMode.Off
+        if (!showDebugOverlay) {
+            debugOverlayView?.isVisible = false
+            stopScopeCadencePolling()
+            return
+        }
+        val overlay = debugOverlayView ?: createDebugOverlayView().also { view ->
+            debugOverlayView = view
+            slot.addView(view)
+        }
+        if (overlay.parent !== slot) {
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+            slot.addView(overlay)
+        }
+        overlay.isVisible = true
+        overlay.bringToFront()
+        syncScopeCadencePolling()
+        updateDebugOverlayText()
+    }
+
+    private fun createDebugOverlayView(): TextView {
+        val density = context.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).roundToInt()
+        return TextView(context).apply {
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+            setTextColor(0xC7FFFFFF.toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(0x38000000)
+            }
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                marginStart = dp(10)
+                topMargin = dp(10)
+            }
+        }
+    }
+
+    private fun updateDebugOverlayText() {
+        val overlay = debugOverlayView ?: return
+        if (!showDebugOverlay) return
+        val backend = effectiveBackend ?: return
+        val fps = debugDrawFps
+        val frameMs = debugDrawFrameMs
+        val interval = if (fps > 0) String.format(Locale.US, "%.2f", 1000f / fps) else "—"
+        overlay.text = buildList {
+            add("Mode: ${mountedMode.label}")
+            add("Backend: ${backend.label}")
+            add("Draw: $fps fps")
+            add("Frame interval: $interval ms")
+            add("Render call: $frameMs ms")
+            if (backend == VisualizationRenderBackend.VulkanSurface) {
+                add(debugVulkanDeviceLine ?: "unknown device")
+            }
+            debugScopeCadenceLine?.takeIf { it.isNotBlank() }?.let(::add)
+        }.joinToString("\n")
+    }
+
+    private fun syncScopeCadencePolling() {
+        val shouldPoll = showDebugOverlay && !paused && mountedMode == VisualizationMode.ChannelScope
+        if (shouldPoll && !scopeCadenceRunning) {
+            scopeCadenceRunning = true
+            mainHandler.post(scopeCadenceRunnable)
+        } else if (!shouldPoll) {
+            stopScopeCadencePolling()
+        }
+    }
+
+    private fun stopScopeCadencePolling() {
+        scopeCadenceRunning = false
+        mainHandler.removeCallbacks(scopeCadenceRunnable)
     }
 
     private fun resolveMode(input: Input): VisualizationMode {
