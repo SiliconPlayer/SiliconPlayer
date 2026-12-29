@@ -28,6 +28,8 @@
     </style>
 
     <style name="ThemeOverlay.SiliconPlayer.MaterialAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.6</item>
         <item name="android:windowAnimationStyle">@style/Animation.SiliconPlayer.Dialog</item>
         <item name="materialAlertDialogTitleTextStyle">@style/MaterialAlertDialog.SiliconPlayer.Title.Text</item>
     </style>
