@@ -5,12 +5,9 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
 import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
@@ -19,12 +16,10 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
@@ -50,7 +45,6 @@ import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.shape.CornerFamily
@@ -146,9 +140,9 @@ private class Controller(
     private val onConfirm: (AudioEffectsXmlSession) -> Unit,
     private val onCancel: () -> Unit
 ) {
-    private val density = context.resources.displayMetrics.density
-    private fun dp(v: Int): Int = (v * density).roundToInt()
-    private fun dpf(v: Float): Float = v * density
+    private val palette = XmlDialogPalette(context)
+    private fun dp(v: Int): Int = palette.dp(v)
+    private fun dpf(v: Float): Float = palette.dpf(v)
 
     private val radiusInner = dpf(4f)
     private val radiusSmall = dpf(8f)
@@ -157,45 +151,28 @@ private class Controller(
     private val radiusControl = dpf(14f)
     private val radiusCard = dpf(16f)
     private val radiusPanel = dpf(20f)
-    private val radiusSheet = dpf(28f)
     private val gapPx = dp(2)
     private val fastOutSlowIn = FastOutSlowInInterpolator()
 
-    private val primary = appColor(androidx.appcompat.R.attr.colorPrimary)
-    private val onSurface = matColor(com.google.android.material.R.attr.colorOnSurface, Color.WHITE)
-    private val onSurfaceVariant = matColor(com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
-    private val surfaceContainer = matColorOr(
-        com.google.android.material.R.attr.colorSurfaceContainer,
-        com.google.android.material.R.attr.colorSurface
-    )
-    private val surfaceContainerLow = matColorOr(
-        com.google.android.material.R.attr.colorSurfaceContainerLow,
-        com.google.android.material.R.attr.colorSurfaceVariant
-    )
-    private val surfaceContainerHigh = matColorOr(
-        com.google.android.material.R.attr.colorSurfaceContainerHigh,
-        com.google.android.material.R.attr.colorSurfaceVariant
-    )
-    private val surfaceContainerHighest = matColorOr(
-        com.google.android.material.R.attr.colorSurfaceContainerHighest,
-        com.google.android.material.R.attr.colorSurfaceVariant
-    )
-    private val secondaryContainer = matColor(com.google.android.material.R.attr.colorSecondaryContainer, Color.DKGRAY)
-    private val onSecondaryContainer = matColor(com.google.android.material.R.attr.colorOnSecondaryContainer, Color.WHITE)
-    private val tertiaryContainer = matColor(com.google.android.material.R.attr.colorTertiaryContainer, Color.DKGRAY)
-    private val onTertiaryContainer = matColor(com.google.android.material.R.attr.colorOnTertiaryContainer, Color.WHITE)
-    private val outline = matColor(com.google.android.material.R.attr.colorOutline, Color.GRAY)
-    private val outlineVariant = matColor(com.google.android.material.R.attr.colorOutlineVariant, Color.DKGRAY)
-    private val errorColor = appColor(androidx.appcompat.R.attr.colorError)
-    private val rippleColor = resolveRippleColor()
+    private val primary = palette.primary
+    private val onSurface = palette.onSurface
+    private val onSurfaceVariant = palette.onSurfaceVariant
+    private val surfaceContainer = palette.surfaceContainer
+    private val surfaceContainerLow = palette.surfaceContainerLow
+    private val surfaceContainerHigh = palette.surfaceContainerHigh
+    private val surfaceContainerHighest = palette.surfaceContainerHighest
+    private val secondaryContainer = palette.secondaryContainer
+    private val onSecondaryContainer = palette.onSecondaryContainer
+    private val tertiaryContainer = palette.tertiaryContainer
+    private val onTertiaryContainer = palette.onTertiaryContainer
+    private val outline = palette.outline
+    private val outlineVariant = palette.outlineVariant
+    private val errorColor = palette.error
+    private val rippleColor = palette.rippleColor
 
     private val tonalContext = ContextThemeWrapper(
         context,
         com.google.android.material.R.style.Widget_Material3_Button_TonalButton
-    )
-    private val textButtonContext = ContextThemeWrapper(
-        context,
-        com.google.android.material.R.style.Widget_Material3_Button_TextButton
     )
     private val outlinedButtonContext = ContextThemeWrapper(
         context,
@@ -367,10 +344,6 @@ private class Controller(
         icon.setTintCompat(deleteTint)
     }
 
-    private fun ImageView.setTintCompat(color: Int) {
-        imageTintList = ColorStateList.valueOf(color)
-    }
-
     private fun inputSubtitleText(chain: EffectChain): String {
         val gain = when (selectedScope) {
             EffectChainScopeTarget.Core -> temp.pluginVolumeDb
@@ -400,161 +373,39 @@ private class Controller(
     }
 
     fun open(): AlertDialog {
-        val dialogRoot = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = radiusSheet
-                setColor(surfaceContainer)
-            }
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        val headerRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(20), dp(24), dp(6))
-        }
-        val titleView = TextView(context).apply {
-            text = "Audio effects"
-            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            setTextColor(onSurface)
-            SiliconTypeface.applyWeight(this, 700, "title-large", 500)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        headerRow.addView(titleView)
-        headerRow.addView(buildResetHeaderButton { confirmResetScope() })
-        dialogRoot.addView(headerRow)
-
-        scroll = MaxHeightScrollView(context).apply {
-            maxHeightPx = scrollMaxHeightPx(context)
-            isFillViewport = false
-            isVerticalScrollBarEnabled = true
-            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
-        }
-        content = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(8))
-        }
-        scroll.addView(
-            content,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-        dialogRoot.addView(
-            scroll,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-
-        val footerRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(8), dp(24), dp(18))
-        }
-        val btnCancel = MaterialButton(textButtonContext).apply {
-            text = "Cancel"
-            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
-            SiliconTypeface.applyWeight(this, 500)
-            setTextColor(primary)
-            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-            rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(primary, 31))
-            cornerRadius = dp(12)
-            insetTop = 0
-            insetBottom = 0
-            minHeight = dp(40)
-            minimumHeight = dp(40)
-            setPadding(dp(12), 0, dp(12), 0)
-            stateListAnimator = null
-            elevation = 0f
-            setOnClickListener { dialog.cancel() }
-        }
-        val btnDone = MaterialButton(tonalContext).apply {
-            text = "Done"
-            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
-            SiliconTypeface.applyWeight(this, 500)
-            setTextColor(onSecondaryContainer)
-            backgroundTintList = ColorStateList.valueOf(secondaryContainer)
-            setIconResource(R.drawable.ic_check)
-            iconSize = dp(18)
-            iconPadding = dp(8)
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-            iconTint = ColorStateList.valueOf(onSecondaryContainer)
-            cornerRadius = dp(12)
-            insetTop = 0
-            insetBottom = 0
-            minHeight = dp(40)
-            minimumHeight = dp(40)
-            setPadding(dp(20), 0, dp(24), 0)
-            stateListAnimator = null
-            elevation = 0f
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(8) }
-            setOnClickListener {
+        val handle = createFloatingXmlDialog(
+            context = context,
+            palette = palette,
+            title = "Audio effects",
+            confirmText = "Done",
+            confirmIconRes = R.drawable.ic_check,
+            dismissText = "Cancel",
+            bodyMaxHeightDp = 760f,
+            headerAction = createDialogResetButton(context, palette) { confirmResetScope() },
+            onConfirmClick = { d ->
                 confirmed = true
                 onConfirm(temp.copy(selectedScope = selectedScope))
-                dialog.dismiss()
+                d.dismiss()
+            },
+            onCancel = {
+                if (!dismissed) {
+                    dismissed = true
+                    onCancel()
+                }
+            },
+            onDismiss = {
+                if (!dismissed) {
+                    dismissed = true
+                    if (!confirmed) onCancel()
+                }
             }
-        }
-        footerRow.addView(btnCancel)
-        footerRow.addView(btnDone)
-        dialogRoot.addView(footerRow)
-
+        )
+        dialog = handle.dialog
+        scroll = handle.scrollView
+        content = handle.bodyContainer
         rebuild()
-
-        dialog = MaterialAlertDialogBuilder(context)
-            .setView(dialogRoot)
-            .create()
-
-        dialog.setOnDismissListener {
-            if (dismissed) return@setOnDismissListener
-            dismissed = true
-            if (!confirmed) onCancel()
-        }
-        dialog.setOnCancelListener {
-            if (!dismissed) {
-                dismissed = true
-                onCancel()
-            }
-        }
-        dialog.show()
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setGravity(Gravity.CENTER)
-            val widthPx = computeAdaptiveDialogWidthPx(context)
-            setLayout(widthPx, WindowManager.LayoutParams.WRAP_CONTENT)
-        }
+        dialog.showAdaptiveFloating()
         return dialog
-    }
-
-    private fun buildResetHeaderButton(onClick: () -> Unit): View {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            isClickable = true
-            isFocusable = true
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            background = rippleDrawable(Color.TRANSPARENT, radiusSmall)
-            setOnClickListener { onClick() }
-        }
-        row.addView(ImageView(context).apply {
-            setImageResource(R.drawable.ic_refresh)
-            setTintCompat(onSurface)
-            layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(4) }
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        })
-        row.addView(TextView(context).apply {
-            text = "Reset"
-            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(onSurface)
-            SiliconTypeface.applyWeight(this, 500)
-        })
-        return row
     }
 
     private fun rebuild() {
@@ -2591,14 +2442,8 @@ private class Controller(
         return frame
     }
 
-    private fun sectionLabel(text: String): TextView = TextView(context).apply {
-        this.text = text
-        TextViewCompat.setTextAppearance(this, R.style.TextAppearance_SiliconPlayer_SectionLabel)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setTextColor(primary)
-        SiliconTypeface.applyWeight(this, 600, "label-large", 500)
-        setPadding(dp(4), 0, dp(4), dp(4))
-    }
+    private fun sectionLabel(text: String): TextView =
+        createDialogSectionLabel(context, palette, text)
 
     private fun badgeView(text: String, bg: Int, fg: Int): TextView = TextView(context).apply {
         this.text = text
@@ -2639,53 +2484,19 @@ private class Controller(
         }
     }
 
-    private fun rippleDrawable(fillColor: Int, cornerRadiusPx: Float): RippleDrawable {
-        val content = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusPx
-            setColor(fillColor)
-        }
-        val mask = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusPx
-            setColor(Color.WHITE)
-        }
-        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
-    }
+    private fun rippleDrawable(fillColor: Int, cornerRadiusPx: Float): RippleDrawable =
+        xmlRippleDrawable(rippleColor, fillColor, cornerRadiusPx)
 
-    private fun rippleOverlayDrawable(topRadius: Float, bottomRadius: Float): RippleDrawable {
-        val mask = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadii = floatArrayOf(
-                topRadius, topRadius,
-                topRadius, topRadius,
-                bottomRadius, bottomRadius,
-                bottomRadius, bottomRadius
-            )
-            setColor(Color.WHITE)
-        }
-        return RippleDrawable(ColorStateList.valueOf(rippleColor), null, mask)
-    }
+    private fun rippleOverlayDrawable(topRadius: Float, bottomRadius: Float): RippleDrawable =
+        xmlRippleOverlayDrawable(rippleColor, topRadius, bottomRadius)
 
     private fun outlinedRippleDrawable(
         fillColor: Int,
         strokeColor: Int,
         strokeWidthPx: Int,
         cornerRadiusPx: Float
-    ): RippleDrawable {
-        val content = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusPx
-            setColor(fillColor)
-            setStroke(strokeWidthPx, strokeColor)
-        }
-        val mask = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusPx
-            setColor(Color.WHITE)
-        }
-        return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
-    }
+    ): RippleDrawable =
+        xmlOutlinedRippleDrawable(rippleColor, fillColor, strokeColor, strokeWidthPx, cornerRadiusPx)
 
     private fun divider(color: Int, alpha: Float): View = View(context).apply {
         val a = (Color.alpha(color) * alpha).roundToInt().coerceIn(0, 255)
@@ -2702,31 +2513,6 @@ private class Controller(
             heightPx
         )
     }
-
-    private fun resolveRippleColor(): Int {
-        val tv = TypedValue()
-        return if (context.theme.resolveAttribute(android.R.attr.colorControlHighlight, tv, true)) {
-            if (tv.resourceId != 0) context.getColorCompat(tv.resourceId) else tv.data
-        } else {
-            ColorUtils.setAlphaComponent(onSurface, 31)
-        }
-    }
-
-    private fun Context.getColorCompat(resId: Int): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) getColor(resId)
-        else @Suppress("DEPRECATION") resources.getColor(resId)
-
-    private fun appColor(attr: Int): Int =
-        MaterialColors.getColor(context, attr, Color.BLACK)
-
-    private fun matColor(attr: Int, fallback: Int): Int =
-        runCatching { MaterialColors.getColor(context, attr, fallback) }.getOrDefault(fallback)
-
-    private fun matColorOr(primaryAttr: Int, fallbackAttr: Int): Int =
-        runCatching { MaterialColors.getColor(context, primaryAttr, 0) }
-            .getOrNull()
-            ?.takeIf { it != 0 }
-            ?: matColor(fallbackAttr, Color.DKGRAY)
 
     private fun blendColors(a: Int, b: Int, fraction: Float): Int =
         ColorUtils.blendARGB(a, b, fraction.coerceIn(0f, 1f))
@@ -2801,44 +2587,5 @@ private class Controller(
             }
         }
         return parts.joinToString(" • ")
-    }
-}
-
-private fun computeAdaptiveDialogWidthPx(context: Context): Int {
-    val config = context.resources.configuration
-    val density = context.resources.displayMetrics.density
-    val screenWidthPx = context.resources.displayMetrics.widthPixels
-    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-    if (!isLandscape) {
-        return (screenWidthPx * 0.92f).roundToInt().coerceAtMost((520f * density).roundToInt())
-    }
-    val screenWidthDp = config.screenWidthDp
-    val fraction = when {
-        screenWidthDp >= 1400 -> 0.50f
-        screenWidthDp >= 1100 -> 0.56f
-        screenWidthDp >= 840 -> 0.62f
-        else -> 0.68f
-    }
-    val maxWidthDp = when {
-        screenWidthDp >= 1400 -> 900f
-        screenWidthDp >= 1100 -> 860f
-        else -> 800f
-    }
-    return (screenWidthPx * fraction).roundToInt().coerceAtMost((maxWidthDp * density).roundToInt())
-}
-
-private fun scrollMaxHeightPx(context: Context): Float {
-    val metrics = context.resources.displayMetrics
-    return (metrics.heightPixels * 0.72f).coerceAtMost(760f * metrics.density)
-}
-
-private class MaxHeightScrollView(context: Context) : ScrollView(context) {
-    var maxHeightPx: Float = Int.MAX_VALUE.toFloat()
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        super.onMeasure(
-            widthMeasureSpec,
-            MeasureSpec.makeMeasureSpec(maxHeightPx.toInt(), MeasureSpec.AT_MOST)
-        )
     }
 }
