@@ -251,6 +251,46 @@ class SettingsHostXmlFragment : Fragment() {
             onSelected: (String) -> Unit
         ) = routeCallbacks.onShowSingleChoice(title, options, selectedKey, onSelected)
 
+        override fun onShowIntSlider(
+            title: String,
+            valueRange: IntRange,
+            step: Int,
+            currentValue: Int,
+            formatValue: (Int) -> String,
+            onConfirm: (Int) -> Unit
+        ) {
+            com.flopster101.siliconplayer.ui.xml.dialogs.showSteppedIntSliderDialog(
+                context = requireContext(),
+                title = title,
+                valueRange = valueRange,
+                step = step,
+                currentValue = currentValue,
+                formatValue = formatValue,
+                onConfirm = onConfirm
+            )
+        }
+
+        override fun onShowSwitchSlider(
+            title: String,
+            switchLabel: String,
+            switchChecked: Boolean,
+            currentValue: Int,
+            valueRange: IntRange,
+            formatValueLabel: (Boolean, Int) -> String,
+            onConfirm: (Boolean, Int) -> Unit
+        ) {
+            com.flopster101.siliconplayer.ui.xml.dialogs.showSwitchSliderDialog(
+                context = requireContext(),
+                title = title,
+                switchLabel = switchLabel,
+                switchChecked = switchChecked,
+                currentValue = currentValue,
+                valueRange = valueRange,
+                formatValueLabel = formatValueLabel,
+                onConfirm = onConfirm
+            )
+        }
+
         override fun onShowPriorityPicker(pluginName: String, currentPriority: Int, maxPriority: Int) {
             val choices = (0..maxPriority).map { it.toString() to it.toString() }
             routeCallbacks.onShowSingleChoice(

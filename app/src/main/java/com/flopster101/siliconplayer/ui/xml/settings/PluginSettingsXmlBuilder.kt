@@ -97,6 +97,23 @@ internal object PluginSettingsXmlBuilder {
             selectedKey: String,
             onSelected: (String) -> Unit
         )
+        fun onShowIntSlider(
+            title: String,
+            valueRange: IntRange,
+            step: Int,
+            currentValue: Int,
+            formatValue: (Int) -> String,
+            onConfirm: (Int) -> Unit
+        )
+        fun onShowSwitchSlider(
+            title: String,
+            switchLabel: String,
+            switchChecked: Boolean,
+            currentValue: Int,
+            valueRange: IntRange,
+            formatValueLabel: (Boolean, Int) -> String,
+            onConfirm: (Boolean, Int) -> Unit
+        )
         fun onShowPriorityPicker(pluginName: String, currentPriority: Int, maxPriority: Int)
         fun onShowExtensionsSelector(pluginName: String)
         fun onShowCoreCapabilities(pluginName: String)
@@ -414,19 +431,26 @@ internal object PluginSettingsXmlBuilder {
             formatNative: (Int) -> String = { it.toString() }
         ) {
             val current = prefs.getInt(prefKey, defaultValue).coerceIn(valueRange.first, valueRange.last)
-            opts += SettingsRowItem.Slider(
+            opts += SettingsRowItem.Navigation(
                 id = id,
                 title = title,
                 description = description,
-                value = current.toFloat(),
-                valueFrom = valueRange.first.toFloat(),
-                valueTo = valueRange.last.toFloat(),
-                stepSize = step.toFloat(),
-                formatValue = { formatValue(it.toInt()) },
-                onValueChange = { v ->
-                    val iv = v.toInt().coerceIn(valueRange.first, valueRange.last)
-                    prefs.edit().putInt(prefKey, iv).apply()
-                    pushOpt(nativeKey, formatNative(iv))
+                valueText = formatValue(current),
+                showChevron = false,
+                onClick = {
+                    callbacks.onShowIntSlider(
+                        title = title,
+                        valueRange = valueRange,
+                        step = step,
+                        currentValue = current,
+                        formatValue = formatValue,
+                        onConfirm = { iv ->
+                            val clamped = iv.coerceIn(valueRange.first, valueRange.last)
+                            prefs.edit().putInt(prefKey, clamped).apply()
+                            pushOpt(nativeKey, formatNative(clamped))
+                            callbacks.onChanged()
+                        }
+                    )
                 }
             )
         }
@@ -511,15 +535,35 @@ internal object PluginSettingsXmlBuilder {
                         }
                     }
                 )
-                val rampChoices = listOf(IntChoice(-1, "Auto")) + (0..10).map { IntChoice(it, it.toString()) }
-                intChoiceOpt(
+                val currentRamp = prefs.getInt(
+                    CorePreferenceKeys.OPENMPT_VOLUME_RAMPING_STRENGTH,
+                    OpenMptDefaults.volumeRampingStrength
+                )
+                val autoRamp = currentRamp < 0
+                opts += SettingsRowItem.Navigation(
                     id = "openmpt_ramping",
                     title = "Volume ramping strength",
                     description = "Controls smoothing strength for volume changes.",
-                    prefKey = CorePreferenceKeys.OPENMPT_VOLUME_RAMPING_STRENGTH,
-                    defaultValue = OpenMptDefaults.volumeRampingStrength,
-                    choices = rampChoices,
-                    nativeKey = "openmpt.volume_ramping_strength"
+                    valueText = if (autoRamp) "Auto" else currentRamp.toString(),
+                    showChevron = false,
+                    onClick = {
+                        callbacks.onShowSwitchSlider(
+                            title = "Volume ramping strength",
+                            switchLabel = "Auto",
+                            switchChecked = autoRamp,
+                            currentValue = currentRamp.coerceIn(0, 10),
+                            valueRange = 0..10,
+                            formatValueLabel = { checked, slider ->
+                                if (checked) "Current: Auto" else "Current: $slider"
+                            },
+                            onConfirm = { checked, slider ->
+                                val next = if (checked) -1 else slider.coerceIn(0, 10)
+                                prefs.edit().putInt(CorePreferenceKeys.OPENMPT_VOLUME_RAMPING_STRENGTH, next).apply()
+                                pushOpt("openmpt.volume_ramping_strength", next.toString())
+                                callbacks.onChanged()
+                            }
+                        )
+                    }
                 )
                 boolOpt(
                     id = "openmpt_ft2_ramp",
@@ -929,19 +973,26 @@ internal object PluginSettingsXmlBuilder {
                     }
                 )
                 val filtering = storedViogsfFilteringPercent(prefs)
-                opts += SettingsRowItem.Slider(
+                opts += SettingsRowItem.Navigation(
                     id = "viogsf_filter",
                     title = "PCM filtering",
                     description = "Low-pass filter on Direct Sound output.",
-                    value = filtering.toFloat(),
-                    valueFrom = 0f,
-                    valueTo = 100f,
-                    stepSize = 5f,
-                    formatValue = { "${it.toInt()}%" },
-                    onValueChange = { v ->
-                        val iv = v.toInt().coerceIn(0, 100)
-                        prefs.edit().putInt(CorePreferenceKeys.VIOGSF_FILTERING, iv).apply()
-                        pushOpt(ViogsfOptionKeys.FILTERING, (iv / 100.0).toString())
+                    valueText = "$filtering%",
+                    showChevron = false,
+                    onClick = {
+                        callbacks.onShowIntSlider(
+                            title = "PCM filtering",
+                            valueRange = 0..100,
+                            step = 5,
+                            currentValue = filtering,
+                            formatValue = { "$it%" },
+                            onConfirm = { iv ->
+                                val clamped = iv.coerceIn(0, 100)
+                                prefs.edit().putInt(CorePreferenceKeys.VIOGSF_FILTERING, clamped).apply()
+                                pushOpt(ViogsfOptionKeys.FILTERING, (clamped / 100.0).toString())
+                                callbacks.onChanged()
+                            }
+                        )
                     }
                 )
             }
@@ -962,22 +1013,27 @@ internal object PluginSettingsXmlBuilder {
                 }
                 fun nezVol(id: String, title: String, desc: String, prefKey: String, def: Int, optKey: String) {
                     val db = storedNezplugppVolumeDb(prefs, prefKey, def)
-                    opts += SettingsRowItem.Slider(
+                    val formatDb: (Int) -> String = { iv -> "${if (iv > 0) "+" else ""}$iv dB" }
+                    opts += SettingsRowItem.Navigation(
                         id = id,
                         title = title,
                         description = desc,
-                        value = db.toFloat(),
-                        valueFrom = -20f,
-                        valueTo = 20f,
-                        stepSize = 1f,
-                        formatValue = {
-                            val iv = it.toInt()
-                            "${if (iv > 0) "+" else ""}$iv dB"
-                        },
-                        onValueChange = { v ->
-                            val iv = v.toInt().coerceIn(-20, 20)
-                            prefs.edit().putInt(prefKey, iv).apply()
-                            pushOpt(optKey, iv.toString())
+                        valueText = formatDb(db),
+                        showChevron = false,
+                        onClick = {
+                            callbacks.onShowIntSlider(
+                                title = title,
+                                valueRange = -20..20,
+                                step = 1,
+                                currentValue = db,
+                                formatValue = formatDb,
+                                onConfirm = { iv ->
+                                    val clamped = iv.coerceIn(-20, 20)
+                                    prefs.edit().putInt(prefKey, clamped).apply()
+                                    pushOpt(optKey, clamped.toString())
+                                    callbacks.onChanged()
+                                }
+                            )
                         }
                     )
                 }

@@ -27,9 +27,11 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.widget.TextViewCompat
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlin.math.roundToInt
@@ -499,6 +501,7 @@ internal fun createFloatingXmlDialog(
     confirmIconRes: Int? = null,
     confirmEnabled: Boolean = true,
     confirmIsDestructive: Boolean = false,
+    confirmAsTextButton: Boolean = false,
     dismissText: String? = null,
     bodyMaxHeightDp: Float = 460f,
     headerAction: View? = null,
@@ -602,19 +605,30 @@ internal fun createFloatingXmlDialog(
             }
             footerRow.addView(btnCancel)
         }
-        val confirmStyle = if (confirmIsDestructive) {
-            com.google.android.material.R.style.Widget_Material3_Button
-        } else {
-            com.google.android.material.R.style.Widget_Material3_Button_TonalButton
+        val confirmStyle = when {
+            confirmAsTextButton -> com.google.android.material.R.style.Widget_Material3_Button_TextButton
+            confirmIsDestructive -> com.google.android.material.R.style.Widget_Material3_Button
+            else -> com.google.android.material.R.style.Widget_Material3_Button_TonalButton
         }
-        val confirmBg = if (confirmIsDestructive) palette.error else palette.secondaryContainer
-        val confirmFg = if (confirmIsDestructive) palette.onError else palette.onSecondaryContainer
+        val confirmBg = when {
+            confirmAsTextButton -> Color.TRANSPARENT
+            confirmIsDestructive -> palette.error
+            else -> palette.secondaryContainer
+        }
+        val confirmFg = when {
+            confirmAsTextButton -> palette.primary
+            confirmIsDestructive -> palette.onError
+            else -> palette.onSecondaryContainer
+        }
         val btnConfirm = MaterialButton(ContextThemeWrapper(context, confirmStyle)).apply {
             text = confirmText
             TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
             SiliconTypeface.applyWeight(this, 500)
             setTextColor(confirmFg)
             backgroundTintList = ColorStateList.valueOf(confirmBg)
+            if (confirmAsTextButton) {
+                rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.primary, 31))
+            }
             if (confirmIconRes != null) {
                 setIconResource(confirmIconRes)
                 iconSize = palette.dp(18)
@@ -627,7 +641,12 @@ internal fun createFloatingXmlDialog(
             insetBottom = 0
             minHeight = palette.dp(40)
             minimumHeight = palette.dp(40)
-            setPadding(palette.dp(if (confirmIconRes != null) 20 else 24), 0, palette.dp(24), 0)
+            val padH = when {
+                confirmAsTextButton -> palette.dp(12)
+                confirmIconRes != null -> palette.dp(20)
+                else -> palette.dp(24)
+            }
+            setPadding(padH, 0, if (confirmAsTextButton) palette.dp(12) else palette.dp(24), 0)
             stateListAnimator = null
             elevation = 0f
             isEnabled = confirmEnabled
@@ -744,4 +763,322 @@ internal fun showFloatingHelpDialog(
     }
     handle.dialog.showAdaptiveFloating()
     return handle.dialog
+}
+
+internal fun showSteppedIntSliderDialog(
+    context: Context,
+    title: String,
+    valueRange: IntRange,
+    step: Int,
+    currentValue: Int,
+    formatValue: (Int) -> String,
+    showNudgeButtons: Boolean = true,
+    nudgeStep: Int = step,
+    confirmText: String = "Apply",
+    onConfirm: (Int) -> Unit
+): AlertDialog {
+    val palette = XmlDialogPalette(context)
+    val safeStep = step.coerceAtLeast(1)
+    val safeNudge = nudgeStep.coerceAtLeast(1)
+    val min = valueRange.first
+    val max = valueRange.last
+    var selectedValue = currentValue.coerceIn(min, max)
+    fun normalize(raw: Int): Int =
+        (min + (((raw - min).toFloat() / safeStep).roundToInt() * safeStep)).coerceIn(min, max)
+
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = title,
+        confirmText = confirmText,
+        confirmAsTextButton = true,
+        dismissText = "Cancel",
+        bodyMaxHeightDp = 360f,
+        onConfirmClick = { dialog ->
+            onConfirm(selectedValue)
+            dialog.dismiss()
+        }
+    )
+
+    val valueLabel = TextView(context).apply {
+        text = formatValue(selectedValue)
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+        setTextColor(palette.onSurface)
+        SiliconTypeface.applyWeight(this, 500)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = palette.dp(10) }
+    }
+    handle.bodyContainer.addView(valueLabel)
+
+    val slider = ExpressiveSeekSliderView(context).apply {
+        valueFrom = min.toFloat()
+        valueTo = max.toFloat()
+        keyStep = safeNudge.toFloat()
+        this.value = selectedValue.toFloat()
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    }
+    val row = buildNudgeSliderRow(
+        context = context,
+        palette = palette,
+        slider = slider,
+        showNudgeButtons = showNudgeButtons,
+        onStep = { delta ->
+            val next = normalize(selectedValue + delta * safeNudge)
+            selectedValue = next
+            slider.value = next.toFloat()
+            valueLabel.text = formatValue(next)
+            next
+        },
+        min = min,
+        max = max,
+        initialValue = selectedValue
+    ) { next ->
+        selectedValue = next
+        valueLabel.text = formatValue(next)
+    }
+    slider.listener = object : ExpressiveSeekSliderView.Listener {
+        override fun onStartTrackingTouch(slider: ExpressiveSeekSliderView) = Unit
+        override fun onValueChanged(slider: ExpressiveSeekSliderView, value: Float, fromUser: Boolean) {
+            if (!fromUser) return
+            val next = normalize(value.roundToInt())
+            selectedValue = next
+            valueLabel.text = formatValue(next)
+            slider.value = next.toFloat()
+            row.updateEnabled(true, next)
+        }
+        override fun onStopTrackingTouch(slider: ExpressiveSeekSliderView) = Unit
+    }
+    handle.bodyContainer.addView(row.view)
+    handle.bodyContainer.addView(createSliderRangeLabels(context, palette, min.toString(), max.toString()))
+    handle.dialog.showAdaptiveFloating()
+    return handle.dialog
+}
+
+internal fun showSwitchSliderDialog(
+    context: Context,
+    title: String,
+    switchLabel: String,
+    switchChecked: Boolean,
+    currentValue: Int,
+    valueRange: IntRange,
+    formatValueLabel: (Boolean, Int) -> String,
+    showNudgeButtons: Boolean = true,
+    nudgeStep: Int = 1,
+    confirmText: String = "Apply",
+    onConfirm: (Boolean, Int) -> Unit
+): AlertDialog {
+    val palette = XmlDialogPalette(context)
+    val safeNudge = nudgeStep.coerceAtLeast(1)
+    val min = valueRange.first
+    val max = valueRange.last
+    var checked = switchChecked
+    var sliderVal = currentValue.coerceIn(min, max)
+
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = title,
+        confirmText = confirmText,
+        confirmAsTextButton = true,
+        dismissText = "Cancel",
+        bodyMaxHeightDp = 380f,
+        onConfirmClick = { dialog ->
+            onConfirm(checked, sliderVal)
+            dialog.dismiss()
+        }
+    )
+
+    val switchRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = palette.dp(8) }
+    }
+    switchRow.addView(TextView(context).apply {
+        text = switchLabel
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+        setTextColor(palette.onSurface)
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    })
+    val toggle = MaterialSwitch(context).apply { isChecked = checked }
+    switchRow.addView(toggle)
+    handle.bodyContainer.addView(switchRow)
+
+    val valueLabel = TextView(context).apply {
+        text = formatValueLabel(checked, sliderVal)
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+        setTextColor(palette.onSurfaceVariant)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = palette.dp(6) }
+    }
+    handle.bodyContainer.addView(valueLabel)
+
+    val slider = ExpressiveSeekSliderView(context).apply {
+        valueFrom = min.toFloat()
+        valueTo = max.toFloat()
+        keyStep = safeNudge.toFloat()
+        value = sliderVal.toFloat()
+        isEnabled = !checked
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    }
+    val row = buildNudgeSliderRow(
+        context = context,
+        palette = palette,
+        slider = slider,
+        showNudgeButtons = showNudgeButtons,
+        onStep = { delta ->
+            val next = (sliderVal + delta * safeNudge).coerceIn(min, max)
+            sliderVal = next
+            slider.value = next.toFloat()
+            valueLabel.text = formatValueLabel(checked, next)
+            next
+        },
+        min = min,
+        max = max,
+        initialValue = sliderVal
+    ) { next ->
+        sliderVal = next
+        valueLabel.text = formatValueLabel(checked, next)
+    }
+    row.updateEnabled(!checked, sliderVal)
+    slider.listener = object : ExpressiveSeekSliderView.Listener {
+        override fun onStartTrackingTouch(slider: ExpressiveSeekSliderView) = Unit
+        override fun onValueChanged(slider: ExpressiveSeekSliderView, value: Float, fromUser: Boolean) {
+            if (!fromUser) return
+            val next = value.roundToInt().coerceIn(min, max)
+            sliderVal = next
+            slider.value = next.toFloat()
+            valueLabel.text = formatValueLabel(checked, next)
+            row.updateEnabled(!checked, next)
+        }
+        override fun onStopTrackingTouch(slider: ExpressiveSeekSliderView) = Unit
+    }
+    toggle.setOnCheckedChangeListener { _, isChecked ->
+        checked = isChecked
+        slider.isEnabled = !isChecked
+        valueLabel.text = formatValueLabel(isChecked, sliderVal)
+        row.updateEnabled(!isChecked, sliderVal)
+    }
+    handle.bodyContainer.addView(row.view)
+    handle.bodyContainer.addView(createSliderRangeLabels(context, palette, min.toString(), max.toString()))
+    handle.dialog.showAdaptiveFloating()
+    return handle.dialog
+}
+
+private class NudgeSliderRowHandle(
+    val view: LinearLayout,
+    val updateEnabled: (enabled: Boolean, value: Int) -> Unit
+)
+
+private fun buildNudgeSliderRow(
+    context: Context,
+    palette: XmlDialogPalette,
+    slider: ExpressiveSeekSliderView,
+    showNudgeButtons: Boolean,
+    onStep: (Int) -> Int,
+    min: Int,
+    max: Int,
+    initialValue: Int,
+    @Suppress("UNUSED_PARAMETER") onValue: (Int) -> Unit
+): NudgeSliderRowHandle {
+    val row = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+    var decBtn: View? = null
+    var incBtn: View? = null
+    fun makeNudgeButton(iconRes: Int, cd: String, delta: Int, isStart: Boolean): View {
+        val icon = ImageView(context).apply {
+            setImageResource(iconRes)
+            setTintCompat(palette.primary)
+            layoutParams = FrameLayout.LayoutParams(palette.dp(20), palette.dp(20), Gravity.CENTER)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        return FrameLayout(context).apply {
+            isClickable = true
+            isFocusable = true
+            contentDescription = cd
+            background = xmlOutlinedRippleDrawable(
+                rippleColor = ColorUtils.setAlphaComponent(palette.primary, 31),
+                fillColor = Color.TRANSPARENT,
+                strokeColor = palette.outline,
+                strokeWidthPx = palette.dp(1),
+                cornerRadiusPx = palette.dpf(20f)
+            )
+            addView(icon)
+            layoutParams = LinearLayout.LayoutParams(palette.dp(56), palette.dp(40)).apply {
+                if (isStart) marginEnd = palette.dp(8) else marginStart = palette.dp(8)
+            }
+            setOnClickListener {
+                val next = onStep(delta)
+                val dec = decBtn
+                val inc = incBtn
+                dec?.let {
+                    it.isEnabled = next > min
+                    it.alpha = if (it.isEnabled) 1f else 0.38f
+                }
+                inc?.let {
+                    it.isEnabled = next < max
+                    it.alpha = if (it.isEnabled) 1f else 0.38f
+                }
+            }
+        }
+    }
+    if (showNudgeButtons) {
+        decBtn = makeNudgeButton(R.drawable.ic_remove, "Decrease", -1, isStart = true)
+        row.addView(decBtn)
+    }
+    row.addView(slider)
+    if (showNudgeButtons) {
+        incBtn = makeNudgeButton(R.drawable.ic_add, "Increase", 1, isStart = false)
+        row.addView(incBtn)
+    }
+    val updateEnabled: (Boolean, Int) -> Unit = { enabled, value ->
+        decBtn?.let {
+            it.isEnabled = enabled && value > min
+            it.alpha = if (it.isEnabled) 1f else 0.38f
+        }
+        incBtn?.let {
+            it.isEnabled = enabled && value < max
+            it.alpha = if (it.isEnabled) 1f else 0.38f
+        }
+    }
+    updateEnabled(slider.isEnabled, initialValue)
+    return NudgeSliderRowHandle(row, updateEnabled)
+}
+
+private fun createSliderRangeLabels(
+    context: Context,
+    palette: XmlDialogPalette,
+    minLabel: String,
+    maxLabel: String
+): LinearLayout = LinearLayout(context).apply {
+    orientation = LinearLayout.HORIZONTAL
+    layoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = palette.dp(6) }
+    fun endpoint(text: String, weight: Float): TextView = TextView(context).apply {
+        this.text = text
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+        setTextColor(palette.onSurfaceVariant)
+        SiliconTypeface.applyWeight(this, 500)
+        layoutParams = LinearLayout.LayoutParams(
+            if (weight > 0f) 0 else ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            weight
+        )
+    }
+    addView(endpoint(minLabel, 1f))
+    addView(endpoint(maxLabel, 0f))
 }
