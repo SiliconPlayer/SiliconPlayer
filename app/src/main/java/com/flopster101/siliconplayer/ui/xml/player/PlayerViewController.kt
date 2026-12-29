@@ -27,6 +27,7 @@ import com.flopster101.siliconplayer.ui.visualization.computeBlurThumbArgb
 import com.flopster101.siliconplayer.ui.xml.common.RadialGradientDrawable
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.ui.xml.dialogs.VisualizationPickerXmlDialogs
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.shape.CornerFamily
 import com.google.android.material.shape.ShapeAppearanceModel
@@ -86,6 +87,7 @@ class PlayerViewController(
         val loadingStatusText: String = "Loading track...",
         val showMetadataLoading: Boolean = false,
         val seekInProgress: Boolean = false,
+        val hasTrack: Boolean = false,
         val canPlayPause: Boolean = false,
         val canPrevious: Boolean = false,
         val canNext: Boolean = false,
@@ -310,11 +312,11 @@ class PlayerViewController(
         }
         updateSubtuneTitleFlash(state, subtuneClickable)
 
+        if (swipeTrackKey != state.swipeTrackKey) clearSeekFeedback()
         configureSwipePreview(state)
         if (state.seekStepSeconds > 0) canvasTapToSeekSeconds = state.seekStepSeconds
-        if (swipeTrackKey != state.swipeTrackKey) clearSeekFeedback()
         renderVisualizerSwitcher(state)
-        if (!state.visualizerActive) {
+        if (!state.hasTrack) {
             setFullscreenAffordance(false)
         }
         binding.playerBtnFavorite.visibility = if (state.showFavorite) View.VISIBLE else View.GONE
@@ -487,7 +489,7 @@ class PlayerViewController(
             lastTapSideForward = null
             lastTapTimestampMs = 0L
             clearSeekFeedback()
-            if (state.visualizerActive) setFullscreenAffordance(true)
+            if (state.hasTrack) setFullscreenAffordance(true)
             return
         }
         if (fraction in 0.35f..0.65f) {
@@ -496,7 +498,7 @@ class PlayerViewController(
             lastTapSideForward = null
             lastTapTimestampMs = 0L
             clearSeekFeedback()
-            if (state.visualizerActive) setFullscreenAffordance(true)
+            if (state.hasTrack) setFullscreenAffordance(true)
             return
         }
         val forward = fraction > 0.65f
@@ -537,7 +539,7 @@ class PlayerViewController(
             accumulatedSeekSeconds = 0
             activeSeekTargetPosition = null
             val runnable = Runnable {
-                if (currentState.visualizerActive) setFullscreenAffordance(true)
+                if (currentState.hasTrack) setFullscreenAffordance(true)
                 lastTapSideForward = null
                 lastTapTimestampMs = 0L
                 accumulatedSeekSeconds = 0
@@ -598,27 +600,17 @@ class PlayerViewController(
             handleSwitcherInteraction()
             stepVisualizerMode(1)
         }
-        val actionGestureDetector = android.view.GestureDetector(
-            binding.root.context,
-            object : android.view.GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent): Boolean = true
-                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    handleSwitcherInteraction()
-                    callbacks.onVisualizerAction()
-                    scheduleHideFullscreenAffordance()
-                    return true
-                }
-                override fun onLongPress(e: MotionEvent) {
-                    handleSwitcherInteraction()
-                    if (currentState.canOpenVisualizationPicker) {
-                        callbacks.onOpenVisualizationPicker()
-                    }
-                    scheduleHideFullscreenAffordance()
-                }
+        binding.playerSwitcherAction.setOnClickListener {
+            handleSwitcherInteraction()
+            callbacks.onVisualizerAction()
+            scheduleHideFullscreenAffordance()
+        }
+        binding.playerSwitcherAction.setOnLongClickListener {
+            handleSwitcherInteraction()
+            if (currentState.canOpenVisualizationPicker) {
+                callbacks.onOpenVisualizationPicker()
             }
-        )
-        binding.playerSwitcherAction.setOnTouchListener { v, event ->
-            actionGestureDetector.onTouchEvent(event)
+            scheduleHideFullscreenAffordance()
             true
         }
     }
@@ -647,7 +639,9 @@ class PlayerViewController(
     private fun renderVisualizerSwitcher(state: UiState) {
         val switcher = binding.playerVisualizerSwitcher
         binding.playerSwitcherLabel.text = state.visualizationMode.label
-        binding.playerSwitcherIcon.setImageResource(visualizerModeIconRes(state.visualizationMode))
+        binding.playerSwitcherIcon.setImageResource(
+            VisualizationPickerXmlDialogs.modeIconRes(state.visualizationMode)
+        )
         binding.playerSwitcherAction.alpha = 1f
         val hasPicker = state.canOpenVisualizationPicker && state.availableVisualizationModes.size > 1
         val hasPrevNext = switcherModes().size > 1
@@ -658,16 +652,6 @@ class PlayerViewController(
         } else {
             "${state.visualizationMode.label} visualization"
         }
-    }
-
-    private fun visualizerModeIconRes(mode: VisualizationMode): Int = when (mode) {
-        VisualizationMode.Off -> R.drawable.ic_visibility_off
-        VisualizationMode.Bars -> R.drawable.ic_graphic_eq
-        VisualizationMode.Oscilloscope -> R.drawable.ic_monitor_heart
-        VisualizationMode.VuMeters -> R.drawable.ic_equalizer
-        VisualizationMode.ChannelScope -> R.drawable.ic_monitor_heart
-        VisualizationMode.Starfield -> R.drawable.ic_star_filled
-        VisualizationMode.ProjectM -> R.drawable.ic_auto_awesome
     }
 
     private fun isInArtworkCard(rawX: Float, rawY: Float): Boolean {
@@ -1088,8 +1072,7 @@ class PlayerViewController(
                     swipeHoriz = false
                     swipeTracking = false
                     pendingSwipeOffsetPx = 0f
-                    tapCandidate = (currentState.visualizerActive ||
-                        (currentState.canSeek && canvasTapToSeekSeconds > 0)) &&
+                    tapCandidate = currentState.hasTrack &&
                         isInArtworkCard(event.rawX, event.rawY)
                     draggingDown = false
                     dragTranslation = 0f

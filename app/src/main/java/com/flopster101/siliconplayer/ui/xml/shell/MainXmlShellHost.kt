@@ -3680,6 +3680,7 @@ class MainXmlShellHost(
             isLoading = activeTrackLoading,
             showMetadataLoading = hasTrackLoaded && activeTrackLoading && rawTitle.isBlank(),
             seekInProgress = seekBusy,
+            hasTrack = hasTrackLoaded && file != null,
             canPlayPause = hasTrackLoaded,
             canPrevious = transport.previousEnabled,
             canNext = transport.nextEnabled,
