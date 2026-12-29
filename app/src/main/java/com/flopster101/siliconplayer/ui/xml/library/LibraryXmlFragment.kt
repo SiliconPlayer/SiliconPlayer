@@ -40,6 +40,7 @@ import com.flopster101.siliconplayer.suggestedPlaylistExportFileName
 import com.flopster101.siliconplayer.platform.exportPlaylistToUri
 import com.flopster101.siliconplayer.platform.sharePlaylist
 import com.flopster101.siliconplayer.removeStoredPlaylistEntries
+import com.flopster101.siliconplayer.removeStoredPlaylistEntry
 import androidx.activity.result.contract.ActivityResultContracts
 import com.flopster101.siliconplayer.appendStoredPlaylistEntries
 import com.flopster101.siliconplayer.upsertFavoriteTrack
@@ -69,6 +70,8 @@ import com.flopster101.siliconplayer.platform.saveNormalizedPlaylistCover
 import com.flopster101.siliconplayer.ui.screens.ArtistContentMode
 import com.flopster101.siliconplayer.ui.screens.PLAYLIST_COVER_TINT_PALETTE
 import com.flopster101.siliconplayer.ui.xml.dialogs.ColorPickerXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.PlaylistXmlDialogs
+import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingConfirmDialog
 import com.flopster101.siliconplayer.PlaylistMetadataRefresher
 import com.flopster101.siliconplayer.platform.androidArtworkCacheSupport
 import com.flopster101.siliconplayer.platform.DefaultTrackProbeSupport
@@ -109,7 +112,6 @@ import com.flopster101.siliconplayer.PlaylistTrackEntry
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.StoredPlaylist
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
-import com.flopster101.siliconplayer.databinding.DialogNameInputBinding
 import com.flopster101.siliconplayer.databinding.DialogPlaylistCoverBinding
 import com.flopster101.siliconplayer.databinding.FragmentLibraryBinding
 import com.flopster101.siliconplayer.effectiveTitle
@@ -271,22 +273,21 @@ internal class LibraryXmlFragment : Fragment() {
         binding.fabActionImportButton.setOnClickListener(importAction)
         val folderAction = View.OnClickListener {
             setFabMenuExpanded(false)
-            showNameInputDialog(
-                title = "New folder",
-                initial = "",
-                placeholder = uniqueTitle("New folder", playlistState.folders.map { it.title }),
-                confirmText = "Create"
+            PlaylistXmlDialogs.showNewFolder(
+                context = requireContext(),
+                existingTitles = playlistState.folders
+                    .filter { it.parentFolderId == selectedPlaylistFolderId }
+                    .map { it.title }
+                    .toSet()
             ) { name -> createFolder(name) }
         }
         binding.fabActionFolder.setOnClickListener(folderAction)
         binding.fabActionFolderButton.setOnClickListener(folderAction)
         val createAction = View.OnClickListener {
             setFabMenuExpanded(false)
-            showNameInputDialog(
-                title = "Name your playlist",
-                initial = "",
-                placeholder = uniqueTitle("My Playlist", playlistState.playlists.map { it.title }),
-                confirmText = "Create"
+            PlaylistXmlDialogs.showNewPlaylist(
+                context = requireContext(),
+                existingTitles = playlistState.playlists.map { it.title }.toSet()
             ) { name -> createPlaylist(name) }
         }
         binding.fabActionCreate.setOnClickListener(createAction)
@@ -1581,11 +1582,12 @@ internal class LibraryXmlFragment : Fragment() {
                     },
                     SiliconPopupMenu.Entry.Action("Duplicate", iconRes = R.drawable.ic_content_copy) {
                         val defaultTitle = uniqueTitle("Favorites (Copy)", playlistState.playlists.map { it.title })
-                        showNameInputDialog(
-                            title = "Duplicate playlist",
-                            initial = defaultTitle,
-                            placeholder = defaultTitle,
-                            confirmText = "Duplicate"
+                        PlaylistXmlDialogs.showNewPlaylist(
+                            context = requireContext(),
+                            existingTitles = playlistState.playlists.map { it.title }.toSet(),
+                            dialogTitle = "Duplicate playlist",
+                            confirmText = "Duplicate",
+                            initialTitle = defaultTitle
                         ) { newTitle ->
                             val copy = StoredPlaylist(title = newTitle, entries = favorites.entries)
                             persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
@@ -1618,7 +1620,13 @@ internal class LibraryXmlFragment : Fragment() {
                         },
                         SiliconPopupMenu.Entry.Action("Move to folder\u2026", iconRes = R.drawable.ic_folder) {
                             val disallowed = getDescendantFolderIds(playlistState.folders, item.id) + item.id
-                            showMoveToFolderDialog(item.title, disallowed) { target ->
+                            PlaylistXmlDialogs.showMoveToFolder(
+                                context = requireContext(),
+                                itemTitle = item.title,
+                                currentFolderId = folder?.parentFolderId,
+                                allFolders = playlistState.folders,
+                                disallowedFolderIds = disallowed
+                            ) { target ->
                                 persistPlaylistState(movePlaylistFolder(playlistState, item.id, target))
                             }
                         },
@@ -1662,7 +1670,12 @@ internal class LibraryXmlFragment : Fragment() {
                         refreshPlaylistMetadata(item.id)
                     })
                     add(SiliconPopupMenu.Entry.Action("Move to folder\u2026", iconRes = R.drawable.ic_folder) {
-                        showMoveToFolderDialog(item.title, emptySet()) { target ->
+                        PlaylistXmlDialogs.showMoveToFolder(
+                            context = requireContext(),
+                            itemTitle = item.title,
+                            currentFolderId = pl?.folderId,
+                            allFolders = playlistState.folders
+                        ) { target ->
                             persistPlaylistState(movePlaylistToFolder(playlistState, item.id, target))
                         }
                     })
@@ -1760,30 +1773,60 @@ internal class LibraryXmlFragment : Fragment() {
 
     private fun showPlaylistDestinationDialog(entries: List<PlaylistTrackEntry>) {
         if (entries.isEmpty()) return
-        val playlists = playlistState.playlists
-        val labels = playlists.map { it.title } + "New playlist"
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Add to playlist")
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (which == playlists.size) {
-                    showNameInputDialog(
-                        title = "Name your playlist",
-                        initial = "",
-                        placeholder = uniqueTitle("My Playlist", playlistState.playlists.map { it.title }),
-                        confirmText = "Create"
-                    ) { name ->
+        val ctx = requireContext()
+        var sheetHandle: com.flopster101.siliconplayer.ui.xml.dialogs.AddToPlaylistSheetHandle? = null
+        val pendingSources = entries.map { it.source }.toSet()
+        sheetHandle = PlaylistXmlDialogs.showAddToPlaylistSheet(
+            context = ctx,
+            playlists = playlistState.playlists,
+            favorites = playlistState.favorites,
+            pendingSources = pendingSources,
+            onConfirm = { playlistId, newTitle ->
+                val next = when {
+                    playlistId == FAVORITES_PLAYLIST_ID -> {
+                        Toast.makeText(
+                            ctx,
+                            if (entries.size == 1) "Added to favorites" else "Added ${entries.size} tracks to favorites",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        upsertFavoriteTracks(playlistState, entries)
+                    }
+                    playlistId != null -> {
+                        val targetName = playlistState.playlists.firstOrNull { it.id == playlistId }?.title ?: "playlist"
+                        Toast.makeText(ctx, "Added to $targetName", Toast.LENGTH_SHORT).show()
+                        appendStoredPlaylistEntries(playlistState, playlistId, entries)
+                    }
+                    else -> {
                         val created = StoredPlaylist(
-                            title = name,
+                            title = newTitle,
                             entries = entries,
                             folderId = selectedPlaylistFolderId
                         )
-                        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + created))
-                        enterDetailWithAnimation(DetailScreen.Playlist(created.id, created.title))
+                        Toast.makeText(ctx, "Added to \"$newTitle\"", Toast.LENGTH_SHORT).show()
+                        playlistState.copy(playlists = playlistState.playlists + created)
                     }
-                } else persistPlaylistState(appendStoredPlaylistEntries(playlistState, playlists[which].id, entries))
+                }
+                persistPlaylistState(next)
+                sheetHandle?.update(next.playlists, next.favorites)
+            },
+            onRemoveFromPlaylist = { playlistId ->
+                val single = entries.singleOrNull() ?: return@showAddToPlaylistSheet
+                val next = if (playlistId == FAVORITES_PLAYLIST_ID) {
+                    val ids = playlistState.favorites.filter { samePath(it.source, single.source) }.map { it.id }.toSet()
+                    if (ids.isEmpty()) return@showAddToPlaylistSheet
+                    Toast.makeText(ctx, "Removed from favorites", Toast.LENGTH_SHORT).show()
+                    removeFavoriteTracks(playlistState, ids)
+                } else {
+                    val target = playlistState.playlists.firstOrNull { it.id == playlistId } ?: return@showAddToPlaylistSheet
+                    val matchId = target.entries.firstOrNull { samePath(it.source, single.source) }?.id
+                        ?: return@showAddToPlaylistSheet
+                    Toast.makeText(ctx, "Removed from ${target.title}", Toast.LENGTH_SHORT).show()
+                    removeStoredPlaylistEntry(playlistState, playlistId, matchId)
+                }
+                persistPlaylistState(next)
+                sheetHandle?.update(next.playlists, next.favorites)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        )
     }
 
     private fun showAddTracksDialog() {
@@ -1943,29 +1986,6 @@ internal class LibraryXmlFragment : Fragment() {
         }
     }
 
-    private fun showMoveToFolderDialog(
-        itemTitle: String,
-        disallowedFolderIds: Set<String>,
-        onSelect: (String?) -> Unit
-    ) {
-        val options = mutableListOf<Pair<String, String?>>("Root (No folder)" to null)
-        playlistState.folders
-            .filterNot { it.id in disallowedFolderIds }
-            .forEach { folder ->
-                val path = resolveFolderPath(playlistState.folders, folder.id)
-                val prefix = if (path.size > 1) "— ".repeat(path.size - 1) else ""
-                options += "$prefix${folder.title}" to folder.id
-            }
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Move to folder")
-            .setMessage("Select destination for \"$itemTitle\":")
-            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
-                onSelect(options[which].second)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     private fun showPlaylistDetailHeaderMenu(anchor: View) {
         val detail = activeDetail ?: return
         val isFavorites = detail is DetailScreen.Favorites
@@ -1985,7 +2005,12 @@ internal class LibraryXmlFragment : Fragment() {
             })
             if (!isFavorites && pl != null) {
                 add(SiliconPopupMenu.Entry.Action("Move to folder\u2026", iconRes = R.drawable.ic_folder) {
-                    showMoveToFolderDialog(pl.title, emptySet()) { target ->
+                    PlaylistXmlDialogs.showMoveToFolder(
+                        context = requireContext(),
+                        itemTitle = pl.title,
+                        currentFolderId = pl.folderId,
+                        allFolders = playlistState.folders
+                    ) { target ->
                         persistPlaylistState(movePlaylistToFolder(playlistState, pl.id, target))
                     }
                 })
@@ -2020,11 +2045,12 @@ internal class LibraryXmlFragment : Fragment() {
             add(SiliconPopupMenu.Entry.Action("Duplicate playlist", iconRes = R.drawable.ic_content_copy) {
                 if (isFavorites) {
                     val defaultTitle = uniqueTitle("Favorites (Copy)", playlistState.playlists.map { it.title })
-                    showNameInputDialog(
-                        title = "Duplicate playlist",
-                        initial = defaultTitle,
-                        placeholder = defaultTitle,
-                        confirmText = "Duplicate"
+                    PlaylistXmlDialogs.showNewPlaylist(
+                        context = requireContext(),
+                        existingTitles = playlistState.playlists.map { it.title }.toSet(),
+                        dialogTitle = "Duplicate playlist",
+                        confirmText = "Duplicate",
+                        initialTitle = defaultTitle
                     ) { newTitle ->
                         val copy = StoredPlaylist(title = newTitle, entries = entries)
                         persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
@@ -2141,16 +2167,21 @@ internal class LibraryXmlFragment : Fragment() {
     private fun confirmRemoveSelectedEntries() {
         val ids = selectedEntryIds.toSet()
         if (ids.isEmpty()) return
-        MaterialAlertDialogBuilder(requireContext()).setTitle("Remove ${formatCount(ids.size, "track", "tracks")}?")
-            .setPositiveButton("Remove") { _, _ ->
-                val next = when (val detail = activeDetail) {
-                    DetailScreen.Favorites -> removeFavoriteTracks(playlistState, ids)
-                    is DetailScreen.Playlist -> removeStoredPlaylistEntries(playlistState, detail.playlistId, ids)
-                    else -> return@setPositiveButton
-                }
-                selectedEntryIds.clear()
-                persistPlaylistState(next)
-            }.setNegativeButton("Cancel", null).show()
+        showFloatingConfirmDialog(
+            context = requireContext(),
+            title = "Remove ${formatCount(ids.size, "track", "tracks")}?",
+            message = "Remove the selected tracks from this playlist?",
+            confirmText = "Remove",
+            destructive = true
+        ) {
+            val next = when (val detail = activeDetail) {
+                DetailScreen.Favorites -> removeFavoriteTracks(playlistState, ids)
+                is DetailScreen.Playlist -> removeStoredPlaylistEntries(playlistState, detail.playlistId, ids)
+                else -> return@showFloatingConfirmDialog
+            }
+            selectedEntryIds.clear()
+            persistPlaylistState(next)
+        }
     }
 
     private fun removeEntryFromActivePlaylist(entryId: String) {
@@ -2205,23 +2236,29 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     private fun confirmDeleteAllEntries(isFavorites: Boolean, playlistId: String?, title: String) {
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete all entries in $title?")
-            .setPositiveButton("Delete all") { _, _ ->
-                val next = if (isFavorites) {
-                    playlistState.copy(favorites = emptyList())
-                } else {
-                    playlistState.copy(
-                        playlists = playlistState.playlists.map { pl ->
-                            if (pl.id == playlistId) pl.copy(entries = emptyList(), updatedAtMs = System.currentTimeMillis())
-                            else pl
-                        }
-                    )
-                }
-                persistPlaylistState(next)
+        showFloatingConfirmDialog(
+            context = requireContext(),
+            title = if (isFavorites) "Delete all favorites?" else "Delete all entries?",
+            message = if (isFavorites) {
+                "This will remove every track from Favorites."
+            } else {
+                "This will remove every track from \"$title\"."
+            },
+            confirmText = "Delete all",
+            destructive = true
+        ) {
+            val next = if (isFavorites) {
+                playlistState.copy(favorites = emptyList())
+            } else {
+                playlistState.copy(
+                    playlists = playlistState.playlists.map { pl ->
+                        if (pl.id == playlistId) pl.copy(entries = emptyList(), updatedAtMs = System.currentTimeMillis())
+                        else pl
+                    }
+                )
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            persistPlaylistState(next)
+        }
     }
 
     private fun togglePinPlaylist(playlistId: String) {
@@ -2236,11 +2273,12 @@ internal class LibraryXmlFragment : Fragment() {
     private fun duplicatePlaylist(playlistId: String) {
         val src = playlistState.playlists.firstOrNull { it.id == playlistId } ?: return
         val defaultTitle = uniqueTitle("${src.title} (Copy)", playlistState.playlists.map { it.title })
-        showNameInputDialog(
-            title = "Duplicate playlist",
-            initial = defaultTitle,
-            placeholder = defaultTitle,
-            confirmText = "Duplicate"
+        PlaylistXmlDialogs.showNewPlaylist(
+            context = requireContext(),
+            existingTitles = playlistState.playlists.map { it.title }.toSet(),
+            dialogTitle = "Duplicate playlist",
+            confirmText = "Duplicate",
+            initialTitle = defaultTitle
         ) { newTitle ->
             val copy = duplicateStoredPlaylist(src, newTitle)
             persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
@@ -2697,12 +2735,10 @@ internal class LibraryXmlFragment : Fragment() {
             Toast.makeText(ctx, "No valid tracks found in playlist", Toast.LENGTH_SHORT).show()
             return
         }
-        val defaultTitle = uniqueTitle(doc.title.ifBlank { "My Playlist" }, playlistState.playlists.map { it.title })
-        showNameInputDialog(
-            title = "Name your playlist",
-            initial = doc.title,
-            placeholder = defaultTitle,
-            confirmText = "Create"
+        PlaylistXmlDialogs.showNewPlaylist(
+            context = ctx,
+            existingTitles = playlistState.playlists.map { it.title }.toSet(),
+            initialTitle = doc.title
         ) { name ->
             val playlist = StoredPlaylist(
                 title = name,
@@ -2780,72 +2816,47 @@ internal class LibraryXmlFragment : Fragment() {
         SiliconPopupMenu.show(anchor, entries)
     }
 
-    private fun showCreateChooserDialog() {
-        val options = arrayOf("New playlist", "New folder", "Import playlist")
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Create")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showNameInputDialog(
-                        title = "Name your playlist",
-                        initial = "",
-                        placeholder = uniqueTitle("My Playlist", playlistState.playlists.map { it.title }),
-                        confirmText = "Create"
-                    ) { name -> createPlaylist(name) }
-                    1 -> showNameInputDialog(
-                        title = "New folder",
-                        initial = "",
-                        placeholder = uniqueTitle("New folder", playlistState.folders.map { it.title }),
-                        confirmText = "Create"
-                    ) { name -> createFolder(name) }
-                    else -> showImportPlaylistPickerChoice()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     private fun showRenameDialog(item: LibraryEntryUiItem) {
-        val isFolder = item.kind == LibraryEntryKind.Folder
-        showNameInputDialog(
-            title = if (isFolder) "Rename folder" else "Rename playlist",
-            initial = item.title,
-            placeholder = item.title,
-            confirmText = "Rename"
-        ) { newName ->
-            val updated = when (item.kind) {
-                LibraryEntryKind.Folder -> renamePlaylistFolder(playlistState, item.id, newName)
-                LibraryEntryKind.Playlist -> renameStoredPlaylist(playlistState, item.id, newName)
-                else -> return@showNameInputDialog
+        if (item.kind == LibraryEntryKind.Folder) {
+            PlaylistXmlDialogs.showRenameFolder(requireContext(), item.title) { newName ->
+                persistPlaylistState(renamePlaylistFolder(playlistState, item.id, newName))
             }
-            persistPlaylistState(updated)
+        } else if (item.kind == LibraryEntryKind.Playlist) {
+            PlaylistXmlDialogs.showRenamePlaylist(requireContext(), item.title) { newName ->
+                persistPlaylistState(renameStoredPlaylist(playlistState, item.id, newName))
+            }
         }
     }
 
     private fun confirmDeleteItem(item: LibraryEntryUiItem) {
         if (item.kind == LibraryEntryKind.Folder) {
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Delete ${item.title}?")
-                .setMessage("Keep playlists in the parent folder or delete all contained playlists?")
-                .setPositiveButton("Keep playlists") { _, _ ->
-                    persistPlaylistState(deletePlaylistFolder(playlistState, item.id, false))
+            val descendantFolderIds = getDescendantFolderIds(playlistState.folders, item.id) + item.id
+            val hasContents = playlistState.playlists.any { it.folderId in descendantFolderIds }
+            PlaylistXmlDialogs.showDeleteFolder(
+                context = requireContext(),
+                folderTitle = item.title,
+                hasContents = hasContents
+            ) { deletePlaylists ->
+                if (selectedPlaylistFolderId == item.id ||
+                    (selectedPlaylistFolderId != null &&
+                        item.id in resolveFolderPath(playlistState.folders, selectedPlaylistFolderId).map { it.id })
+                ) {
+                    val folder = playlistState.folders.firstOrNull { it.id == item.id }
+                    selectedPlaylistFolderId = folder?.parentFolderId
                 }
-                .setNeutralButton("Delete all") { _, _ ->
-                    persistPlaylistState(deletePlaylistFolder(playlistState, item.id, true))
-                }
-                .setNegativeButton("Cancel", null).show()
+                persistPlaylistState(deletePlaylistFolder(playlistState, item.id, deletePlaylists))
+            }
             return
         }
         if (item.kind != LibraryEntryKind.Playlist) return
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete playlist?")
-            .setMessage("Are you sure you want to delete \"${item.title}\"? This cannot be undone.")
-            .setPositiveButton("Delete") { _, _ ->
-                if ((activeDetail as? DetailScreen.Playlist)?.playlistId == item.id) activeDetail = null
-                persistPlaylistState(removeStoredPlaylist(playlistState, item.id))
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        PlaylistXmlDialogs.showDeleteConfirm(
+            context = requireContext(),
+            title = "Delete playlist?",
+            message = "Are you sure you want to delete \"${item.title}\"? This cannot be undone."
+        ) {
+            if ((activeDetail as? DetailScreen.Playlist)?.playlistId == item.id) activeDetail = null
+            persistPlaylistState(removeStoredPlaylist(playlistState, item.id))
+        }
     }
 
     private fun createPlaylist(title: String) {
@@ -2877,42 +2888,6 @@ internal class LibraryXmlFragment : Fragment() {
             suffix += 1
         }
         return candidate
-    }
-
-    private fun showNameInputDialog(
-        title: String,
-        initial: String,
-        placeholder: String = "Name",
-        confirmText: String = "Save",
-        onConfirm: (String) -> Unit
-    ) {
-        val ctx = requireContext()
-        val binding = DialogNameInputBinding.inflate(LayoutInflater.from(ctx))
-        binding.etNameInput.setText(initial)
-        binding.etNameInput.setSelection(initial.length)
-        binding.etNameInput.hint = placeholder
-        val dialog = MaterialAlertDialogBuilder(ctx)
-            .setTitle(title)
-            .setView(binding.root)
-            .setPositiveButton(confirmText, null)
-            .setNegativeButton("Cancel", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val value = binding.etNameInput.text?.toString()?.trim().orEmpty()
-                if (value.isNotEmpty()) {
-                    dialog.dismiss()
-                    onConfirm(value)
-                } else if (placeholder.isNotBlank() && placeholder != "Name") {
-                    dialog.dismiss()
-                    onConfirm(placeholder)
-                } else {
-                    Toast.makeText(ctx, "Name cannot be empty", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        dialog.show()
-        binding.etNameInput.requestFocus()
     }
 
     private fun formatCount(count: Int, singular: String, plural: String): String =

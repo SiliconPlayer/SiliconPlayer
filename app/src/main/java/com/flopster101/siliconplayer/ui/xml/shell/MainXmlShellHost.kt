@@ -221,12 +221,15 @@ import com.flopster101.siliconplayer.export.AudioExportRepeatMode
 import com.flopster101.siliconplayer.export.AudioExportSampleFormat
 import com.flopster101.siliconplayer.export.AudioExportUiRequest
 import com.flopster101.siliconplayer.export.AndroidAudioExportService
+import com.flopster101.siliconplayer.ui.xml.dialogs.AddToPlaylistSheetHandle
 import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelControlsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlayWithCoreOption
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlayWithXmlDialog
-import com.flopster101.siliconplayer.ui.xml.dialogs.PlaylistChoiceItem
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlaylistXmlDialogs
+import com.flopster101.siliconplayer.appendStoredPlaylistEntries
+import com.flopster101.siliconplayer.FAVORITES_PLAYLIST_ID
+import com.flopster101.siliconplayer.removeStoredPlaylistEntry
 import com.flopster101.siliconplayer.ui.xml.dialogs.TrackInfoXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.UrlOrPathXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.VisualizationPickerXmlDialogs
@@ -1359,7 +1362,7 @@ class MainXmlShellHost(
                             when (item.kind) {
                                 BrowserEntryKind.PREVIEW_TEXT -> {
                                     if (isSupportedPlaylistFileName(item.title)) {
-                                        loadAndPlayTrack(file.absolutePath, item.title, null)
+                                        openLocalPlaylistFile(file)
                                     } else {
                                         browserFragment()?.openTextPreview(item)
                                     }
@@ -1589,59 +1592,99 @@ class MainXmlShellHost(
     }
 
     private fun showAddToPlaylistDialog(path: String, title: String?, artist: String?) {
-        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        val state = readPlaylistLibraryState(prefs)
         val effectiveTitle = title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(File(path).name)
-        val choices = state.playlists.map { pl ->
-            PlaylistChoiceItem(
-                id = pl.id,
-                name = pl.title,
-                subtitle = if (pl.entries.size == 1) "1 track" else "${pl.entries.size} tracks"
-            )
-        }
         val entry = PlaylistTrackEntry(
             source = path,
             title = effectiveTitle,
-            artist = artist
+            artist = artist?.takeIf { it.isNotBlank() && it != "Unknown Artist" }
         )
-        PlaylistXmlDialogs.showAddToPlaylistSheet(
+        showAddToPlaylistDialog(entry)
+    }
+
+    private fun showAddToPlaylistDialog(entry: PlaylistTrackEntry) {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val initialState = readPlaylistLibraryState(prefs)
+        var sheetHandle: AddToPlaylistSheetHandle? = null
+
+        fun commitState(updated: PlaylistLibraryState) {
+            writePlaylistLibraryState(prefs, updated)
+            val currentActiveId = activePlaylist?.id
+            if (currentActiveId != null) {
+                updated.playlists.firstOrNull { it.id == currentActiveId }?.let { latestActive ->
+                    activePlaylist = latestActive
+                }
+            }
+            refreshLibraryFragment()
+            refreshHomeFragment()
+            sheetHandle?.update(updated.playlists, updated.favorites)
+        }
+
+        sheetHandle = PlaylistXmlDialogs.showAddToPlaylistSheet(
             context = activity,
-            trackTitle = effectiveTitle,
-            playlists = choices,
-            onSelectPlaylist = { playlistId ->
+            playlists = initialState.playlists,
+            favorites = initialState.favorites,
+            pendingSources = setOf(entry.source),
+            onConfirm = { playlistId, newTitle ->
                 val latest = readPlaylistLibraryState(prefs)
-                val updated = latest.copy(
-                    playlists = latest.playlists.map { pl ->
-                        if (pl.id == playlistId) {
-                            pl.copy(
-                                entries = pl.entries + entry,
-                                updatedAtMs = System.currentTimeMillis()
-                            )
-                        } else {
-                            pl
+                when {
+                    playlistId == FAVORITES_PLAYLIST_ID -> {
+                        val updated = upsertFavoriteTrack(latest, entry)
+                        commitState(updated)
+                        if (activeTrackSourceId?.let { samePath(it, entry.source) } == true ||
+                            activeTrackPath?.let { samePath(it, entry.source) } == true
+                        ) {
+                            activeTrackIsFavorited = true
+                            pushPlaybackUiState(lastKnownPlaying)
                         }
+                        Toast.makeText(activity, "Added to favorites", Toast.LENGTH_SHORT).show()
                     }
-                )
-                writePlaylistLibraryState(prefs, updated)
-                refreshLibraryFragment()
-                Toast.makeText(activity, "Added to playlist", Toast.LENGTH_SHORT).show()
+                    playlistId != null -> {
+                        val targetTitle = latest.playlists.firstOrNull { it.id == playlistId }?.title ?: "playlist"
+                        val updated = appendStoredPlaylistEntries(latest, playlistId, listOf(entry))
+                        commitState(updated)
+                        Toast.makeText(activity, "Added to $targetTitle", Toast.LENGTH_SHORT).show()
+                    }
+                    else -> {
+                        val created = StoredPlaylist(
+                            title = newTitle,
+                            entries = listOf(entry),
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                        val updated = latest.copy(playlists = latest.playlists + created)
+                        commitState(updated)
+                        Toast.makeText(activity, "Added to \"$newTitle\"", Toast.LENGTH_SHORT).show()
+                    }
+                }
             },
-            onCreateNewPlaylist = {
-                PlaylistXmlDialogs.showNameInput(
-                    context = activity,
-                    title = "New playlist",
-                    hint = "Playlist name",
-                    positiveLabel = "Create"
-                ) { name ->
-                    val latest = readPlaylistLibraryState(prefs)
-                    val created = StoredPlaylist(
-                        title = name,
-                        entries = listOf(entry),
-                        updatedAtMs = System.currentTimeMillis()
-                    )
-                    writePlaylistLibraryState(prefs, latest.copy(playlists = latest.playlists + created))
-                    refreshLibraryFragment()
-                    Toast.makeText(activity, "Added to \"$name\"", Toast.LENGTH_SHORT).show()
+            onRemoveFromPlaylist = { playlistId ->
+                val latest = readPlaylistLibraryState(prefs)
+                if (playlistId == FAVORITES_PLAYLIST_ID) {
+                    val matchId = latest.favorites.firstOrNull {
+                        (it.subtuneIndex == entry.subtuneIndex || it.subtuneIndex == null) &&
+                            samePath(it.source, entry.source)
+                    }?.id ?: latest.favorites.firstOrNull { samePath(it.source, entry.source) }?.id
+                    if (matchId != null) {
+                        val updated = removeFavoriteTrack(latest, matchId)
+                        commitState(updated)
+                        if (activeTrackSourceId?.let { samePath(it, entry.source) } == true ||
+                            activeTrackPath?.let { samePath(it, entry.source) } == true
+                        ) {
+                            activeTrackIsFavorited = false
+                            pushPlaybackUiState(lastKnownPlaying)
+                        }
+                        Toast.makeText(activity, "Removed from favorites", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val target = latest.playlists.firstOrNull { it.id == playlistId } ?: return@showAddToPlaylistSheet
+                    val matchId = target.entries.firstOrNull {
+                        (it.subtuneIndex == entry.subtuneIndex || it.subtuneIndex == null) &&
+                            samePath(it.source, entry.source)
+                    }?.id ?: target.entries.firstOrNull { samePath(it.source, entry.source) }?.id
+                    if (matchId != null) {
+                        val updated = removeStoredPlaylistEntry(latest, playlistId, matchId)
+                        commitState(updated)
+                        Toast.makeText(activity, "Removed from ${target.title}", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         )
@@ -3104,14 +3147,70 @@ class MainXmlShellHost(
         return true
     }
 
-    private fun openLocalPlaylistFile(file: File) {
-        val document = parsePlaylistFileDocument(file, file.absolutePath) ?: return
-        if (document.entries.isEmpty()) {
-            Toast.makeText(activity, "Unable to open playlist", Toast.LENGTH_SHORT).show()
-            return
+    private fun savePlaylistDocumentToLibrary(document: com.flopster101.siliconplayer.ParsedPlaylistDocument) {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val state = readPlaylistLibraryState(prefs)
+        PlaylistXmlDialogs.showNewPlaylist(
+            context = activity,
+            existingTitles = state.playlists.map { it.title }.toSet(),
+            initialTitle = document.title
+        ) { name ->
+            val latest = readPlaylistLibraryState(prefs)
+            val saved = buildImportedPlaylist(document).copy(
+                title = name,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            writePlaylistLibraryState(prefs, latest.copy(playlists = latest.playlists + saved))
+            refreshLibraryFragment()
+            Toast.makeText(activity, "Saved \"$name\"", Toast.LENGTH_SHORT).show()
         }
-        val playlist = buildImportedPlaylist(document)
-        playStoredPlaylist(playlist, shuffle = false)
+    }
+
+    private fun openLocalPlaylistFile(file: File) {
+        ioExecutor.execute {
+            val document = runCatching { parsePlaylistFileDocument(file, file.absolutePath) }.getOrNull()
+            mainHandler.post {
+                if (document == null || document.entries.isEmpty()) {
+                    Toast.makeText(activity, "Unable to open playlist", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                PlaylistXmlDialogs.showPlaylistOpenAction(
+                    context = activity,
+                    title = document.title,
+                    entryCount = document.entries.size,
+                    onPlayNow = {
+                        playStoredPlaylist(buildImportedPlaylist(document), shuffle = false)
+                    },
+                    onBrowseEntries = {
+                        PlayerSelectorsXmlDialogs.showActivePlaylist(
+                            context = activity,
+                            title = "Playlist",
+                            subtitle = document.title,
+                            shuffleActive = false,
+                            entries = document.entries,
+                            currentEntryId = null,
+                            onSelectEntry = { entry ->
+                                playStoredPlaylist(
+                                    buildImportedPlaylist(document),
+                                    shuffle = false,
+                                    entryId = entry.id
+                                )
+                            },
+                            onSaveAsPlaylist = { savePlaylistDocumentToLibrary(document) },
+                            onEntryAddTrackToPlaylist = { entry -> showAddToPlaylistDialog(entry) },
+                            onEntryToggleFavorite = { entry ->
+                                toggleFavoriteSource(entry.source, entry.title, entry.artist)
+                            },
+                            isEntryFavorite = { entry ->
+                                readPlaylistLibraryState(prefs).favorites.any { samePath(it.source, entry.source) }
+                            }
+                        )
+                    },
+                    onSaveAsPlaylist = { savePlaylistDocumentToLibrary(document) }
+                )
+            }
+        }
     }
 
     private fun swipeAdjacentFileKey(offset: Int): String? {
@@ -3887,25 +3986,34 @@ class MainXmlShellHost(
     private fun showActivePlaylistSelector() {
         val playlist = activePlaylist ?: return
         if (playlist.entries.isEmpty()) return
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         PlayerSelectorsXmlDialogs.showActivePlaylist(
             context = activity,
             title = "Playlist",
             subtitle = playlist.title,
             shuffleActive = activePlaylistShuffleActive,
             entries = playlist.entries,
-            currentEntryId = activePlaylistEntryId
-        ) { entry ->
-            activePlaylistEntryId = entry.id
-            runCatching {
-                playbackSession?.activate(
-                    playlist,
-                    shuffle = activePlaylistShuffleActive,
-                    entryId = entry.id,
-                    reorder = false
-                )
+            currentEntryId = activePlaylistEntryId,
+            onSelectEntry = { entry ->
+                activePlaylistEntryId = entry.id
+                runCatching {
+                    playbackSession?.activate(
+                        playlist,
+                        shuffle = activePlaylistShuffleActive,
+                        entryId = entry.id,
+                        reorder = false
+                    )
+                }
+                playQueueEntry(entry)
+            },
+            onEntryAddTrackToPlaylist = { entry -> showAddToPlaylistDialog(entry) },
+            onEntryToggleFavorite = { entry ->
+                toggleFavoriteSource(entry.source, entry.title, entry.artist)
+            },
+            isEntryFavorite = { entry ->
+                readPlaylistLibraryState(prefs).favorites.any { samePath(it.source, entry.source) }
             }
-            playQueueEntry(entry)
-        }
+        )
     }
 
     private fun audioPrefs(): AndroidAppPreferences =
@@ -4340,8 +4448,19 @@ class MainXmlShellHost(
         override fun onSubtuneClick() = showSubtuneSelectorDialog()
 
         override fun onAddToPlaylist() {
-            val path = activeTrackPath ?: return
-            showAddToPlaylistDialog(path, activeTrackTitle, activeTrackArtist)
+            val source = activeTrackSourceId?.takeIf { it.isNotBlank() } ?: activeTrackPath ?: return
+            val effectiveTitle = activeTrackTitle.takeIf { it.isNotBlank() }
+                ?: inferredDisplayTitleForName(File(source).name)
+            val entry = PlaylistTrackEntry(
+                source = source,
+                title = effectiveTitle,
+                artist = activeTrackArtist.takeIf { it.isNotBlank() && it != "Unknown Artist" },
+                album = activeTrackAlbum.takeIf { it.isNotBlank() },
+                durationSecondsOverride = activeTrackDuration.takeIf { it.isFinite() && it > 0.0 },
+                subtuneIndex = activeTrackCurrentSubtuneIndex.takeIf { activeTrackSubtuneCount > 1 },
+                requestUrlHint = currentPlaylistMetadataEntry()?.requestUrlHint
+            )
+            showAddToPlaylistDialog(entry)
         }
 
         override fun onAudioEffects() = showAudioEffectsDialog()
