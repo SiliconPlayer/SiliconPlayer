@@ -692,6 +692,7 @@ class SettingsHostXmlFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        fileActions.dismissDialogs()
         _binding = null
         super.onDestroyView()
     }

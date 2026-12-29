@@ -53,16 +53,31 @@ internal class SettingsFilesXmlActions(
     private val onPresetPacksChanged: () -> Unit
 ) {
     private var pendingExportIds: Set<String> = emptySet()
+    private var pendingExportBytes: ByteArray? = null
+    private var pendingExportKeyCount: Int = 0
+    private var activePortingDialog: SettingsPortingXmlDialog? = null
     private val settingsExport = fragment.registerForActivityResult(
         ActivityResultContracts.CreateDocument(SETTINGS_PORTING_MIME)
     ) { uri ->
         val ids = pendingExportIds
+        val cachedBytes = pendingExportBytes
+        val cachedCount = pendingExportKeyCount
         pendingExportIds = emptySet()
-        if (uri != null && ids.isNotEmpty()) exportSettings(ids, uri)
+        pendingExportBytes = null
+        pendingExportKeyCount = 0
+        if (uri != null && (cachedBytes != null || ids.isNotEmpty())) {
+            writeSettingsExport(uri, ids, cachedBytes, cachedCount)
+        } else {
+            activePortingDialog?.setBusy(false)
+        }
     }
 
-    private val settingsImport = fragment.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
-        if (it != null) previewSettingsImport(it)
+    private val settingsImport = fragment.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            previewSettingsImport(uri)
+        } else {
+            activePortingDialog?.setBusy(false)
+        }
     }
 
     private val playlistExport = fragment.registerForActivityResult(
@@ -125,34 +140,26 @@ internal class SettingsFilesXmlActions(
         arrayOf(PLAYLIST_PACKAGE_MIME_TYPE, "application/octet-stream", "*/*")
     )
 
+    fun dismissDialogs() {
+        activePortingDialog?.dismiss()
+        activePortingDialog = null
+    }
+
     fun showSettingsTransfer() {
         val context = fragment.requireContext()
-        val entries = buildSettingsPortingCatalog(prefs(context)).flatMap { section ->
-            section.children.filterIsInstance<PortingNode.EntryHolder>().flatMap { entry ->
-                choices(entry, section.label)
-            }
-        }
-        val selected = entries.map { it.selected }.toBooleanArray()
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Export and import settings")
-            .setMultiChoiceItems(entries.map { it.label }.toTypedArray(), selected) { _, index, checked ->
-                selected[index] = checked
-            }
-            .setNegativeButton("Import") { _, _ ->
-                settingsImport.launch(arrayOf(SETTINGS_PORTING_MIME, "application/octet-stream", "text/plain", "*/*"))
-            }
-            .setNeutralButton("Share") { _, _ ->
-                exportSettings(entries.indices.filter { selected[it] }.map { entries[it].id }.toSet(), null)
-            }
-            .setPositiveButton("Export") { _, _ ->
-                val ids = entries.indices.filter { selected[it] }.map { entries[it].id }.toSet()
-                if (ids.isEmpty()) {
-                    toast(context, "Select settings to export")
-                } else {
-                    pendingExportIds = ids
-                    settingsExport.launch(defaultPortingFileName(PortingVersionProvider.appVersion))
-                }
-            }.show()
+        activePortingDialog?.dismiss()
+        val catalog = buildSettingsPortingCatalog(prefs(context))
+        val dialog = SettingsPortingXmlDialog(
+            context = context,
+            catalog = catalog,
+            onShare = { ids -> shareSettings(ids) },
+            onExport = { ids -> beginSettingsExport(ids) },
+            onImport = { beginSettingsImport() },
+            onConfirmImport = { _, text, ids -> applySettingsImport(text, ids) },
+            onClosed = { activePortingDialog = null }
+        )
+        activePortingDialog = dialog
+        dialog.show()
     }
 
     fun resetSettings() = runAction("Could not reset settings") { context ->
@@ -199,63 +206,155 @@ internal class SettingsFilesXmlActions(
             .show()
     }
 
-    private fun exportSettings(ids: Set<String>, uri: Uri?) = runAction("Settings export failed") { context ->
-        val result = withContext(Dispatchers.IO) {
-            val prefs = prefs(context)
-            SettingsPortingEngine.buildExport(prefs, buildSettingsPortingCatalog(prefs), PortingSelection(ids))
-        }
-        when (result) {
-            is ExportResult.Failed -> error(result.message)
-            is ExportResult.Ok -> {
-                val bytes = result.text.encodeToByteArray()
-                if (uri != null) {
-                    withContext(Dispatchers.IO) { writeDocument(context, uri, bytes) }
-                    toast(context, "Exported ${result.keyCount} values")
-                } else {
+    private fun shareSettings(ids: Set<String>) {
+        activePortingDialog?.setBusy(true)
+        runAction(
+            failure = "Export failed",
+            onFinally = { activePortingDialog?.setBusy(false) }
+        ) { context ->
+            val result = withContext(Dispatchers.IO) {
+                val prefs = prefs(context)
+                SettingsPortingEngine.buildExport(prefs, buildSettingsPortingCatalog(prefs), PortingSelection(ids))
+            }
+            when (result) {
+                is ExportResult.Failed -> toast(context, result.message)
+                is ExportResult.Ok -> {
                     shareAndroidSettingsExport(
-                        context, PortingShareRequest(bytes, defaultPortingFileName(PortingVersionProvider.appVersion))
+                        context,
+                        PortingShareRequest(
+                            result.text.encodeToByteArray(),
+                            defaultPortingFileName(PortingVersionProvider.appVersion)
+                        )
                     )
+                    toast(context, "Shared ${result.keyCount} values")
                 }
             }
         }
     }
 
-    private fun previewSettingsImport(uri: Uri) = runAction("Settings import failed") { context ->
-        val (text, preview) = withContext(Dispatchers.IO) {
-            val text = readDocument(context, uri, MAX_SETTINGS_BYTES).decodeToString()
-            val prefs = prefs(context)
-            text to SettingsPortingEngine.prepareImport(
-                prefs, buildSettingsPortingCatalog(prefs), text, PortingPlatformInfo.current
-            )
-        }
-        val sections = (preview as? ImportPreview.Ok)?.sections?.distinctBy { it.entryId }
-            ?: error("Cannot read that settings file")
-        require(sections.isNotEmpty()) { "The file has no supported settings" }
-        val selected = BooleanArray(sections.size) { true }
-        MaterialAlertDialogBuilder(context)
-            .setTitle("Import settings?")
-            .setMultiChoiceItems(
-                sections.map { "${it.sectionLabel} · ${it.entryLabel}" }.toTypedArray(), selected
-            ) { _, index, checked -> selected[index] = checked }
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Import") { _, _ ->
-                val ids = sections.indices.filter { selected[it] }.map { sections[it].entryId }.toSet()
-                if (ids.isEmpty()) return@setPositiveButton
-                runAction("Settings import failed") { currentContext ->
-                    val skipped = withContext(Dispatchers.IO) {
-                        val prefs = prefs(currentContext)
-                        val result = SettingsPortingEngine.applyImport(
-                            prefs, buildSettingsPortingCatalog(prefs), text, PortingSelection(ids), PortingPlatformInfo.current
-                        )
-                        pushDecoderStateToEngine(prefs)
-                        persistDecoderStateAfterImport(prefs)
-                        result
-                    }
-                    toast(currentContext, if (skipped.isEmpty()) "Settings imported"
-                        else "Settings imported with ${skipped.size} values skipped")
-                    onSettingsChanged()
+    private fun beginSettingsExport(ids: Set<String>) {
+        if (fragment.activity == null) return
+        activePortingDialog?.setBusy(true)
+        runAction("Export failed") { context ->
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val prefs = prefs(context)
+                    SettingsPortingEngine.buildExport(prefs, buildSettingsPortingCatalog(prefs), PortingSelection(ids))
                 }
-            }.show()
+            } catch (error: CancellationException) {
+                activePortingDialog?.setBusy(false)
+                throw error
+            } catch (error: Exception) {
+                activePortingDialog?.setBusy(false)
+                throw error
+            }
+            when (result) {
+                is ExportResult.Failed -> {
+                    activePortingDialog?.setBusy(false)
+                    toast(context, result.message)
+                }
+                is ExportResult.Ok -> {
+                    pendingExportIds = ids
+                    pendingExportBytes = result.text.encodeToByteArray()
+                    pendingExportKeyCount = result.keyCount
+                    runCatching {
+                        settingsExport.launch(defaultPortingFileName(PortingVersionProvider.appVersion))
+                    }.onFailure { error ->
+                        pendingExportIds = emptySet()
+                        pendingExportBytes = null
+                        pendingExportKeyCount = 0
+                        activePortingDialog?.setBusy(false)
+                        toast(context, "Export failed: ${error.message ?: "Unknown error"}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun writeSettingsExport(uri: Uri, ids: Set<String>, cachedBytes: ByteArray?, cachedCount: Int) {
+        activePortingDialog?.setBusy(true)
+        runAction(
+            failure = "Export failed",
+            onFinally = { activePortingDialog?.setBusy(false) }
+        ) { context ->
+            val keyCount = withContext(Dispatchers.IO) {
+                if (cachedBytes != null) {
+                    writeDocument(context, uri, cachedBytes)
+                    cachedCount
+                } else {
+                    val prefs = prefs(context)
+                    val result = SettingsPortingEngine.buildExport(
+                        prefs, buildSettingsPortingCatalog(prefs), PortingSelection(ids)
+                    )
+                    when (result) {
+                        is ExportResult.Failed -> error(result.message)
+                        is ExportResult.Ok -> {
+                            writeDocument(context, uri, result.text.encodeToByteArray())
+                            result.keyCount
+                        }
+                    }
+                }
+            }
+            toast(context, "Exported $keyCount values")
+        }
+    }
+
+    private fun beginSettingsImport() {
+        if (fragment.context == null) return
+        activePortingDialog?.setBusy(true)
+        runCatching {
+            settingsImport.launch(arrayOf(SETTINGS_PORTING_MIME, "application/octet-stream", "text/plain", "*/*"))
+        }.onFailure { error ->
+            activePortingDialog?.setBusy(false)
+            fragment.context?.let { toast(it, "Import failed: ${error.message ?: "Unknown error"}") }
+        }
+    }
+
+    private fun previewSettingsImport(uri: Uri) {
+        activePortingDialog?.setBusy(true)
+        runAction(
+            failure = "Import failed",
+            onFinally = { activePortingDialog?.setBusy(false) }
+        ) { context ->
+            val (text, preview) = withContext(Dispatchers.IO) {
+                val text = readDocument(context, uri, MAX_SETTINGS_BYTES).decodeToString()
+                val prefs = prefs(context)
+                text to SettingsPortingEngine.prepareImport(
+                    prefs, buildSettingsPortingCatalog(prefs), text, PortingPlatformInfo.current
+                )
+            }
+            val ok = preview as? ImportPreview.Ok
+            if (ok == null) {
+                toast(context, "Cannot read that settings file")
+                return@runAction
+            }
+            activePortingDialog?.showImportConfirm(ok, text)
+        }
+    }
+
+    private fun applySettingsImport(text: String, ids: Set<String>) {
+        activePortingDialog?.setBusy(true)
+        runAction(
+            failure = "Import failed",
+            onFinally = { activePortingDialog?.setBusy(false) }
+        ) { context ->
+            val skipped = withContext(Dispatchers.IO) {
+                val prefs = prefs(context)
+                val result = SettingsPortingEngine.applyImport(
+                    prefs, buildSettingsPortingCatalog(prefs), text, PortingSelection(ids), PortingPlatformInfo.current
+                )
+                pushDecoderStateToEngine(prefs)
+                persistDecoderStateAfterImport(prefs)
+                result
+            }
+            toast(
+                context,
+                if (skipped.isEmpty()) "Imported"
+                else "Imported with ${skipped.size} value(s) skipped"
+            )
+            dismissDialogs()
+            onSettingsChanged()
+        }
     }
 
     private suspend fun importPresetZip(context: Context, uri: Uri) {
@@ -312,8 +411,15 @@ internal class SettingsFilesXmlActions(
     private fun prefs(context: Context) =
         context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
 
-    private fun runAction(failure: String, block: suspend (Context) -> Unit) {
-        val activity = fragment.activity ?: return
+    private fun runAction(
+        failure: String,
+        onFinally: (() -> Unit)? = null,
+        block: suspend (Context) -> Unit
+    ) {
+        val activity = fragment.activity ?: run {
+            onFinally?.invoke()
+            return
+        }
         fragment.lifecycleScope.launch {
             try {
                 block(activity)
@@ -321,21 +427,14 @@ internal class SettingsFilesXmlActions(
                 throw error
             } catch (error: Exception) {
                 toast(activity, "$failure: ${error.message ?: "Unknown error"}")
+            } finally {
+                onFinally?.invoke()
             }
         }
     }
 
     private fun toast(context: Context, message: String) =
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-
-    private data class Choice(val id: String, val label: String, val selected: Boolean)
-
-    private fun choices(holder: PortingNode.EntryHolder, prefix: String): List<Choice> {
-        val label = "$prefix · ${holder.entry.label}"
-        return if (holder.children.isEmpty()) {
-            listOf(Choice(holder.entry.id, label, holder.entry.defaultSelected))
-        } else holder.children.flatMap { choices(it, label) }
-    }
 
     private fun leaves(holder: PortingNode.EntryHolder): List<PortingEntry> =
         if (holder.children.isEmpty()) listOf(holder.entry) else holder.children.flatMap(::leaves)
