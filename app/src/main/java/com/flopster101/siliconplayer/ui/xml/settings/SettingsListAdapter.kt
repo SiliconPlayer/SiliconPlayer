@@ -81,6 +81,14 @@ internal class SettingsListAdapter(
         }
     }
 
+    override fun onBindViewHolder(
+        holder: RecyclerView.ViewHolder,
+        position: Int,
+        payloads: MutableList<Any>
+    ) {
+        onBindViewHolder(holder, position)
+    }
+
     private fun isGroupedCard(item: SettingsRowItem): Boolean =
         item !is SettingsRowItem.SectionHeader &&
             item !is SettingsRowItem.Hint &&
@@ -100,6 +108,8 @@ internal class SettingsListAdapter(
     }
 
     private fun applyGroupCardStyle(card: MaterialCardView, pos: GroupPosition) {
+        if (card.getTag(R.id.cardContainer) == pos) return
+        card.setTag(R.id.cardContainer, pos)
         val density = card.resources.displayMetrics.density
         val outer = 20f * density
         val inner = 4f * density
@@ -112,9 +122,12 @@ internal class SettingsListAdapter(
             .setBottomRightCorner(CornerFamily.ROUNDED, bottomRadius)
             .build()
         val lp = card.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-        lp.topMargin = if (pos == GroupPosition.MIDDLE || pos == GroupPosition.BOTTOM) (2f * density).toInt() else 0
-        lp.bottomMargin = 0
-        card.layoutParams = lp
+        val topMargin = if (pos == GroupPosition.MIDDLE || pos == GroupPosition.BOTTOM) (2f * density).toInt() else 0
+        if (lp.topMargin != topMargin || lp.bottomMargin != 0) {
+            lp.topMargin = topMargin
+            lp.bottomMargin = 0
+            card.layoutParams = lp
+        }
     }
 
     private class HeaderHolder(private val binding: ItemSettingSectionHeaderBinding) :
@@ -210,99 +223,161 @@ internal class SettingsListAdapter(
 
     private inner class SwitchHolder(private val binding: ItemSettingSwitchBinding) :
         RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: SettingsRowItem.Switch, pos: GroupPosition) {
-            applyGroupCardStyle(binding.cardContainer, pos)
-            binding.titleText.text = item.title
+        private var boundItem: SettingsRowItem.Switch? = null
+        private var suppressSwitchCallback = false
+
+        init {
             SiliconTypeface.applyWeight(binding.titleText, 500)
-            binding.descriptionText.text = item.description
             SiliconTypeface.applyWeight(binding.descriptionText, 400)
-            binding.descriptionText.isVisible = !item.description.isNullOrBlank()
-            binding.badgeText.text = item.badgeText
             SiliconTypeface.applyWeight(binding.badgeText, 600)
-            binding.badgeText.isVisible = !item.badgeText.isNullOrBlank()
-            binding.errorText.text = item.errorText
             SiliconTypeface.applyWeight(binding.errorText, 500)
-            binding.errorText.isVisible = !item.errorText.isNullOrBlank()
-
-            val action = item.trailingAction
-            binding.trailingAction.isVisible = action != null
-            binding.trailingAction.setImageResource(action?.iconRes ?: 0)
-            binding.trailingAction.contentDescription = action?.description
-            binding.trailingAction.setOnClickListener(
-                if (action != null) View.OnClickListener { action.onClick() } else null
-            )
-
-            binding.switchWidget.setOnCheckedChangeListener(null)
-            binding.switchWidget.isChecked = item.checked
-            binding.switchWidget.isEnabled = item.enabled
-            binding.cardContainer.isEnabled = item.enabled
-            binding.cardContainer.alpha = if (item.enabled) 1f else 0.5f
-
             binding.switchWidget.setOnCheckedChangeListener { _, isChecked ->
-                item.onCheckedChange(isChecked)
+                if (!suppressSwitchCallback) {
+                    boundItem?.onCheckedChange(isChecked)
+                }
             }
             binding.cardContainer.setOnClickListener {
-                if (item.enabled) binding.switchWidget.toggle()
+                if (boundItem?.enabled == true) binding.switchWidget.toggle()
             }
+            binding.trailingAction.setOnClickListener {
+                boundItem?.trailingAction?.onClick()
+            }
+        }
+
+        fun bind(item: SettingsRowItem.Switch, pos: GroupPosition) {
+            val isNewRow = boundItem?.id != item.id
+            boundItem = item
+            applyGroupCardStyle(binding.cardContainer, pos)
+            if (binding.titleText.text?.toString() != item.title) {
+                binding.titleText.text = item.title
+            }
+            val descVisible = !item.description.isNullOrBlank()
+            if (binding.descriptionText.isVisible != descVisible) binding.descriptionText.isVisible = descVisible
+            if (descVisible && binding.descriptionText.text?.toString() != item.description) {
+                binding.descriptionText.text = item.description
+            }
+            val badgeVisible = !item.badgeText.isNullOrBlank()
+            if (binding.badgeText.isVisible != badgeVisible) binding.badgeText.isVisible = badgeVisible
+            if (badgeVisible && binding.badgeText.text?.toString() != item.badgeText) {
+                binding.badgeText.text = item.badgeText
+            }
+            val errVisible = !item.errorText.isNullOrBlank()
+            if (binding.errorText.isVisible != errVisible) binding.errorText.isVisible = errVisible
+            if (errVisible && binding.errorText.text?.toString() != item.errorText) {
+                binding.errorText.text = item.errorText
+            }
+
+            val action = item.trailingAction
+            val actionVisible = action != null
+            if (binding.trailingAction.isVisible != actionVisible) binding.trailingAction.isVisible = actionVisible
+            if (action != null) {
+                binding.trailingAction.setImageResource(action.iconRes)
+                binding.trailingAction.contentDescription = action.description
+            }
+
+            if (binding.switchWidget.isChecked != item.checked) {
+                suppressSwitchCallback = true
+                binding.switchWidget.isChecked = item.checked
+                if (isNewRow) binding.switchWidget.jumpDrawablesToCurrentState()
+                suppressSwitchCallback = false
+            }
+            if (binding.switchWidget.isEnabled != item.enabled) binding.switchWidget.isEnabled = item.enabled
+            if (binding.cardContainer.isEnabled != item.enabled) binding.cardContainer.isEnabled = item.enabled
+            val targetAlpha = if (item.enabled) 1f else 0.5f
+            if (binding.cardContainer.alpha != targetAlpha) binding.cardContainer.alpha = targetAlpha
         }
     }
 
     private inner class LibrarySourceHolder(private val binding: ItemSettingLibrarySourceBinding) :
         RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: SettingsRowItem.LibrarySource, pos: GroupPosition) {
-            applyGroupCardStyle(binding.cardContainer, pos)
-            binding.titleText.text = item.title
-            SiliconTypeface.applyWeight(binding.titleText, 500)
-            binding.descriptionText.text = item.description
-            SiliconTypeface.applyWeight(binding.descriptionText, 400)
-            binding.badgeText.text = item.badgeText
-            SiliconTypeface.applyWeight(binding.badgeText, 600)
+        private var boundItem: SettingsRowItem.LibrarySource? = null
+        private var suppressSwitchCallback = false
 
-            binding.switchWidget.setOnCheckedChangeListener(null)
-            binding.switchWidget.isChecked = item.checked
+        init {
+            SiliconTypeface.applyWeight(binding.titleText, 500)
+            SiliconTypeface.applyWeight(binding.descriptionText, 400)
+            SiliconTypeface.applyWeight(binding.badgeText, 600)
             binding.switchWidget.setOnCheckedChangeListener { _, isChecked ->
-                item.onCheckedChange(isChecked)
+                if (!suppressSwitchCallback) {
+                    boundItem?.onCheckedChange(isChecked)
+                }
             }
-            binding.cardContainer.setOnClickListener { item.onOpen() }
+            binding.cardContainer.setOnClickListener {
+                boundItem?.onOpen()
+            }
+        }
+
+        fun bind(item: SettingsRowItem.LibrarySource, pos: GroupPosition) {
+            val isNewRow = boundItem?.id != item.id
+            boundItem = item
+            applyGroupCardStyle(binding.cardContainer, pos)
+            if (binding.titleText.text?.toString() != item.title) binding.titleText.text = item.title
+            if (binding.descriptionText.text?.toString() != item.description) binding.descriptionText.text = item.description
+            if (binding.badgeText.text?.toString() != item.badgeText) binding.badgeText.text = item.badgeText
+
+            if (binding.switchWidget.isChecked != item.checked) {
+                suppressSwitchCallback = true
+                binding.switchWidget.isChecked = item.checked
+                if (isNewRow) binding.switchWidget.jumpDrawablesToCurrentState()
+                suppressSwitchCallback = false
+            }
         }
     }
 
     private inner class AudioCoreHolder(private val binding: ItemSettingAudioCoreBinding) :
         RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: SettingsRowItem.AudioCore, pos: GroupPosition) {
-            applyGroupCardStyle(binding.cardContainer, pos)
-            binding.coreNameText.text = item.coreName
+        private var boundItem: SettingsRowItem.AudioCore? = null
+        private var suppressSwitchCallback = false
+
+        init {
             SiliconTypeface.applyWeight(binding.coreNameText, 500)
-            binding.priorityBadgeText.text = item.priority.toString()
             SiliconTypeface.applyWeight(binding.priorityBadgeText, 500)
-            binding.extensionsText.text = item.subtitle
             SiliconTypeface.applyWeight(binding.extensionsText, 400)
-
-            val showDrag = item.editMode && item.draggable
-            binding.normalTrailingGroup.isVisible = !showDrag
-            binding.dragTrailingGroup.isVisible = showDrag
-
-            binding.coreSwitch.setOnCheckedChangeListener(null)
-            binding.coreSwitch.isChecked = item.enabled
-            binding.coreSwitch.isEnabled = !item.editMode
             binding.coreSwitch.setOnCheckedChangeListener { _, isChecked ->
-                item.onToggle(isChecked)
+                if (!suppressSwitchCallback) {
+                    boundItem?.onToggle(isChecked)
+                }
             }
-
-            binding.cardContainer.alpha = if (item.editMode && !item.draggable) 0.45f else 1f
-            binding.cardContainer.isClickable = !item.editMode
             binding.cardContainer.setOnClickListener {
-                if (!item.editMode) item.onOpen()
+                val cur = boundItem ?: return@setOnClickListener
+                if (!cur.editMode) cur.onOpen()
             }
-
             binding.dragHandleView.setOnTouchListener { _, event ->
-                if (showDrag && event.actionMasked == MotionEvent.ACTION_DOWN) {
+                val cur = boundItem
+                if (cur != null && cur.editMode && cur.draggable && event.actionMasked == MotionEvent.ACTION_DOWN) {
                     onStartDrag?.invoke(this)
                     true
                 } else {
                     false
                 }
             }
+        }
+
+        fun bind(item: SettingsRowItem.AudioCore, pos: GroupPosition) {
+            val isNewRow = boundItem?.id != item.id
+            boundItem = item
+            applyGroupCardStyle(binding.cardContainer, pos)
+            if (binding.coreNameText.text?.toString() != item.coreName) binding.coreNameText.text = item.coreName
+            val priorityText = item.priority.toString()
+            if (binding.priorityBadgeText.text?.toString() != priorityText) binding.priorityBadgeText.text = priorityText
+            if (binding.extensionsText.text?.toString() != item.subtitle) binding.extensionsText.text = item.subtitle
+
+            val showDrag = item.editMode && item.draggable
+            if (binding.normalTrailingGroup.isVisible == showDrag) binding.normalTrailingGroup.isVisible = !showDrag
+            if (binding.dragTrailingGroup.isVisible != showDrag) binding.dragTrailingGroup.isVisible = showDrag
+
+            if (binding.coreSwitch.isChecked != item.enabled) {
+                suppressSwitchCallback = true
+                binding.coreSwitch.isChecked = item.enabled
+                if (isNewRow) binding.coreSwitch.jumpDrawablesToCurrentState()
+                suppressSwitchCallback = false
+            }
+            val switchEnabled = !item.editMode
+            if (binding.coreSwitch.isEnabled != switchEnabled) binding.coreSwitch.isEnabled = switchEnabled
+
+            val targetAlpha = if (item.editMode && !item.draggable) 0.45f else 1f
+            if (binding.cardContainer.alpha != targetAlpha) binding.cardContainer.alpha = targetAlpha
+            if (binding.cardContainer.isClickable != switchEnabled) binding.cardContainer.isClickable = switchEnabled
         }
     }
 
@@ -535,13 +610,74 @@ internal class SettingsListAdapter(
 
     private object DiffCallback : DiffUtil.ItemCallback<SettingsRowItem>() {
         override fun areItemsTheSame(oldItem: SettingsRowItem, newItem: SettingsRowItem): Boolean =
-            oldItem.id == newItem.id
+            oldItem.id == newItem.id && oldItem::class == newItem::class
 
         override fun areContentsTheSame(oldItem: SettingsRowItem, newItem: SettingsRowItem): Boolean =
-            oldItem == newItem
+            when {
+                oldItem is SettingsRowItem.SectionHeader && newItem is SettingsRowItem.SectionHeader ->
+                    oldItem == newItem
+                oldItem is SettingsRowItem.Hint && newItem is SettingsRowItem.Hint ->
+                    oldItem == newItem
+                oldItem is SettingsRowItem.Navigation && newItem is SettingsRowItem.Navigation ->
+                    oldItem.title == newItem.title &&
+                        oldItem.description == newItem.description &&
+                        oldItem.statusText == newItem.statusText &&
+                        oldItem.valueText == newItem.valueText &&
+                        oldItem.iconRes == newItem.iconRes &&
+                        oldItem.showChevron == newItem.showChevron &&
+                        oldItem.isDestructive == newItem.isDestructive &&
+                        oldItem.enabled == newItem.enabled &&
+                        oldItem.action?.iconRes == newItem.action?.iconRes &&
+                        oldItem.action?.description == newItem.action?.description
+                oldItem is SettingsRowItem.Switch && newItem is SettingsRowItem.Switch ->
+                    oldItem.title == newItem.title &&
+                        oldItem.description == newItem.description &&
+                        oldItem.checked == newItem.checked &&
+                        oldItem.enabled == newItem.enabled &&
+                        oldItem.badgeText == newItem.badgeText &&
+                        oldItem.errorText == newItem.errorText &&
+                        oldItem.trailingAction?.iconRes == newItem.trailingAction?.iconRes &&
+                        oldItem.trailingAction?.description == newItem.trailingAction?.description
+                oldItem is SettingsRowItem.LibrarySource && newItem is SettingsRowItem.LibrarySource ->
+                    oldItem.title == newItem.title &&
+                        oldItem.description == newItem.description &&
+                        oldItem.badgeText == newItem.badgeText &&
+                        oldItem.checked == newItem.checked
+                oldItem is SettingsRowItem.AudioCore && newItem is SettingsRowItem.AudioCore ->
+                    oldItem.coreName == newItem.coreName &&
+                        oldItem.priority == newItem.priority &&
+                        oldItem.subtitle == newItem.subtitle &&
+                        oldItem.enabled == newItem.enabled &&
+                        oldItem.editMode == newItem.editMode &&
+                        oldItem.draggable == newItem.draggable
+                oldItem is SettingsRowItem.AboutHero && newItem is SettingsRowItem.AboutHero ->
+                    oldItem.versionLabel == newItem.versionLabel &&
+                        oldItem.buildLabel == newItem.buildLabel &&
+                        oldItem.summary == newItem.summary &&
+                        oldItem.useMonet == newItem.useMonet
+                oldItem is SettingsRowItem.AboutSection && newItem is SettingsRowItem.AboutSection ->
+                    oldItem.title == newItem.title &&
+                        oldItem.countLabel == newItem.countLabel &&
+                        oldItem.iconRes == newItem.iconRes &&
+                        oldItem.entries == newItem.entries &&
+                        oldItem.expanded == newItem.expanded
+                oldItem is SettingsRowItem.DownloadPack && newItem is SettingsRowItem.DownloadPack ->
+                    oldItem.title == newItem.title &&
+                        oldItem.subtitle == newItem.subtitle &&
+                        oldItem.iconRes == newItem.iconRes &&
+                        oldItem.isDownloading == newItem.isDownloading &&
+                        oldItem.progressFraction == newItem.progressFraction &&
+                        oldItem.trailingAction?.iconRes == newItem.trailingAction?.iconRes &&
+                        oldItem.trailingAction?.description == newItem.trailingAction?.description
+                else -> false
+            }
+
+        override fun getChangePayload(oldItem: SettingsRowItem, newItem: SettingsRowItem): Any =
+            PAYLOAD_IN_PLACE
     }
 
     companion object {
+        private const val PAYLOAD_IN_PLACE = 1
         private const val VIEW_TYPE_HEADER = 0
         private const val VIEW_TYPE_HINT = 1
         private const val VIEW_TYPE_NAV = 2
