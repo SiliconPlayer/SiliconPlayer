@@ -9,15 +9,45 @@
     android:focusable="true">
 
     <FrameLayout
+        android:id="@+id/artworkFallback"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/artworkBlurFill"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <ImageView
+            android:id="@+id/artwork"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Album artwork"
+            android:scaleType="fitCenter" />
+
+        <FrameLayout
+            android:id="@+id/artworkPlaceholder"
+            android:layout_width="120dp"
+            android:layout_height="120dp"
+            android:layout_gravity="center">
+
+            <ImageView
+                android:id="@+id/artworkPlaceholderIcon"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:layout_gravity="center"
+                android:contentDescription="No album artwork"
+                app:tint="?attr/colorPrimary" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <FrameLayout
         android:id="@+id/surfaceHost"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
-
-        <SurfaceView
-            android:id="@+id/visualizationSurface"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-    </FrameLayout>
+        android:layout_height="match_parent" />
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/tickerCard"
@@ -25,7 +55,6 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
         android:layout_margin="12dp"
-        android:maxWidth="420dp"
         android:visibility="gone"
         app:cardBackgroundColor="#73000000"
         app:cardCornerRadius="12dp"
@@ -36,8 +65,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="10dp">
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp">
 
             <TextView
                 android:id="@+id/tickerTitle"
@@ -45,6 +76,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
+                android:includeFontPadding="false"
                 android:textAppearance="?attr/textAppearanceTitleMedium"
                 android:textColor="@android:color/white" />
 
@@ -54,6 +86,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
+                android:includeFontPadding="false"
                 android:textAppearance="?attr/textAppearanceBodySmall"
                 android:textColor="#CCFFFFFF"
                 android:visibility="gone" />
@@ -71,10 +104,12 @@
                     android:id="@+id/tickerFormatBadge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:background="#29FFFFFF"
                     android:maxLines="1"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="2dp"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="2dp"
+                    android:includeFontPadding="false"
                     android:textAppearance="?attr/textAppearanceLabelSmall"
                     android:textColor="@android:color/white"
                     android:visibility="gone" />
@@ -85,6 +120,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="6dp"
                     android:maxLines="1"
+                    android:includeFontPadding="false"
                     android:textAppearance="?attr/textAppearanceLabelSmall"
                     android:textColor="#B3FFFFFF"
                     android:visibility="gone" />
@@ -109,7 +145,7 @@
         android:stateListAnimator="@null"
         app:backgroundTint="#73000000"
         app:cornerRadius="20dp"
-        app:icon="@drawable/ic_close"
+        app:icon="@drawable/ic_fullscreen_exit"
         app:iconGravity="textStart"
         app:iconPadding="0dp"
         app:iconSize="22dp"
@@ -117,13 +153,15 @@
 
     <LinearLayout
         android:id="@+id/bottomChrome"
+        android:background="@drawable/bg_fullscreen_controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingTop="24dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="12dp"
         android:paddingBottom="12dp">
 
         <com.google.android.material.card.MaterialCardView
@@ -140,8 +178,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="2dp">
+                android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPrevVisMode"
@@ -156,6 +193,8 @@
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     app:icon="@drawable/ic_keyboard_arrow_left"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
                     app:iconSize="22dp"
                     app:iconTint="@android:color/white" />
 
@@ -163,13 +202,17 @@
                     android:id="@+id/btnVisModeAction"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
+                    android:layout_marginEnd="2dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="8dp">
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp">
 
                     <ImageView
                         android:id="@+id/ivVisModeIcon"
@@ -185,6 +228,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
                         android:maxLines="1"
+                        android:includeFontPadding="false"
                         android:textAppearance="?attr/textAppearanceLabelMedium"
                         android:textColor="@android:color/white" />
                 </LinearLayout>
@@ -202,31 +246,42 @@
                     android:minWidth="0dp"
                     android:minHeight="0dp"
                     app:icon="@drawable/ic_keyboard_arrow_right"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
                     app:iconSize="22dp"
                     app:iconTint="@android:color/white" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <TextView
-            android:id="@+id/tvTrackTitle"
+        <LinearLayout
+            android:id="@+id/metadata"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:textAppearance="?attr/textAppearanceTitleMedium"
-            android:textColor="@android:color/white" />
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/tvArtistAlbum"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:textAppearance="?attr/textAppearanceBodySmall"
-            android:textColor="#CCFFFFFF"
-            android:visibility="gone" />
+            <TextView
+                android:id="@+id/tvTrackTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:includeFontPadding="false"
+                android:textAppearance="?attr/textAppearanceTitleMedium"
+                android:textColor="@android:color/white" />
+
+            <TextView
+                android:id="@+id/tvArtistAlbum"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:includeFontPadding="false"
+                android:textAppearance="?attr/textAppearanceBodySmall"
+                android:textColor="#CCFFFFFF"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/seekRow"
@@ -240,37 +295,43 @@
                 android:id="@+id/tvPositionTime"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:includeFontPadding="false"
                 android:textAppearance="?attr/textAppearanceLabelSmall"
                 android:textColor="#CCFFFFFF" />
 
-            <com.google.android.material.slider.Slider
+            <com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
                 android:id="@+id/seekSlider"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="8dp"
-                android:layout_weight="1"
-                app:labelBehavior="gone"
-                app:thumbColor="@android:color/white"
-                app:trackColorActive="@android:color/white"
-                app:trackColorInactive="#4DFFFFFF" />
-
-            <com.google.android.material.progressindicator.LinearProgressIndicator
-                android:id="@+id/readOnlyProgress"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="8dp"
-                android:layout_weight="1"
-                android:visibility="gone"
-                app:indicatorColor="@android:color/white"
-                app:trackColor="#40FFFFFF" />
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="1" />
 
             <TextView
                 android:id="@+id/tvDurationTime"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:includeFontPadding="false"
                 android:textAppearance="?attr/textAppearanceLabelSmall"
                 android:textColor="#CCFFFFFF" />
         </LinearLayout>
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/readOnlyProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            app:indicatorColor="@android:color/white"
+            app:trackColor="#40FFFFFF"
+            app:trackThickness="4dp" />
+
+        <LinearLayout
+            android:id="@+id/landscapeRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/transportRow"
@@ -285,9 +346,16 @@
                 style="@style/Widget.Material3.Button.IconButton"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
+                android:layout_marginEnd="12dp"
                 android:contentDescription="Stop"
-                app:icon="@drawable/ic_notification_action_stop"
-                app:iconSize="22dp"
+                app:icon="@drawable/ic_stop"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="24dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
                 app:iconTint="@android:color/white" />
 
             <com.google.android.material.button.MaterialButton
@@ -295,12 +363,17 @@
                 style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:layout_marginStart="8dp"
                 android:contentDescription="Previous"
                 app:backgroundTint="#24FFFFFF"
                 app:cornerRadius="24dp"
-                app:icon="@android:drawable/ic_media_previous"
+                app:icon="@drawable/ic_skip_previous"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
                 app:iconSize="24dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
                 app:iconTint="@android:color/white" />
 
             <com.google.android.material.button.MaterialButton
@@ -312,8 +385,14 @@
                 android:contentDescription="Play"
                 app:backgroundTint="@android:color/white"
                 app:cornerRadius="28dp"
-                app:icon="@android:drawable/ic_media_play"
+                app:icon="@drawable/ic_play_arrow"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
                 app:iconSize="32dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
                 app:iconTint="@android:color/black" />
 
             <com.google.android.material.button.MaterialButton
@@ -325,15 +404,21 @@
                 android:contentDescription="Next"
                 app:backgroundTint="#24FFFFFF"
                 app:cornerRadius="24dp"
-                app:icon="@android:drawable/ic_media_next"
+                app:icon="@drawable/ic_skip_next"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
                 app:iconSize="24dp"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
                 app:iconTint="@android:color/white" />
 
             <FrameLayout
                 android:id="@+id/repeatContainer"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:layout_marginStart="8dp">
+                android:layout_marginStart="12dp">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnRepeat"
@@ -341,24 +426,48 @@
                     android:layout_width="48dp"
                     android:layout_height="48dp"
                     android:contentDescription="Repeat mode"
-                    app:icon="@drawable/ic_notification_action_repeat"
-                    app:iconSize="22dp"
+                    app:icon="@drawable/ic_loop"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconSize="24dp"
+                    android:insetLeft="0dp"
+                    android:insetTop="0dp"
+                    android:insetRight="0dp"
+                    android:insetBottom="0dp"
                     app:iconTint="@android:color/white" />
 
-                <TextView
-                    android:id="@+id/tvRepeatBadge"
+                <FrameLayout
+                    android:id="@+id/repeatBadge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="center"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginBottom="8dp"
-                    android:background="@android:color/white"
-                    android:paddingHorizontal="3dp"
-                    android:paddingVertical="1dp"
-                    android:textColor="@android:color/black"
-                    android:textSize="9sp"
-                    android:textAppearance="@style/TextAppearance.SiliconPlayer.LabelSmallBold"
-                    android:visibility="gone" />
+                    android:paddingStart="3dp"
+                    android:paddingTop="1dp"
+                    android:paddingEnd="3dp"
+                    android:paddingBottom="1dp"
+                    android:translationX="8dp"
+                    android:translationY="-8dp"
+                    android:visibility="gone">
+
+                    <androidx.appcompat.widget.AppCompatTextView
+                        android:id="@+id/tvRepeatBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:includeFontPadding="false"
+                        android:textColor="@android:color/black"
+                        android:textSize="9sp"
+                        android:textAppearance="@style/TextAppearance.SiliconPlayer.LabelSmallBold"
+                        app:lineHeight="9sp" />
+
+                    <ImageView
+                        android:id="@+id/ivRepeatBadge"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_view_list"
+                        android:visibility="gone"
+                        app:tint="@android:color/black" />
+                </FrameLayout>
             </FrameLayout>
         </LinearLayout>
     </LinearLayout>

@@ -1,5 +1,7 @@
 package com.flopster101.siliconplayer.ui.xml.settings
 
+import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.VisualizationFullscreenMode
 import com.flopster101.siliconplayer.platform.CorePreferences
 import com.flopster101.siliconplayer.SettingsRoute
 
@@ -52,6 +54,22 @@ internal object VisualizationSettingsXmlBuilder {
             title = "Advanced visualizers",
             description = "Channel Scope, Starfield, projectM",
             onClick = { onNavigate(SettingsRoute.VisualizationAdvanced) }
+        ),
+        SettingsRowItem.SectionHeader("sec_vis_fullscreen", "Fullscreen"),
+        SettingsRowItem.Dropdown(
+            id = AppPreferenceKeys.VISUALIZATION_FULLSCREEN_MODE,
+            title = "Fullscreen mode",
+            description = "Choose between complete and compact fullscreen layouts.",
+            selectedKey = VisualizationFullscreenMode.fromStorage(
+                prefs.getString(AppPreferenceKeys.VISUALIZATION_FULLSCREEN_MODE, null)
+            ).storageValue,
+            options = listOf(VisualizationFullscreenMode.Complete, VisualizationFullscreenMode.Compact).map { mode ->
+                SettingsRowItem.DropdownOption(mode.storageValue, mode.label)
+            },
+            onSelected = { value ->
+                prefs.edit().putString(AppPreferenceKeys.VISUALIZATION_FULLSCREEN_MODE, value).apply()
+                onChanged()
+            }
         ),
         SettingsRowItem.Navigation(
             id = "nav_vis_ticker",

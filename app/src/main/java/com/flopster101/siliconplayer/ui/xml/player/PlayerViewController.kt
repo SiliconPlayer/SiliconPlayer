@@ -13,8 +13,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.core.widget.TextViewCompat
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.flopster101.siliconplayer.R
@@ -23,7 +25,7 @@ import com.flopster101.siliconplayer.VisualizationMode
 import com.flopster101.siliconplayer.databinding.ViewPlayerScreenBinding
 import com.flopster101.siliconplayer.formatTime
 import com.flopster101.siliconplayer.ui.visualization.artworkNeedsBlurFill
-import com.flopster101.siliconplayer.ui.visualization.computeBlurThumbArgb
+import com.flopster101.siliconplayer.ui.xml.common.ArtworkBlurThumbnail
 import com.flopster101.siliconplayer.ui.xml.common.RadialGradientDrawable
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
@@ -181,8 +183,7 @@ class PlayerViewController(
     private var nextPressed = false
     private var prevCornerAnimator: ValueAnimator? = null
     private var nextCornerAnimator: ValueAnimator? = null
-    private var blurSourceBitmap: Bitmap? = null
-    private var blurThumbBitmap: Bitmap? = null
+    private val artworkBlurThumbnail = ArtworkBlurThumbnail()
     private var lastFlashedSubtuneKey: String? = null
     private var subtuneFlashAnimator: ValueAnimator? = null
 
@@ -676,19 +677,9 @@ class PlayerViewController(
     }
 
     private fun renderRepeatBadge(mode: RepeatMode) {
-        val badgeText = when (mode) {
-            RepeatMode.None -> ""
-            RepeatMode.Track -> "1"
-            RepeatMode.Subtune -> "ST"
-            RepeatMode.Playlist -> ""
-            RepeatMode.LoopPoint -> "LP"
-        }
-        val showIcon = mode == RepeatMode.Playlist
-        val visible = mode != RepeatMode.None
         val badge = binding.playerRepeatBadge
-        badge.visibility = if (visible) View.VISIBLE else View.GONE
-        if (!visible) return
-
+        bindRepeatBadge(mode, badge, binding.playerRepeatBadgeText, binding.playerRepeatBadgeIcon)
+        if (mode == RepeatMode.None) return
         val buttonSizeDp = 48f
         val textSizeSp = (buttonSizeDp * 0.18f).coerceIn(8f, 10f)
         val iconSizePx = ((textSizeSp + 2f) * density).roundToInt()
@@ -702,11 +693,7 @@ class PlayerViewController(
             cornerRadius = 999f * density
             setColor(primaryColor)
         }
-        binding.playerRepeatBadgeText.visibility =
-            if (showIcon) View.GONE else View.VISIBLE
-        binding.playerRepeatBadgeIcon.visibility =
-            if (showIcon) View.VISIBLE else View.GONE
-        if (showIcon) {
+        if (mode == RepeatMode.Playlist) {
             val lp = binding.playerRepeatBadgeIcon.layoutParams
             if (lp.width != iconSizePx || lp.height != iconSizePx) {
                 lp.width = iconSizePx
@@ -714,7 +701,6 @@ class PlayerViewController(
                 binding.playerRepeatBadgeIcon.layoutParams = lp
             }
         } else {
-            binding.playerRepeatBadgeText.text = badgeText
             binding.playerRepeatBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
             TextViewCompat.setLineHeight(
                 binding.playerRepeatBadgeText,
@@ -743,7 +729,36 @@ class PlayerViewController(
 
         if (landscape) {
             val widthScale = ((widthDp - 640f) / (1280f - 640f)).coerceIn(0f, 1f)
-            val heightScale = ((heightDp - 320f) / (720f - 320f)).coerceIn(0f, 1f)
+            val tablet = binding.root.resources.configuration.smallestScreenWidthDp >= 600
+            val headerHeight = if (tablet) 52 else 38
+            val navSize = if (tablet) 32 else 28
+            val headerSide = if (tablet) 9 else 7
+            binding.playerTopBar.updateLayoutParams { this.height = (headerHeight * density).roundToInt() }
+            binding.playerTopBar.setPadding(
+                (headerSide * density).roundToInt(),
+                ((if (tablet) 14 else 10) * density).roundToInt(),
+                (headerSide * density).roundToInt(),
+                0
+            )
+            for (button in listOf(binding.playerBtnCollapse, binding.playerBtnPlaylist, binding.playerBtnOverflow)) {
+                val size = (navSize * density).roundToInt()
+                val padding = ((if (tablet) 4 else 3) * density).roundToInt()
+                button.updateLayoutParams {
+                    this.width = size
+                    this.height = size
+                }
+                button.setPadding(padding, padding, padding, padding)
+            }
+            val pillHeight = ((if (tablet) 28 else 26) * density).roundToInt()
+            binding.playerOutputRoutePill.updateLayoutParams { this.height = pillHeight }
+            binding.playerOutputRoutePill.radius = pillHeight / 2f
+            val routeIconSize = ((if (tablet) 15 else 14) * density).roundToInt()
+            binding.playerOutputRouteIcon.updateLayoutParams {
+                this.width = routeIconSize
+                this.height = routeIconSize
+            }
+            val bodyHeightDp = heightDp - headerHeight
+            val heightScale = ((bodyHeightDp - 320f) / (720f - 320f)).coerceIn(0f, 1f)
             layoutScale = (heightScale * 0.65f + widthScale * 0.35f).coerceIn(0f, 1f)
             titleBoost = 2f + 2f * layoutScale
             supportingBoost = 1f + 1.2f * layoutScale
@@ -762,10 +777,32 @@ class PlayerViewController(
             val hPad = (lerp(10f, 16f) * density).roundToInt()
             val vPad = (lerp(6f, 12f) * density).roundToInt()
             binding.playerBodyContent.setPadding(hPad, vPad, hPad, vPad)
+            val paneGap = (lerp(16f, 32f) * density).roundToInt()
+            val artWeight = lerp(0.38f, 0.48f)
+            binding.playerArtworkStage.updateLayoutParams<LinearLayout.LayoutParams> {
+                marginEnd = paneGap
+                weight = artWeight
+            }
+            binding.playerLandscapeControls?.let { controls ->
+                controls.updateLayoutParams<LinearLayout.LayoutParams> { weight = 1f - artWeight }
+                val paneWidth = (width - 2 * hPad - paneGap) * (1f - artWeight)
+                val excessWidth = (paneWidth - 480f * density).coerceAtLeast(0f)
+                val inset = (32f * density + excessWidth / 2f).roundToInt()
+                controls.setPadding(inset, 0, inset, 0)
+            }
             val artPad = (lerp(24f, 32f) * density).roundToInt()
             binding.playerArtworkStage.setPadding(artPad, artPad, artPad, artPad)
             setTopMargin(binding.playerSeekSlider, (lerp(12f, 16f) * density).roundToInt())
             setTopMargin(binding.playerTransportDock, (lerp(16f, 20f) * density).roundToInt())
+            val timeAppearance = if (layoutScale < 0.35f) com.google.android.material.R.attr.textAppearanceLabelSmall
+                else com.google.android.material.R.attr.textAppearanceLabelMedium
+            val attrs = binding.root.context.obtainStyledAttributes(intArrayOf(timeAppearance))
+            val style = attrs.getResourceId(0, 0)
+            attrs.recycle()
+            TextViewCompat.setTextAppearance(binding.playerElapsedTime, style)
+            TextViewCompat.setTextAppearance(binding.playerTotalTime, style)
+            binding.playerElapsedTime.fontFeatureSettings = "tnum"
+            binding.playerTotalTime.fontFeatureSettings = "tnum"
         } else {
             val hPad = (lerp(16f, 20f) * density).roundToInt()
             val vPad = (lerp(8f, 12f) * density).roundToInt()
@@ -810,6 +847,19 @@ class PlayerViewController(
             TypedValue.COMPLEX_UNIT_SP,
             lerp(10.5f, 13f) + supportingBoost
         )
+        if (landscape) {
+            val metrics = binding.root.resources.displayMetrics
+            val supportingLineBoost = supportingBoost * 1.33f
+            TextViewCompat.setLineHeight(binding.playerArtistAlbum, TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, lerp(15f, 19f) + supportingLineBoost, metrics
+            ).roundToInt())
+            TextViewCompat.setLineHeight(binding.playerFilenameLine, TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, lerp(14f, 18f) + supportingLineBoost, metrics
+            ).roundToInt())
+            TextViewCompat.setLineHeight(binding.playerTechSummary, TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, lerp(13f, 17f) + supportingLineBoost, metrics
+            ).roundToInt())
+        }
         setTopMargin(binding.playerArtistAlbum, (lerp(2f, 5f) * density).roundToInt())
         setTopMargin(binding.playerFilenameLine, (lerp(2f, 4f) * density).roundToInt())
         setTopMargin(binding.playerTechSummary, (lerp(2f, 4f) * density).roundToInt())
@@ -853,31 +903,7 @@ class PlayerViewController(
             blurView.visibility = View.GONE
             return
         }
-        if (blurSourceBitmap !== artwork || blurThumbBitmap == null) {
-            blurSourceBitmap = artwork
-            blurThumbBitmap = runCatching {
-                val srcW = artwork.width
-                val srcH = artwork.height
-                val pixels = IntArray(srcW * srcH)
-                val sw = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
-                    artwork.config == Bitmap.Config.HARDWARE
-                ) {
-                    artwork.copy(Bitmap.Config.ARGB_8888, false)
-                } else artwork
-                sw.getPixels(pixels, 0, srcW, 0, 0, srcW, srcH)
-                if (sw !== artwork) sw.recycle()
-                val thumb = computeBlurThumbArgb(pixels, srcW, srcH) ?: return@runCatching null
-                Bitmap.createBitmap(
-                    thumb.argb,
-                    0,
-                    thumb.width,
-                    thumb.width,
-                    thumb.height,
-                    Bitmap.Config.ARGB_8888
-                )
-            }.getOrNull()
-        }
-        val thumb = blurThumbBitmap
+        val thumb = artworkBlurThumbnail.forArtwork(artwork)
         if (thumb != null) {
             blurView.setImageBitmap(thumb)
             blurView.visibility = View.VISIBLE
