@@ -99,7 +99,9 @@ class NetworkBrowserXmlFragment : Fragment() {
     private var allNodes: List<NetworkNode> = emptyList()
     private lateinit var adapter: BrowserEntryAdapter
 
-    private val prefs get() = requireContext().corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs by lazy {
+        requireContext().applicationContext.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+    }
     private var selectionMode = false
     private val selectedIds = mutableSetOf<Long>()
     private data class Clipboard(val ids: Set<Long>, val move: Boolean)

@@ -4,13 +4,36 @@ import android.graphics.Typeface
 import android.os.Build
 import android.widget.TextView
 import com.google.android.material.appbar.CollapsingToolbarLayout
+import java.util.concurrent.ConcurrentHashMap
 
 object SiliconTypeface {
+    private data class Key(
+        val weight: Int,
+        val expressiveRole: String?,
+        val baseWeight: Int,
+        val plainFamily: String
+    )
+
+    private val cache = ConcurrentHashMap<Key, Typeface>()
+
     fun resolve(
         weight: Int,
         expressiveRole: String? = null,
         baseWeight: Int = weight,
         plainFamily: String = "roboto"
+    ): Typeface {
+        val key = Key(weight, expressiveRole, baseWeight, plainFamily)
+        cache[key]?.let { return it }
+        val resolved = resolveUncached(weight, expressiveRole, baseWeight, plainFamily)
+        cache[key] = resolved
+        return resolved
+    }
+
+    private fun resolveUncached(
+        weight: Int,
+        expressiveRole: String?,
+        baseWeight: Int,
+        plainFamily: String
     ): Typeface {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             if (expressiveRole != null) {
@@ -46,10 +69,12 @@ object SiliconTypeface {
         baseWeight: Int = weight,
         plainFamily: String = "roboto"
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val target = resolve(weight, expressiveRole, baseWeight, plainFamily)
+        if (view.typeface === target && !view.paint.isFakeBoldText) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && view.fontVariationSettings != null) {
             view.fontVariationSettings = null
         }
-        view.typeface = resolve(weight, expressiveRole, baseWeight, plainFamily)
+        view.typeface = target
         view.paint.isFakeBoldText = false
     }
 

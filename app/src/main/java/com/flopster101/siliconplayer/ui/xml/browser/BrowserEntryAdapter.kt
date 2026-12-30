@@ -246,8 +246,39 @@ class BrowserEntryAdapter(
         private val binding: ItemBrowserEntryBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
+        private var lastBgState: Int = -1
+        private var lastNetworkStyleApplied: Boolean? = null
+        private var cachedColorsCtx: android.content.Context? = null
+        private var colorPrimary = 0
+        private var colorOnSurface = 0
+        private var colorPrimaryContainer = 0
+        private var colorOnPrimaryContainer = 0
+        private var colorSecondaryContainer = 0
+        private var colorOnSecondaryContainer = 0
+        private var colorOverflow = 0
+        private var colorRipple = 0
+        private var colorSelectedFill = 0
+
+        private fun ensureColors(ctx: android.content.Context) {
+            if (cachedColorsCtx === ctx) return
+            cachedColorsCtx = ctx
+            colorPrimary = MaterialColors.getColor(ctx, androidx.appcompat.R.attr.colorPrimary, 0)
+            colorOnSurface = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0)
+            colorPrimaryContainer = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorPrimaryContainer, 0)
+            colorOnPrimaryContainer = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnPrimaryContainer, 0)
+            colorSecondaryContainer = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorSecondaryContainer, 0)
+            colorOnSecondaryContainer = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSecondaryContainer, 0)
+            colorOverflow = ColorUtils.setAlphaComponent(
+                MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0),
+                (255 * 0.65f).toInt()
+            )
+            colorRipple = ColorUtils.setAlphaComponent(colorOnSurface, (255 * 0.12f).toInt())
+            colorSelectedFill = ColorUtils.setAlphaComponent(colorPrimaryContainer, (255 * 0.6f).toInt())
+        }
+
         fun bind(item: BrowserEntryUiItem, position: Int) {
             val ctx = binding.root.context
+            ensureColors(ctx)
             val selectionMode = this@BrowserEntryAdapter.isSelectionMode
             val selectable = item.kind != BrowserEntryKind.PARENT_DIRECTORY
             val isSelected = selectionMode && selectable && selectedKeys.contains(item.key)
@@ -264,31 +295,32 @@ class BrowserEntryAdapter(
             val density = ctx.resources.displayMetrics.density
             binding.tvEntryTitle.text = item.title
             if (isNetworkSourceList) {
-                TextViewCompat.setTextAppearance(binding.tvEntryTitle, R.style.TextAppearance_SiliconPlayer_TitleSmall)
-                SiliconTypeface.applyWeight(binding.tvEntryTitle, 500, "title-small", 500)
-                (binding.entrySubtitleRow.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = 0
-                binding.btnEntryOverflow.layoutParams = binding.btnEntryOverflow.layoutParams.apply {
-                    width = (44 * density).toInt()
-                    height = (44 * density).toInt()
+                if (lastNetworkStyleApplied != true) {
+                    lastNetworkStyleApplied = true
+                    TextViewCompat.setTextAppearance(binding.tvEntryTitle, R.style.TextAppearance_SiliconPlayer_TitleSmall)
+                    SiliconTypeface.applyWeight(binding.tvEntryTitle, 500, "title-small", 500)
+                    (binding.entrySubtitleRow.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = 0
+                    binding.btnEntryOverflow.layoutParams = binding.btnEntryOverflow.layoutParams.apply {
+                        width = (44 * density).toInt()
+                        height = (44 * density).toInt()
+                    }
+                    val pad = (12 * density).toInt()
+                    binding.btnEntryOverflow.setPadding(pad, pad, pad, pad)
                 }
-                val pad = (12 * density).toInt()
-                binding.btnEntryOverflow.setPadding(pad, pad, pad, pad)
             } else {
+                if (lastNetworkStyleApplied != false) {
+                    lastNetworkStyleApplied = false
+                    (binding.entrySubtitleRow.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = (2 * density).toInt()
+                    binding.btnEntryOverflow.layoutParams = binding.btnEntryOverflow.layoutParams.apply {
+                        width = (32 * density).toInt()
+                        height = (32 * density).toInt()
+                    }
+                    val pad = (6 * density).toInt()
+                    binding.btnEntryOverflow.setPadding(pad, pad, pad, pad)
+                }
                 SiliconTypeface.applyWeight(binding.tvEntryTitle, if (item.isPlaying) 700 else 400)
-                (binding.entrySubtitleRow.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = (2 * density).toInt()
-                binding.btnEntryOverflow.layoutParams = binding.btnEntryOverflow.layoutParams.apply {
-                    width = (32 * density).toInt()
-                    height = (32 * density).toInt()
-                }
-                val pad = (6 * density).toInt()
-                binding.btnEntryOverflow.setPadding(pad, pad, pad, pad)
             }
-            val titleAttr = if (item.isPlaying) {
-                androidx.appcompat.R.attr.colorPrimary
-            } else {
-                com.google.android.material.R.attr.colorOnSurface
-            }
-            binding.tvEntryTitle.setTextColor(MaterialColors.getColor(ctx, titleAttr, 0))
+            binding.tvEntryTitle.setTextColor(if (item.isPlaying) colorPrimary else colorOnSurface)
             binding.entryLoadingRow.isVisible = item.isLoadingMetadata
             val effectiveSubtitle = item.styledSubtitle ?: item.subtitle
             binding.tvEntrySubtitle.text = effectiveSubtitle
@@ -309,30 +341,14 @@ class BrowserEntryAdapter(
                 item.kind == BrowserEntryKind.HTTP_SOURCE
             val showChip = isPrimaryChip || showFileIconChipBackground
             val chipBgColor = when {
-                isPrimaryChip -> MaterialColors.getColor(
-                    ctx,
-                    com.google.android.material.R.attr.colorPrimaryContainer,
-                    0
-                )
-                showChip -> MaterialColors.getColor(
-                    ctx,
-                    com.google.android.material.R.attr.colorSecondaryContainer,
-                    0
-                )
+                isPrimaryChip -> colorPrimaryContainer
+                showChip -> colorSecondaryContainer
                 else -> Color.TRANSPARENT
             }
             val iconTintColor = when {
-                isPrimaryChip -> MaterialColors.getColor(
-                    ctx,
-                    com.google.android.material.R.attr.colorOnPrimaryContainer,
-                    0
-                )
-                showChip -> MaterialColors.getColor(
-                    ctx,
-                    com.google.android.material.R.attr.colorOnSecondaryContainer,
-                    0
-                )
-                else -> MaterialColors.getColor(ctx, androidx.appcompat.R.attr.colorPrimary, 0)
+                isPrimaryChip -> colorOnPrimaryContainer
+                showChip -> colorOnSecondaryContainer
+                else -> colorPrimary
             }
             binding.iconChipContainer.radius = (if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) 14f else 11f) * density
             binding.iconChipContainer.setCardBackgroundColor(chipBgColor)
@@ -370,7 +386,7 @@ class BrowserEntryAdapter(
                 )
                 ImageViewCompat.setImageTintList(
                     binding.btnEntryFavorite,
-                    ColorStateList.valueOf(MaterialColors.getColor(ctx, androidx.appcompat.R.attr.colorPrimary, 0))
+                    ColorStateList.valueOf(colorPrimary)
                 )
                 binding.btnEntryFavorite.setOnClickListener { callbacks.onToggleFavorite(item) }
             } else {
@@ -382,13 +398,9 @@ class BrowserEntryAdapter(
             binding.btnEntryOverflow.setImageResource(
                 if (isNetworkSourceList) R.drawable.ic_more_vert else R.drawable.ic_more_horiz
             )
-            val overflowColor = ColorUtils.setAlphaComponent(
-                MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0),
-                (255 * 0.65f).toInt()
-            )
             ImageViewCompat.setImageTintList(
                 binding.btnEntryOverflow,
-                ColorStateList.valueOf(overflowColor)
+                ColorStateList.valueOf(colorOverflow)
             )
 
             binding.browserEntryRow.setOnClickListener { callbacks.onOpenOrPlay(item) }
@@ -435,8 +447,12 @@ class BrowserEntryAdapter(
             hasSelectedAbove: Boolean,
             hasSelectedBelow: Boolean
         ) {
-            val ctx = view.context
-            val radius = 18f * ctx.resources.displayMetrics.density
+            val stateKey = (if (isSelected) 1 else 0) or
+                (if (hasSelectedAbove) 2 else 0) or
+                (if (hasSelectedBelow) 4 else 0)
+            if (stateKey == lastBgState && view.background != null) return
+            lastBgState = stateKey
+            val radius = 18f * view.resources.displayMetrics.density
             val radii = floatArrayOf(
                 if (hasSelectedAbove) 0f else radius,
                 if (hasSelectedAbove) 0f else radius,
@@ -447,16 +463,7 @@ class BrowserEntryAdapter(
                 if (hasSelectedBelow) 0f else radius,
                 if (hasSelectedBelow) 0f else radius
             )
-            val primaryContainer = MaterialColors.getColor(
-                ctx,
-                com.google.android.material.R.attr.colorPrimaryContainer,
-                0
-            )
-            val fillColor = if (isSelected) {
-                ColorUtils.setAlphaComponent(primaryContainer, (255 * 0.6f).toInt())
-            } else {
-                Color.TRANSPARENT
-            }
+            val fillColor = if (isSelected) colorSelectedFill else Color.TRANSPARENT
             val content = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadii = radii
@@ -467,11 +474,7 @@ class BrowserEntryAdapter(
                 cornerRadii = radii
                 setColor(Color.WHITE)
             }
-            val rippleColor = ColorUtils.setAlphaComponent(
-                MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0),
-                (255 * 0.12f).toInt()
-            )
-            view.background = RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+            view.background = RippleDrawable(ColorStateList.valueOf(colorRipple), content, mask)
         }
 
 

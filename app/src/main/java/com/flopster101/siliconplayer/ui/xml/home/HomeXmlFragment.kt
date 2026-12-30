@@ -143,6 +143,10 @@ class HomeXmlFragment : Fragment() {
     private val pendingRecentAnimations = mutableListOf<Pair<View, Float>>()
     private var homeIntroPlayed: Boolean = false
     private var lastTitleOffset: Int = 0
+    private var reloadJob: kotlinx.coroutines.Job? = null
+    private val cachedPrefs by lazy {
+        requireContext().applicationContext.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+    }
     private var titleOffsetListener: AppBarLayout.OnOffsetChangedListener? = null
 
     private val thumbCache = object : LruCache<String, Bitmap>(4 * 1024) {
@@ -252,56 +256,71 @@ class HomeXmlFragment : Fragment() {
         if (_binding != null) applyBottomPadding()
     }
 
+    private data class HomeReloadData(
+        val favorites: Set<String>,
+        val storage: List<StorageDescriptor>,
+        val nodes: List<NetworkNode>,
+        val pinned: List<com.flopster101.siliconplayer.HomePinnedEntry>,
+        val recentFolders: List<RecentPathEntry>,
+        val recentFiles: List<RecentPathEntry>,
+        val perSubtuneRows: Boolean
+    )
+
     fun reloadFromStorage() {
-        val ctx = context ?: return
-        val prefs = ctx.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val ctx = context?.applicationContext ?: return
+        val prefs = cachedPrefs
         val configDir = DomainStoreDirs.configDir ?: ctx.filesDir
-
-        favoriteSources = runCatching {
-            readPlaylistLibraryState(prefs).favorites.map { it.source }.toSet()
-        }.getOrDefault(emptySet())
-        storageDescriptors = runCatching { detectStorageDescriptors(ctx) }.getOrDefault(emptyList())
-        networkNodes = runCatching { readNetworkNodes(prefs) }.getOrDefault(emptyList())
-
-        val folderLimit = prefs.getInt(
-            AppPreferenceKeys.RECENT_FOLDERS_LIMIT,
-            RECENT_FOLDERS_LIMIT_DEFAULT
-        ).coerceAtLeast(1)
-        val fileLimit = prefs.getInt(
-            AppPreferenceKeys.RECENT_PLAYED_FILES_LIMIT,
-            RECENT_FILES_LIMIT_DEFAULT
-        ).coerceAtLeast(1)
-
-        val pinned = sortPinnedHomeEntriesForDisplay(
-            readPinnedHomeEntries(
-                configDir = configDir,
-                maxItems = PINNED_HOME_ENTRIES_LIMIT,
-                legacyPrefs = prefs
-            )
-        )
-        val recentFolders = readRecentEntries(
-            configDir = configDir,
-            key = AppPreferenceKeys.RECENT_FOLDERS,
-            maxItems = folderLimit,
-            legacyPrefs = prefs
-        )
-        val recentFiles = readRecentEntries(
-            configDir = configDir,
-            key = AppPreferenceKeys.RECENT_PLAYED_FILES,
-            maxItems = fileLimit,
-            legacyPrefs = prefs
-        )
-
-        val perSubtuneRows = prefs.getBoolean(AppPreferenceKeys.RECENTS_PER_SUBTUNE_ROWS, false)
-        val validKeys = recentFiles.map { recentFileRowKey(it, perSubtuneRows) }.toSet()
-        liveMetadataSnapshots.keys.retainAll(validKeys)
-        liveMetadataStartedAt.keys.retainAll(validKeys)
-
-        renderPinnedSection(pinned)
-        renderRecentFoldersSection(recentFolders)
-        renderRecentFilesSection(recentFiles, perSubtuneRows, recentFolders.size)
-        runIntroAnimationsIfReady()
-        runRecentInsertAnimations()
+        reloadJob?.cancel()
+        reloadJob = viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val favorites = runCatching {
+                    readPlaylistLibraryState(prefs).favorites.map { it.source }.toSet()
+                }.getOrDefault(emptySet())
+                val storage = runCatching { detectStorageDescriptors(ctx) }.getOrDefault(emptyList())
+                val nodes = runCatching { readNetworkNodes(prefs) }.getOrDefault(emptyList())
+                val folderLimit = prefs.getInt(
+                    AppPreferenceKeys.RECENT_FOLDERS_LIMIT,
+                    RECENT_FOLDERS_LIMIT_DEFAULT
+                ).coerceAtLeast(1)
+                val fileLimit = prefs.getInt(
+                    AppPreferenceKeys.RECENT_PLAYED_FILES_LIMIT,
+                    RECENT_FILES_LIMIT_DEFAULT
+                ).coerceAtLeast(1)
+                val pinned = sortPinnedHomeEntriesForDisplay(
+                    readPinnedHomeEntries(
+                        configDir = configDir,
+                        maxItems = PINNED_HOME_ENTRIES_LIMIT,
+                        legacyPrefs = prefs
+                    )
+                )
+                val recentFolders = readRecentEntries(
+                    configDir = configDir,
+                    key = AppPreferenceKeys.RECENT_FOLDERS,
+                    maxItems = folderLimit,
+                    legacyPrefs = prefs
+                )
+                val recentFiles = readRecentEntries(
+                    configDir = configDir,
+                    key = AppPreferenceKeys.RECENT_PLAYED_FILES,
+                    maxItems = fileLimit,
+                    legacyPrefs = prefs
+                )
+                val perSubtuneRows = prefs.getBoolean(AppPreferenceKeys.RECENTS_PER_SUBTUNE_ROWS, false)
+                HomeReloadData(favorites, storage, nodes, pinned, recentFolders, recentFiles, perSubtuneRows)
+            }
+            if (!isAdded || _binding == null) return@launch
+            favoriteSources = loaded.favorites
+            storageDescriptors = loaded.storage
+            networkNodes = loaded.nodes
+            val validKeys = loaded.recentFiles.map { recentFileRowKey(it, loaded.perSubtuneRows) }.toSet()
+            liveMetadataSnapshots.keys.retainAll(validKeys)
+            liveMetadataStartedAt.keys.retainAll(validKeys)
+            renderPinnedSection(loaded.pinned)
+            renderRecentFoldersSection(loaded.recentFolders)
+            renderRecentFilesSection(loaded.recentFiles, loaded.perSubtuneRows, loaded.recentFolders.size)
+            runIntroAnimationsIfReady()
+            runRecentInsertAnimations()
+        }
     }
 
     private class RecentInsertState {
