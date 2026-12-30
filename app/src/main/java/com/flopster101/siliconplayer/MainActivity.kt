@@ -393,7 +393,10 @@ class MainActivity : AppCompatActivity() {
             initialFileFromExternalIntent = true
         }
         if (MainXmlShellHost.isXmlUiEnabled(this)) {
-            xmlShellHost = MainXmlShellHost(this).also { it.attach(savedInstanceState) }
+            xmlShellHost = MainXmlShellHost(this).also { host ->
+                host.attach(savedInstanceState)
+                if (savedInstanceState == null) initialFileToOpen?.let(host::openExternalFile)
+            }
             return
         }
         setContent {
@@ -484,8 +487,13 @@ class MainActivity : AppCompatActivity() {
         resolveInitialFileToOpen(this, intent)?.let { file ->
             initialFileToOpen = file
             initialFileFromExternalIntent = true
-            externalFileToOpen = file
-            externalFileSignal++
+            val host = xmlShellHost
+            if (host != null) {
+                host.openExternalFile(file)
+            } else {
+                externalFileToOpen = file
+                externalFileSignal++
+            }
         }
     }
 

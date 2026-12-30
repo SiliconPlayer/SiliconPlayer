@@ -119,17 +119,19 @@ object NativeBridge {
             ?.commit()
     }
 
-    fun replaceCurrentAudio(path: String) {
+    fun replaceCurrentAudio(path: String, decoderName: String? = null) {
         if (isLoadCrashGuarded(path)) {
             clearLoadCrashGuard()
             return
         }
         armLoadCrashGuard(path)
         try {
-            val forcedDecoder = SiliconCoreBridge.playbackTakeNextDecoder()
+            val pendingDecoder = SiliconCoreBridge.playbackTakeNextDecoder()
+            val forcedDecoder = if (decoderName == null) pendingDecoder
+                else decoderName.takeUnless { it == DecoderNames.PLATFORM_DOLBY }
             cancelActiveSmbAvioHandles()
             lastLoadedPath = path
-            if (forcedDecoder == null && PlatformDolbyPlayer.consumeHandoffIfMatches(path)) {
+            if (decoderName == null && forcedDecoder == null && PlatformDolbyPlayer.consumeHandoffIfMatches(path)) {
                 // Platform player already audible; reload the decoder only.
                 loadAudio(path)
                 PlatformDolbyPlayer.onNativeTrackLoaded(path)
@@ -138,15 +140,19 @@ object NativeBridge {
                 return
             }
             PlatformDolbyPlayer.onNativeTrackUnloaded()
+            if (decoderName != null || forcedDecoder != null) preparePlatformHandoff(null)
             if (forcedDecoder != null) {
-                // Forced core takes over; disarm the armed platform handoff.
-                preparePlatformHandoff(null)
                 loadAudioWithDecoder(path, forcedDecoder)
             } else {
                 loadAudio(path)
             }
             // Probe after the decoder opens the file so the FFmpeg codec name
             // reflects the NEW track.
+            when (decoderName) {
+                null -> Unit
+                DecoderNames.PLATFORM_DOLBY -> PlatformDolbyPlayer.forceForNextOpen()
+                else -> PlatformDolbyPlayer.suppressForNextOpen()
+            }
             PlatformDolbyPlayer.onNativeTrackLoaded(path)
         } finally {
             clearLoadCrashGuard()

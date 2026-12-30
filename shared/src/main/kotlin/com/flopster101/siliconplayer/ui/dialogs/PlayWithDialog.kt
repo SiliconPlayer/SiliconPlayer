@@ -50,7 +50,25 @@ import com.flopster101.siliconplayer.platform.LocalToastHandler
 import com.flopster101.siliconplayer.rememberLazyListScrollbarDragHandler
 import java.io.File
 
-private fun promoteDecoderForFile(file: File, selected: String, prefs: AppPreferences): Boolean {
+internal data class PlayWithNativeChoices(
+    val claimants: List<String>,
+    val disabledSupporters: List<String>,
+    val allEnabled: List<String>
+)
+
+internal fun readPlayWithNativeChoices(path: String, showDisabled: Boolean): PlayWithNativeChoices {
+    val claimants = NativeBridge.getDecoderClaimantsForFile(path).toList()
+    val disabled = if (showDisabled) {
+        NativeBridge.getDecoderExtensionSupportersForFile(path).filter { it !in claimants }
+    } else emptyList()
+    return PlayWithNativeChoices(
+        claimants,
+        disabled,
+        NativeBridge.getRegisteredDecoderNames().filter(NativeBridge::isDecoderEnabled)
+    )
+}
+
+internal fun promoteDecoderForFile(file: File, selected: String, prefs: AppPreferences): Boolean {
     val winner = NativeBridge.getDecoderClaimantsForFile(file.absolutePath).firstOrNull() ?: return false
     if (selected == winner) return false
     val order = NativeBridge.getRegisteredDecoderNames().toMutableList()
@@ -104,22 +122,11 @@ internal fun PlayWithDialog(
     onDismiss: () -> Unit
 ) {
     val toastHandler = LocalToastHandler.current
-    val claimants = remember(file) {
-        NativeBridge.getDecoderClaimantsForFile(file.absolutePath).toList()
-    }
     val showDisabledCores = remember(prefs) {
         prefs.getBoolean(AppPreferenceKeys.PLAY_WITH_SHOW_DISABLED_CORES, true)
     }
-    val disabledSupporters = remember(file, showDisabledCores) {
-        if (!showDisabledCores) {
-            emptyList()
-        } else {
-            NativeBridge.getDecoderExtensionSupportersForFile(file.absolutePath)
-                .filter { it !in claimants }
-        }
-    }
-    val allEnabled = remember(file) {
-        NativeBridge.getRegisteredDecoderNames().filter { NativeBridge.isDecoderEnabled(it) }
+    val (claimants, disabledSupporters, allEnabled) = remember(file, showDisabledCores) {
+        readPlayWithNativeChoices(file.absolutePath, showDisabledCores)
     }
     // The platform core is not in the native registry, so it is appended
     // last and only when the device can actually decode this file.

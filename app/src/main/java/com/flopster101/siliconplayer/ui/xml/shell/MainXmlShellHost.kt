@@ -250,7 +250,6 @@ import com.flopster101.siliconplayer.export.AndroidAudioExportService
 import com.flopster101.siliconplayer.ui.xml.dialogs.AddToPlaylistSheetHandle
 import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelControlsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
-import com.flopster101.siliconplayer.ui.xml.dialogs.PlayWithCoreOption
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlayWithXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlaylistXmlDialogs
 import com.flopster101.siliconplayer.appendStoredPlaylistEntries
@@ -362,7 +361,7 @@ class MainXmlShellHost(
                 }
 
                 override fun onPlayWith(name: String, onSelectCore: (String) -> Unit) {
-                    PlayWithXmlDialog.show(activity, name, buildPlayWithOptions(name), onSelectCore)
+                    showPlayWithPicker(name, localFile = null, onSelectCore = onSelectCore)
                 }
 
                 override fun onAddToPlaylist(sourceId: String, title: String) {
@@ -1125,6 +1124,7 @@ class MainXmlShellHost(
         trackLoadJob?.cancel()
         togglePlayPauseJob?.cancel()
         mainHandler.removeCallbacks(playbackTicker)
+        playWithDialog?.dismiss()
         updateChannelScopeCapture(null)
         visualizerRenderer?.release()
         visualizerRenderer = null
@@ -1812,35 +1812,37 @@ class MainXmlShellHost(
         }
     }
 
-    private fun buildPlayWithOptions(pathOrName: String): List<PlayWithCoreOption> {
-        val claimants = runCatching { NativeBridge.getDecoderClaimantsForFile(pathOrName).toList() }.getOrDefault(emptyList())
-        val supporters = runCatching { NativeBridge.getDecoderExtensionSupportersForFile(pathOrName).toList() }.getOrDefault(emptyList())
-        val registered = runCatching { NativeBridge.getRegisteredDecoderNames().toList() }.getOrDefault(emptyList())
-        val ordered = (claimants + supporters + registered).distinct()
-        val defaultCore = claimants.firstOrNull() ?: supporters.firstOrNull()
-        return ordered.map { core ->
-            val desc = when {
-                core in claimants -> if (core == defaultCore) "Recommended • Default" else "Claims file"
-                core in supporters -> "Supports extension"
-                else -> "Installed core"
-            }
-            PlayWithCoreOption(
-                coreName = core,
-                description = desc,
-                isDefault = core == defaultCore
-            )
+    private var playWithDialog: androidx.appcompat.app.AlertDialog? = null
+
+    private fun showPlayWithPicker(
+        fileName: String,
+        localFile: File?,
+        external: Boolean = false,
+        onSelectCore: (String) -> Unit
+    ) {
+        playWithDialog?.dismiss()
+        playWithDialog = PlayWithXmlDialog.show(
+            activity, activity.lifecycleScope, fileName, localFile, shellPrefs, external, onSelectCore
+        )
+    }
+
+    private fun showPlayWithDialog(path: String, title: String?, external: Boolean = false) {
+        val remote = isRemoteQueuePlaybackSource(path)
+        val file = if (remote) null else File(path)
+        val fileName = file?.name ?: title?.takeIf { it.isNotBlank() }
+            ?: File(path.substringBefore('?').substringBefore('#')).name
+        showPlayWithPicker(fileName, file, external) { selectedCore ->
+            if (remote) openRemoteTrack(path, title = title, forcedDecoderName = selectedCore)
+            else loadAndPlayTrack(path, title, null, forcedDecoderName = selectedCore, expandPlayer = external)
         }
     }
 
-    private fun showPlayWithDialog(path: String, title: String?) {
-        val fileName = File(path).name.ifBlank { title ?: path }
-        val options = buildPlayWithOptions(path)
-        if (options.isEmpty()) {
-            loadAndPlayTrack(path, title, null)
-            return
-        }
-        PlayWithXmlDialog.show(activity, fileName, options) { selectedCore ->
-            loadAndPlayTrack(path, title, null, forcedDecoderName = selectedCore)
+    fun openExternalFile(file: File) {
+        when {
+            isSupportedPlaylistFile(file) -> openLocalPlaylistFile(file)
+            shellPrefs.getBoolean(AppPreferenceKeys.PLAY_WITH_EXTERNAL_OPEN_DIALOG, true) ->
+                showPlayWithDialog(file.absolutePath, title = null, external = true)
+            else -> loadAndPlayTrack(file.absolutePath, null, null, expandPlayer = true)
         }
     }
 
@@ -2329,6 +2331,7 @@ class MainXmlShellHost(
                     selectedFileAbsolutePath = activeTrackPath,
                     urlCacheMaxTracks = prefs.getInt(AppPreferenceKeys.URL_CACHE_MAX_TRACKS, SOURCE_CACHE_MAX_TRACKS_DEFAULT),
                     urlCacheMaxBytes = prefs.getLong(AppPreferenceKeys.URL_CACHE_MAX_BYTES, SOURCE_CACHE_MAX_BYTES_DEFAULT),
+                    decoderNameOverride = forcedDecoderName,
                     onStatus = { status ->
                         val message = when (status.phase) {
                             RemoteLoadPhase.Connecting -> "Connecting…"
@@ -2359,7 +2362,6 @@ class MainXmlShellHost(
                         title = title,
                         artist = artist,
                         sourceIdOverride = opened.sourceId,
-                        forcedDecoderName = forcedDecoderName,
                         alreadyLoaded = true
                     )
                 }
@@ -3324,7 +3326,8 @@ class MainXmlShellHost(
         subtuneIndex: Int? = null,
         clearQueue: Boolean = true,
         alreadyLoaded: Boolean = false,
-        autoStart: Boolean = true
+        autoStart: Boolean = true,
+        expandPlayer: Boolean = false
     ) {
         if (activity !is MainActivity) return
         if (!alreadyLoaded) remoteOpenJob?.cancel()
@@ -3348,15 +3351,7 @@ class MainXmlShellHost(
                         // Stop the live stream before opening so callbacks cannot race setUrl.
                         runCatching { NativeBridge.releaseCurrentDecoder() }
                         coroutineContext.ensureActive()
-                        if (!forcedDecoderName.isNullOrBlank()) {
-                            NativeBridge.cancelActiveSmbAvioHandles()
-                            NativeBridge.preparePlatformHandoff(null)
-                            com.flopster101.siliconplayer.playback.PlatformDolbyPlayer.onNativeTrackUnloaded()
-                            NativeBridge.loadAudioWithDecoder(path, forcedDecoderName)
-                            com.flopster101.siliconplayer.playback.PlatformDolbyPlayer.onNativeTrackLoaded(path)
-                        } else {
-                            NativeBridge.replaceCurrentAudio(path)
-                        }
+                        NativeBridge.replaceCurrentAudio(path, forcedDecoderName)
                     }
                     coroutineContext.ensureActive()
                     if (subtuneIndex != null && subtuneIndex > 0) {
@@ -3365,6 +3360,10 @@ class MainXmlShellHost(
                     readNativeTrackSnapshot()
                 }
                 coroutineContext.ensureActive()
+                if (forcedDecoderName != null && !snapshotAppearsValid(snapshot)) {
+                    clearTrackState()
+                    error("Could not open this file with $forcedDecoderName")
+                }
                 val loadedTitle = snapshot.title.ifBlank {
                     title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(File(path).name)
                 }
@@ -3372,8 +3371,7 @@ class MainXmlShellHost(
                     artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
                 }
                 val loadedAlbum = snapshot.album
-                val loadedDecoder = forcedDecoderName?.takeIf { it.isNotBlank() }
-                    ?: snapshot.decoderName?.trim()?.takeIf { it.isNotEmpty() }
+                val loadedDecoder = snapshot.decoderName?.trim()?.takeIf { it.isNotEmpty() }
                 val loadedDuration = snapshot.durationSeconds.coerceAtLeast(0.0)
                 val loadedSampleRate = snapshot.sampleRateHz
                 val loadedChannels = snapshot.channelCount
@@ -3424,6 +3422,7 @@ class MainXmlShellHost(
                 scheduleTechnicalInfoRefresh()
                 refreshArtworkForCurrentTrack()
                 activeTrackLoading = false
+                if (expandPlayer) setPlayerExpanded(true)
                 pushPlaybackUiState(isPlaying = started)
                 syncPlaybackService(isPlayingOverride = started)
                 persistActivePlaylistSession()

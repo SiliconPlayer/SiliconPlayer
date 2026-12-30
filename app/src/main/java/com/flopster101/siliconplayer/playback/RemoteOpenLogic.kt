@@ -32,7 +32,8 @@ internal sealed class ManualRemoteOpenResult {
 internal suspend fun tryOpenDirectStreamForManualSource(
     requestUrl: String,
     initialSubtuneIndex: Int?,
-    timeoutMs: Long = 20_000L
+    timeoutMs: Long = 20_000L,
+    decoderNameOverride: String? = null
 ): DirectStreamOpenResult {
     return try {
         val openResult = withContext(Dispatchers.IO) {
@@ -40,7 +41,8 @@ internal suspend fun tryOpenDirectStreamForManualSource(
                 runWithNativeAudioSession {
                     loadTrackSnapshotForSelection(
                         path = requestUrl,
-                        initialSubtuneIndex = initialSubtuneIndex
+                        initialSubtuneIndex = initialSubtuneIndex,
+                        decoderNameOverride = decoderNameOverride
                     ).snapshot
                 }
             }
@@ -85,6 +87,7 @@ internal suspend fun executeManualRemoteOpen(
     selectedFileAbsolutePath: String?,
     urlCacheMaxTracks: Int,
     urlCacheMaxBytes: Long,
+    decoderNameOverride: String? = null,
     onStatus: suspend (RemoteLoadUiState) -> Unit,
     downloadToCache: suspend (
         sourceId: String,
@@ -97,7 +100,8 @@ internal suspend fun executeManualRemoteOpen(
         when (
             val directResult = tryOpenDirectStreamForManualSource(
                 requestUrl = resolved.requestUrl,
-                initialSubtuneIndex = initialSubtuneIndex
+                initialSubtuneIndex = initialSubtuneIndex,
+                decoderNameOverride = decoderNameOverride
             )
         ) {
             is DirectStreamOpenResult.Success -> {
@@ -166,7 +170,8 @@ internal suspend fun executeManualRemoteOpen(
             runWithNativeAudioSession {
                 loadTrackSnapshotForSelection(
                     path = cachedFile.absolutePath,
-                    initialSubtuneIndex = initialSubtuneIndex
+                    initialSubtuneIndex = initialSubtuneIndex,
+                    decoderNameOverride = decoderNameOverride
                 ).snapshot
             }
         }

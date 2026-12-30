@@ -290,9 +290,10 @@ internal fun buildSnapshotApplicationResult(
 internal fun loadTrackSnapshotForSelection(
     path: String,
     initialSubtuneIndex: Int?,
-    activePlaylist: StoredPlaylist? = null
+    activePlaylist: StoredPlaylist? = null,
+    decoderNameOverride: String? = null
 ): LoadedTrackSelectionState {
-    NativeBridge.replaceCurrentAudio(path)
+    NativeBridge.replaceCurrentAudio(path, decoderNameOverride)
     val subtuneCount = NativeBridge.getSubtuneCount().coerceAtLeast(0)
     val initialSubtuneApplied = initialSubtuneIndex
         ?.takeIf { subtuneCount > 0 && it in 0 until subtuneCount }
