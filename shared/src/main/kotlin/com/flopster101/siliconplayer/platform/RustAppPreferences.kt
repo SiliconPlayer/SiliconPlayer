@@ -5,6 +5,8 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import org.json.JSONArray
@@ -16,6 +18,8 @@ class RustAppPreferences private constructor(private val path: String, initial: 
     private var values = decode(initial)
     private val pending = mutableListOf<Mutation>()
     private var writing = false
+    private val refreshing = AtomicBoolean(false)
+    private val lastRefreshMs = AtomicLong(System.currentTimeMillis())
     private val listeners = CopyOnWriteArrayList<AppPreferences.OnChangeListener>()
 
     companion object {
@@ -35,7 +39,7 @@ class RustAppPreferences private constructor(private val path: String, initial: 
             val path = File(configDir, fileName).canonicalPath
             val existing = synchronized(stores) { stores[path] }
             if (existing != null) {
-                existing.refresh()
+                existing.scheduleRefresh()
                 return existing
             }
             return synchronized(stores) {
@@ -93,6 +97,20 @@ class RustAppPreferences private constructor(private val path: String, initial: 
 
     private fun notifyChanged(keys: List<String>) {
         keys.forEach { key -> listeners.forEach { it.onPreferenceChanged(this, key) } }
+    }
+
+    private fun scheduleRefresh() {
+        val now = System.currentTimeMillis()
+        if (now - lastRefreshMs.get() < 5000L) return
+        if (!refreshing.compareAndSet(false, true)) return
+        writers.execute {
+            try {
+                lastRefreshMs.set(System.currentTimeMillis())
+                refresh()
+            } finally {
+                refreshing.set(false)
+            }
+        }
     }
 
     private fun refresh() {
