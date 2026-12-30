@@ -434,6 +434,8 @@ class MainXmlShellHost(
     private var lastSnapshotPollAtMs: Long = 0L
     private var pendingSeekUi: Boolean = false
     private var lastKnownPlaying: Boolean = false
+    private var optimisticPlaybackState: Boolean? = null
+    private var optimisticPlaybackUntilMs: Long = 0L
     @Volatile
     private var technicalInfoGeneration: Int = 0
 
@@ -564,7 +566,9 @@ class MainXmlShellHost(
                     }
                 }
                 if (!pendingSeekUi) {
-                    val playing = runCatching { main?.isEnginePlaying() }.getOrNull() ?: lastKnownPlaying
+                    val nowMs = SystemClock.uptimeMillis()
+                    val nativePlaying = runCatching { main?.isEnginePlaying() }.getOrNull() ?: lastKnownPlaying
+                    val playing = resolveOptimisticPlaybackState(nativePlaying, nowMs)
                     val pos = runCatching { main?.getPosition() }.getOrNull() ?: activeTrackPosition
                     val dur = runCatching { main?.getDuration() }.getOrNull() ?: activeTrackDuration
                     polledPlaying = playing
@@ -2544,6 +2548,7 @@ class MainXmlShellHost(
                 previousOpen?.cancelAndJoin()
                 val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
                 trackLoadJob?.cancel()
+                clearOptimisticPlaybackState()
                 clearTrackState(clearQueue)
                 activeTrackPath = resolved.displayFile?.absolutePath ?: resolved.requestUrl
                 activeTrackSourceId = resolved.sourceId
@@ -3363,6 +3368,7 @@ class MainXmlShellHost(
     }
 
     private fun clearTrackState(clearQueue: Boolean = true) {
+        clearOptimisticPlaybackState()
         updateChannelScopeCapture(null)
         activeTrackPath = null
         activeTrackTitle = ""
@@ -3582,6 +3588,7 @@ class MainXmlShellHost(
         if (activity !is MainActivity) return
         if (!alreadyLoaded) remoteOpenJob?.cancel()
         val wasPlayingBefore = lastKnownPlaying
+        clearOptimisticPlaybackState()
         trackLoadJob?.cancel()
         activeTrackLoading = true
         isPlayerSurfaceVisible = true
@@ -4101,7 +4108,10 @@ class MainXmlShellHost(
     ) {
         if (!hasTrackLoaded) return
         val main = activity as? MainActivity ?: return
-        val playing = playingOverride ?: runCatching { main.isEnginePlaying() }.getOrDefault(false)
+        val playing = playingOverride ?: resolveOptimisticPlaybackState(
+            runCatching { main.isEnginePlaying() }.getOrDefault(false),
+            SystemClock.uptimeMillis()
+        )
         lastKnownPlaying = playing
         if (playing) {
             if (!pendingSeekUi) {
@@ -4540,12 +4550,35 @@ class MainXmlShellHost(
         }
     }
 
+    private fun setOptimisticPlaybackState(playing: Boolean, holdMs: Long = 1000L) {
+        optimisticPlaybackState = playing
+        optimisticPlaybackUntilMs = SystemClock.uptimeMillis() + holdMs
+    }
+
+    private fun clearOptimisticPlaybackState() {
+        optimisticPlaybackState = null
+        optimisticPlaybackUntilMs = 0L
+    }
+
+    private fun resolveOptimisticPlaybackState(nativePlaying: Boolean, nowMs: Long): Boolean {
+        val target = optimisticPlaybackState ?: return nativePlaying
+        if (nativePlaying == target) {
+            clearOptimisticPlaybackState()
+            return nativePlaying
+        }
+        if (nowMs < optimisticPlaybackUntilMs) return target
+        clearOptimisticPlaybackState()
+        return nativePlaying
+    }
+
     private fun togglePlayPause() {
         val main = activity as? MainActivity ?: return
-        val playing = lastKnownPlaying || runCatching { main.isEnginePlaying() }.getOrDefault(false)
+        val playing = optimisticPlaybackState
+            ?: (lastKnownPlaying || runCatching { main.isEnginePlaying() }.getOrDefault(false))
         if (playing) {
             val shouldFade = fadePauseResume && activeTrackPosition > 0.05
             lastKnownPlaying = false
+            setOptimisticPlaybackState(false)
             pushPlaybackUiState(false)
             syncPlaybackService(isPlayingOverride = false)
             persistResumeCheckpoint(force = true)
@@ -4566,6 +4599,9 @@ class MainXmlShellHost(
         val prefs = shellPrefs
         val resumePosition = if (!nativeTrackActive) activeTrackPosition else 0.0
         val shouldFade = fadePauseResume && activeTrackPosition > 0.05 && nativeTrackActive
+        lastKnownPlaying = true
+        setOptimisticPlaybackState(true)
+        pushPlaybackUiState(true)
         togglePlayPauseJob?.cancel()
         togglePlayPauseJob = activity.lifecycleScope.launch {
             val ok = runCatching {
@@ -4603,15 +4639,18 @@ class MainXmlShellHost(
                 }
             }.getOrDefault(false)
             if (ok) {
-                lastKnownPlaying = true
                 recordRecentPlayedFile(
                     activeTrackSourceId ?: path,
                     activeTrackTitle,
                     activeTrackArtist,
                     activeTrackDecoder
                 )
+                pushPlaybackUiState(isPlaying = true)
+            } else {
+                clearOptimisticPlaybackState()
+                lastKnownPlaying = false
+                pushPlaybackUiState(isPlaying = false)
             }
-            pushPlaybackUiState(isPlaying = ok)
             syncPlaybackService(isPlayingOverride = ok)
             persistResumeCheckpoint(force = true)
         }
@@ -4769,6 +4808,8 @@ class MainXmlShellHost(
             runCatching { NativeBridge.releaseCurrentDecoder() }
         }
         clearTrackState()
+        pushPlaybackUiState(false)
+        setMiniOverlayVisible(isPlayerSurfaceVisible && !isPlayerExpanded, animated = true)
         clearResumeCheckpoint()
         clearManualSmbSessionCredentialCache()
         lastServiceSyncSignature = null
@@ -4782,8 +4823,6 @@ class MainXmlShellHost(
         }
         refreshHomeFragment()
         (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
-        pushPlaybackUiState(false)
-        setMiniOverlayVisible(isPlayerSurfaceVisible && !isPlayerExpanded, animated = true)
     }
 
     private fun dismissMiniPlayerWhenPaused() {
