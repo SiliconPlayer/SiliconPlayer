@@ -1209,9 +1209,7 @@ class PlayerViewController(
             }
             binding.playerLandscapeControls?.let { controls ->
                 controls.updateLayoutParams<LinearLayout.LayoutParams> { weight = 1f - artWeight }
-                val paneWidth = (width - 2 * hPad - paneGap) * (1f - artWeight)
-                val excessWidth = (paneWidth - 480f * density).coerceAtLeast(0f)
-                val inset = (32f * density + excessWidth / 2f).roundToInt()
+                val inset = (32f * density).roundToInt()
                 controls.setPadding(inset, 0, inset, 0)
             }
             val artPad = (lerp(24f, 32f) * density).roundToInt()
