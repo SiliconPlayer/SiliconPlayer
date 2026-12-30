@@ -92,7 +92,6 @@ internal suspend fun prepareBitPerfectForPlayback(
     )
     if (!bitPerfectEnabled) {
         UacDriverCoordinator.close()
-        BitPerfectCoordinator.clearBitPerfectMixer(context)
         runCatching { NativeBridge.setBitPerfectMode(false) }
         return true
     }

@@ -64,6 +64,7 @@ import com.flopster101.siliconplayer.platform.AudioOutputRouteInfo
 import com.flopster101.siliconplayer.platform.AudioOutputRouteType
 import com.flopster101.siliconplayer.platform.resolveCurrentAudioOutputRoute
 import com.flopster101.siliconplayer.platform.AndroidAudioRouteManager
+import com.flopster101.siliconplayer.platform.CorePreferences
 import com.flopster101.siliconplayer.platform.AndroidPlaylistRefreshNotifier
 import com.flopster101.siliconplayer.platform.DefaultTrackProbeSupport
 import com.flopster101.siliconplayer.platform.androidArtworkCacheSupport
@@ -135,8 +136,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import com.flopster101.siliconplayer.ManualRemoteOpenResult
 import com.flopster101.siliconplayer.RemoteLoadPhase
 import com.flopster101.siliconplayer.SOURCE_CACHE_MAX_BYTES_DEFAULT
@@ -286,6 +289,14 @@ class MainXmlShellHost(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val shellPrefs: CorePreferences by lazy {
+        activity.applicationContext.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    private val shellAppPrefs: AndroidAppPreferences by lazy { AndroidAppPreferences(shellPrefs) }
+    private val audioRouteManager: AndroidAudioRouteManager by lazy { AndroidAudioRouteManager(activity) }
+    private var lastAppliedExtraBottomPx: Int = -1
+    private var fullscreenVizWasVisible: Boolean = false
+    private var cachedBrowserFavorites: Set<String> = emptySet()
     private var activeView: MainView = MainView.Home
     private var previousNonSettingsView: MainView = MainView.Home
     private var isPlayerExpanded: Boolean = false
@@ -484,6 +495,9 @@ class MainXmlShellHost(
 
     private val playbackTicker = object : Runnable {
         override fun run() {
+            var polledPlaying: Boolean? = null
+            var polledPos: Double? = null
+            var polledDur: Double? = null
             if (hasTrackLoaded) {
                 val main = activity as? MainActivity
                 val transportError = runCatching { NativeBridge.consumeTransportErrorEvent() }.getOrDefault(false)
@@ -509,6 +523,9 @@ class MainXmlShellHost(
                     val playing = runCatching { main?.isEnginePlaying() }.getOrNull() ?: lastKnownPlaying
                     val pos = runCatching { main?.getPosition() }.getOrNull() ?: activeTrackPosition
                     val dur = runCatching { main?.getDuration() }.getOrNull() ?: activeTrackDuration
+                    polledPlaying = playing
+                    polledPos = pos
+                    polledDur = dur
                     val ended = main?.let { runCatching { it.consumeNaturalEndEvent() }.getOrDefault(false) } ?: false
                     val suppressEnd = SystemClock.elapsedRealtime() < suppressTrackEndEventsUntilMs
                     val endEvent = runCatching {
@@ -534,15 +551,15 @@ class MainXmlShellHost(
                                 }
                             }
                             PlaybackEndAction.AdvanceWrap -> {
-                                if (!playAdjacentQueueEntry(1, wrap = true)) syncLivePlaybackUi()
+                                if (!playAdjacentQueueEntry(1, wrap = true)) syncLivePlaybackUi(playing, pos, dur)
                             }
                             PlaybackEndAction.Restart -> restartCurrentTrack()
-                            PlaybackEndAction.EngineLoop -> syncLivePlaybackUi()
+                            PlaybackEndAction.EngineLoop -> syncLivePlaybackUi(playing, pos, dur)
                         }
                     }
                 }
             }
-            syncLivePlaybackUi()
+            syncLivePlaybackUi(polledPlaying, polledPos, polledDur)
             if (hasTrackLoaded && lastKnownPlaying) {
                 val now = SystemClock.uptimeMillis()
                 if (now - lastPersistedResumeAtMs >= 2000L) {
@@ -1271,7 +1288,9 @@ class MainXmlShellHost(
                         )
                     } else {
                         browserFragment()?.setRemoteMode(null)
-                        loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = false)
+                        if (currentBrowserListingDir != currentBrowserDir.absolutePath) {
+                            loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = true)
+                        }
                     }
                 }
                 MainView.Network -> (fm.findFragmentByTag(tagFor(MainView.Network)) as? NetworkBrowserXmlFragment)?.refreshNodes()
@@ -2093,7 +2112,7 @@ class MainXmlShellHost(
     private fun recordRecentFolder(dir: File) {
         val rootPath = Environment.getExternalStorageDirectory().absolutePath
         if (dir.absolutePath == rootPath) return
-        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = shellPrefs
         val limit = prefs.getInt(AppPreferenceKeys.RECENT_FOLDERS_LIMIT, RECENT_FOLDERS_LIMIT_DEFAULT).coerceAtLeast(1)
         val configDir = DomainStoreDirs.configDir ?: activity.filesDir
         val existing = readRecentEntries(configDir, AppPreferenceKeys.RECENT_FOLDERS, maxItems = limit)
@@ -2155,25 +2174,23 @@ class MainXmlShellHost(
         artist: String?,
         decoderName: String?
     ) {
-        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        val limit = prefs.getInt(AppPreferenceKeys.RECENT_PLAYED_FILES_LIMIT, RECENT_FILES_LIMIT_DEFAULT).coerceAtLeast(1)
+        val limit = shellPrefs.getInt(AppPreferenceKeys.RECENT_PLAYED_FILES_LIMIT, RECENT_FILES_LIMIT_DEFAULT).coerceAtLeast(1)
         val configDir = DomainStoreDirs.configDir ?: activity.filesDir
-        val existing = readRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, maxItems = limit)
-        val existingThumb = existing.firstOrNull { it.path == path }?.artworkThumbnailCacheKey
-        val entry = RecentPathEntry(
-            path = path,
-            locationId = null,
-            title = title?.takeIf { it.isNotBlank() },
-            artist = artist?.takeIf { it.isNotBlank() && it != "Unknown Artist" },
-            decoderName = decoderName?.takeIf { it.isNotBlank() },
-            artworkThumbnailCacheKey = existingThumb
-        )
-        val updated = (listOf(entry) + existing.filterNot { it.path == path }).take(limit)
-        writeRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, updated, maxItems = limit)
-        refreshHomeFragment()
-
         val appCtx = activity.applicationContext
         ioExecutor.execute {
+            val existing = readRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, maxItems = limit)
+            val existingThumb = existing.firstOrNull { it.path == path }?.artworkThumbnailCacheKey
+            val entry = RecentPathEntry(
+                path = path,
+                locationId = null,
+                title = title?.takeIf { it.isNotBlank() },
+                artist = artist?.takeIf { it.isNotBlank() && it != "Unknown Artist" },
+                decoderName = decoderName?.takeIf { it.isNotBlank() },
+                artworkThumbnailCacheKey = existingThumb
+            )
+            val updated = (listOf(entry) + existing.filterNot { it.path == path }).take(limit)
+            writeRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, updated, maxItems = limit)
+            mainHandler.post { refreshHomeFragment() }
             val cacheKey = runCatching {
                 ensureRecentArtworkThumbnailCached(appCtx, path)
             }.getOrNull()
@@ -2568,11 +2585,7 @@ class MainXmlShellHost(
         if (!fragment.isAdded || fragment.view == null) return
 
         val archiveMount = findXmlArchiveMount(dir)
-        if (archiveMount == null) {
-            recordRecentFolder(dir)
-        }
-
-        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = shellPrefs
         val supportedExts = runCatching {
             (activity as? MainActivity)?.getSupportedExtensions()?.map { it.lowercase(Locale.ROOT) }?.toSet().orEmpty()
         }.getOrDefault(emptySet())
@@ -2588,11 +2601,10 @@ class MainXmlShellHost(
         val cacheDir = activity.cacheDir
         val archiveMountForLoad = archiveMount
         val displayInfo = browserDisplayInfo(dir)
-        val showParentEntry = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(
-                AppPreferenceKeys.BROWSER_SHOW_PARENT_DIRECTORY_ENTRY,
-                AppDefaults.Browser.showParentDirectoryEntry
-            )
+        val showParentEntry = prefs.getBoolean(
+            AppPreferenceKeys.BROWSER_SHOW_PARENT_DIRECTORY_ENTRY,
+            AppDefaults.Browser.showParentDirectoryEntry
+        )
         fragment.beginDirectoryLoad(
             pathKey = dir.absolutePath,
             title = displayInfo.title,
@@ -2606,6 +2618,12 @@ class MainXmlShellHost(
         )
 
         ioExecutor.execute {
+            if (archiveMountForLoad == null) {
+                runCatching { recordRecentFolder(dir) }
+            }
+            val favorites = runCatching {
+                readPlaylistLibraryState(prefs).favorites.map { it.source }.toHashSet()
+            }.getOrDefault(emptySet())
             val repository = FileRepository(
                 supportedExtensions = supportedExts,
                 prefs = prefs,
@@ -2649,6 +2667,7 @@ class MainXmlShellHost(
                 val currentFragment = browserFragment() ?: return@post
                 if (!currentFragment.isAdded || currentFragment.view == null) return@post
                 browserLoadingDirPath = null
+                cachedBrowserFavorites = favorites
                 currentBrowserListingDir = dir.absolutePath
                 currentBrowserListing = allFiles
                 visiblePlayableFiles = playableFiles
@@ -2658,7 +2677,8 @@ class MainXmlShellHost(
                     allFiles = allFiles,
                     restoreScroll = restoreScroll,
                     transition = transition,
-                    forceAppearAnimation = forceAppearAnimation
+                    forceAppearAnimation = forceAppearAnimation,
+                    favorites = favorites
                 )
             }
         }
@@ -2669,19 +2689,19 @@ class MainXmlShellHost(
         allFiles: List<FileItem>,
         restoreScroll: Boolean,
         transition: BrowserTransitionDirection,
-        forceAppearAnimation: Boolean
+        forceAppearAnimation: Boolean,
+        favorites: Set<String> = cachedBrowserFavorites
     ) {
         val fragment = browserFragment() ?: return
         if (!fragment.isAdded || fragment.view == null) return
 
-        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = shellPrefs
         val query = currentBrowserSearch.trim()
         val filtered = if (query.isEmpty()) {
             allFiles
         } else {
             allFiles.filter { matchesBrowserSearchQuery(it.name, query) }
         }
-        val favorites = readPlaylistLibraryState(prefs).favorites.map { it.source }.toHashSet()
         val showParent = prefs.getBoolean(
             AppPreferenceKeys.BROWSER_SHOW_PARENT_DIRECTORY_ENTRY,
             AppDefaults.Browser.showParentDirectoryEntry
@@ -2949,7 +2969,7 @@ class MainXmlShellHost(
 
     private fun canResumeStoppedTrack(): Boolean =
         lastStoppedPlaylistResume != null ||
-            lastStoppedFile?.exists() == true ||
+            lastStoppedFile != null ||
             !lastStoppedSourceId.isNullOrBlank()
 
     private fun resumeLastStoppedPlayback(autoStart: Boolean): Boolean {
@@ -3158,7 +3178,7 @@ class MainXmlShellHost(
         ) {
             return
         }
-        activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        shellPrefs
             .edit()
             .putString(AppPreferenceKeys.SESSION_RESUME_SOURCE_ID, sourceId)
             .putFloat(AppPreferenceKeys.SESSION_RESUME_POSITION_SECONDS, clampedPosition.toFloat())
@@ -3248,60 +3268,65 @@ class MainXmlShellHost(
         alreadyLoaded: Boolean = false,
         autoStart: Boolean = true
     ) {
-        val main = activity as? MainActivity ?: return
+        if (activity !is MainActivity) return
         if (!alreadyLoaded) remoteOpenJob?.cancel()
         val wasPlayingBefore = lastKnownPlaying
         trackLoadJob?.cancel()
         activeTrackLoading = true
         isPlayerSurfaceVisible = true
         pushPlaybackUiState(isPlaying = false)
-        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = shellPrefs
+        val resolvedSourceId = sourceIdOverride ?: path
+        if (clearQueue) {
+            activePlaylist = null
+            activePlaylistEntryId = null
+            activePlaylistShuffleActive = false
+        }
         trackLoadJob = activity.lifecycleScope.launch {
             runCatching {
-                runCatching { NativeBridge.setFastTrackSwitchStartupHint(wasPlayingBefore) }
-                withContext(Dispatchers.IO) {
+                val snapshot = withContext(Dispatchers.IO) {
+                    runCatching { NativeBridge.setFastTrackSwitchStartupHint(wasPlayingBefore) }
                     if (!alreadyLoaded) {
+                        // Stop the live stream before opening so callbacks cannot race setUrl.
+                        runCatching { NativeBridge.releaseCurrentDecoder() }
+                        coroutineContext.ensureActive()
                         if (!forcedDecoderName.isNullOrBlank()) {
+                            NativeBridge.cancelActiveSmbAvioHandles()
+                            NativeBridge.preparePlatformHandoff(null)
+                            com.flopster101.siliconplayer.playback.PlatformDolbyPlayer.onNativeTrackUnloaded()
                             NativeBridge.loadAudioWithDecoder(path, forcedDecoderName)
+                            com.flopster101.siliconplayer.playback.PlatformDolbyPlayer.onNativeTrackLoaded(path)
                         } else {
-                            main.loadAudio(path)
+                            NativeBridge.replaceCurrentAudio(path)
                         }
                     }
+                    coroutineContext.ensureActive()
                     if (subtuneIndex != null && subtuneIndex > 0) {
                         runCatching { NativeBridge.selectSubtune(subtuneIndex) }
                     }
+                    readNativeTrackSnapshot()
                 }
-                val loadedTitle = main.getTrackTitle().ifBlank {
+                coroutineContext.ensureActive()
+                val loadedTitle = snapshot.title.ifBlank {
                     title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(File(path).name)
                 }
-                val loadedArtist = main.getTrackArtist().ifBlank {
+                val loadedArtist = snapshot.artist.ifBlank {
                     artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
                 }
-                val loadedAlbum = runCatching { NativeBridge.getTrackAlbum() }.getOrDefault("")
+                val loadedAlbum = snapshot.album
                 val loadedDecoder = forcedDecoderName?.takeIf { it.isNotBlank() }
-                    ?: runCatching { NativeBridge.getCurrentDecoderName().takeIf { it.isNotBlank() } }.getOrNull()
-                val loadedDuration = main.getDuration().coerceAtLeast(0.0)
-                val loadedSampleRate = runCatching { NativeBridge.getTrackSampleRate() }.getOrDefault(0)
-                val loadedChannels = runCatching { NativeBridge.getTrackChannelCount() }.getOrDefault(0)
-                val loadedBitDepth = runCatching { NativeBridge.getTrackBitDepthLabel() }
-                    .getOrDefault("Unknown").ifBlank { "Unknown" }
-                val loadedSubtuneCount = runCatching { NativeBridge.getSubtuneCount() }.getOrDefault(0)
-                val loadedSubtuneIndex = runCatching { NativeBridge.getCurrentSubtuneIndex() }
-                    .getOrDefault(0).coerceAtLeast(0)
-                val loadedPlaybackCaps = runCatching { main.getPlaybackCapabilities() }
-                    .getOrDefault(
-                        PLAYBACK_CAP_SEEK or PLAYBACK_CAP_RELIABLE_DURATION or PLAYBACK_CAP_LIVE_REPEAT_MODE
-                    )
-                val loadedRepeatCaps = runCatching { main.getRepeatModeCapabilities() }
-                    .getOrDefault(REPEAT_CAP_ALL)
-                if (clearQueue) {
-                    activePlaylist = null
-                    activePlaylistEntryId = null
-                    activePlaylistShuffleActive = false
-                }
+                    ?: snapshot.decoderName?.trim()?.takeIf { it.isNotEmpty() }
+                val loadedDuration = snapshot.durationSeconds.coerceAtLeast(0.0)
+                val loadedSampleRate = snapshot.sampleRateHz
+                val loadedChannels = snapshot.channelCount
+                val loadedBitDepth = snapshot.bitDepthLabel.ifBlank { "Unknown" }
+                val loadedSubtuneCount = snapshot.subtuneCount.coerceAtLeast(0)
+                val loadedSubtuneIndex = snapshot.currentSubtuneIndex.coerceAtLeast(0)
+                val loadedPlaybackCaps = snapshot.playbackCapabilitiesFlags
+                val loadedRepeatCaps = snapshot.repeatModeCapabilitiesFlags
                 lastStoppedFile = File(path)
-                lastStoppedSourceId = sourceIdOverride ?: path
-                activeTrackSourceId = sourceIdOverride ?: path
+                lastStoppedSourceId = resolvedSourceId
+                activeTrackSourceId = resolvedSourceId
                 activeTrackSubtuneIndex = subtuneIndex
                 activeTrackPath = path
                 activeTrackTitle = loadedTitle
@@ -3321,23 +3346,25 @@ class MainXmlShellHost(
                 lastSnapshotPollAtMs = SystemClock.uptimeMillis()
                 hasTrackLoaded = true
                 isPlayerSurfaceVisible = true
-                applyAudioEffectsForCurrentTrack()
-                applyResolvedRepeatModeForCurrentTrack()
+                val started = withContext(Dispatchers.IO) {
+                    applyAudioEffectsForCurrentTrack()
+                    applyResolvedRepeatModeForCurrentTrack()
+                    coroutineContext.ensureActive()
+                    if (!autoStart) return@withContext false
+                    val canStart = prepareBitPerfectForPlayback(activity, prefs, loadedSampleRate)
+                    if (!canStart) return@withContext false
+                    coroutineContext.ensureActive()
+                    NativeBridge.startEngine()
+                    runCatching { NativeBridge.consumeNaturalEndEvent() }
+                    true
+                }
+                coroutineContext.ensureActive()
+                if (started) {
+                    recordRecentPlayedFile(resolvedSourceId, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
+                }
                 refreshFavoriteState()
                 scheduleTechnicalInfoRefresh()
                 refreshArtworkForCurrentTrack()
-                var started = false
-                if (autoStart) {
-                    val canStart = prepareBitPerfectForPlayback(activity, prefs, loadedSampleRate)
-                    if (canStart) {
-                        withContext(Dispatchers.IO) {
-                            main.startEngine()
-                        }
-                        runCatching { main.consumeNaturalEndEvent() }
-                        started = true
-                        recordRecentPlayedFile(sourceIdOverride ?: path, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
-                    }
-                }
                 activeTrackLoading = false
                 pushPlaybackUiState(isPlaying = started)
                 syncPlaybackService(isPlayingOverride = started)
@@ -3750,16 +3777,21 @@ class MainXmlShellHost(
         }
     }
 
-    private fun syncLivePlaybackUi() {
+    private fun syncLivePlaybackUi(
+        playingOverride: Boolean? = null,
+        posOverride: Double? = null,
+        durOverride: Double? = null
+    ) {
         if (!hasTrackLoaded) return
         val main = activity as? MainActivity ?: return
-        val playing = runCatching { main.isEnginePlaying() }.getOrDefault(false)
+        val playing = playingOverride ?: runCatching { main.isEnginePlaying() }.getOrDefault(false)
         lastKnownPlaying = playing
         if (playing) {
             if (!pendingSeekUi) {
-                activeTrackPosition = runCatching { main.getPosition() }.getOrDefault(activeTrackPosition)
+                activeTrackPosition = posOverride
+                    ?: runCatching { main.getPosition() }.getOrDefault(activeTrackPosition)
             }
-            val dur = runCatching { main.getDuration() }.getOrDefault(activeTrackDuration)
+            val dur = durOverride ?: runCatching { main.getDuration() }.getOrDefault(activeTrackDuration)
             if (dur > 0.0) activeTrackDuration = dur
         }
         val now = SystemClock.uptimeMillis()
@@ -4041,7 +4073,7 @@ class MainXmlShellHost(
             val rawName = currentAudioRoute.name
             if (currentAudioRoute.type == AudioOutputRouteType.Usb) {
                 runCatching {
-                    AndroidAudioRouteManager(activity).formatUsbAudioName(rawName)
+                    audioRouteManager.formatUsbAudioName(rawName)
                 }.getOrDefault(rawName)
             } else rawName
         } else null
@@ -4082,18 +4114,23 @@ class MainXmlShellHost(
         val swipePrevKey = swipeAdjacentFileKey(-1)
         val swipeNextKey = swipeAdjacentFileKey(1)
         scheduleSwipeArtworkLoads(swipePrevKey, swipeNextKey)
-        updateVisualizer(isPlaying, placeholderIcon, file)
-        renderFullscreenVisualization(
-            isPlaying = isPlaying,
-            displayTitle = displayTitle,
-            artistAlbum = artistAlbum,
-            subtuneBadge = subtuneBadge,
-            placeholderIconRes = placeholderIcon,
-            transport = transport,
-            reliableDuration = reliableDuration,
-            canSeek = canSeek,
-            formatLabel = extensionLabel
-        )
+        if (isPlayerExpanded || isVisualizationFullscreen || visualizerActiveFlag) {
+            updateVisualizer(isPlaying, placeholderIcon, file)
+        }
+        if (isVisualizationFullscreen || fullscreenVizWasVisible) {
+            fullscreenVizWasVisible = isVisualizationFullscreen
+            renderFullscreenVisualization(
+                isPlaying = isPlaying,
+                displayTitle = displayTitle,
+                artistAlbum = artistAlbum,
+                subtuneBadge = subtuneBadge,
+                placeholderIconRes = placeholderIcon,
+                transport = transport,
+                reliableDuration = reliableDuration,
+                canSeek = canSeek,
+                formatLabel = extensionLabel
+            )
+        }
         val playerState = PlayerViewController.UiState(
             title = displayTitle,
             artistAlbum = artistAlbum,
@@ -4167,6 +4204,8 @@ class MainXmlShellHost(
             0
         }
         val extraBottom = lastBottomInsetPx + miniHeight
+        if (extraBottom == lastAppliedExtraBottomPx) return
+        lastAppliedExtraBottomPx = extraBottom
         activity.supportFragmentManager.fragments.forEach { fragment ->
             when (fragment) {
                 is HomeXmlFragment -> fragment.setBottomContentPaddingPx(extraBottom)
@@ -4191,7 +4230,7 @@ class MainXmlShellHost(
             togglePlayPauseJob = activity.lifecycleScope.launch(Dispatchers.IO) {
                 runCatching {
                     if (shouldFade) NativeBridge.stopEngineWithPauseResumeFade()
-                    else main.stopEngine()
+                    else NativeBridge.stopEngine()
                 }
             }
             return
@@ -4201,7 +4240,7 @@ class MainXmlShellHost(
             return
         }
         val path = activeTrackPath ?: return
-        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = shellPrefs
         val resumePosition = if (!nativeTrackActive) activeTrackPosition else 0.0
         val shouldFade = fadePauseResume && activeTrackPosition > 0.05 && nativeTrackActive
         togglePlayPauseJob?.cancel()
@@ -4211,7 +4250,7 @@ class MainXmlShellHost(
                     withContext(Dispatchers.IO) { main.getDuration() <= 0.0 }
                 if (needsLoad) {
                     withContext(Dispatchers.IO) {
-                        main.loadAudio(path)
+                        NativeBridge.replaceCurrentAudio(path)
                         val sub = activeTrackSubtuneIndex
                         if (sub != null && sub > 0) {
                             runCatching { NativeBridge.selectSubtune(sub) }
@@ -4219,6 +4258,7 @@ class MainXmlShellHost(
                         if (resumePosition > 0.0) {
                             runCatching { main.seekTo(resumePosition) }
                         }
+                        applyAudioEffectsForCurrentTrack()
                     }
                     nativeTrackActive = true
                     if (resumePosition > 0.0) {
@@ -4228,16 +4268,16 @@ class MainXmlShellHost(
                     scheduleTechnicalInfoRefresh()
                     refreshArtworkForCurrentTrack()
                 }
-                val rate = activeTrackSampleRateHz.takeIf { it > 0 }
-                    ?: runCatching { NativeBridge.getDecoderRenderSampleRateHz() }.getOrDefault(48000)
-                val canStart = prepareBitPerfectForPlayback(activity, prefs, rate)
-                if (!canStart) return@runCatching false
-                applyResolvedRepeatModeForCurrentTrack()
                 withContext(Dispatchers.IO) {
+                    val rate = activeTrackSampleRateHz.takeIf { it > 0 }
+                        ?: runCatching { NativeBridge.getDecoderRenderSampleRateHz() }.getOrDefault(48000)
+                    val canStart = prepareBitPerfectForPlayback(activity, prefs, rate)
+                    if (!canStart) return@withContext false
+                    applyResolvedRepeatModeForCurrentTrack()
                     if (shouldFade) NativeBridge.startEngineWithPauseResumeFade()
-                    else main.startEngine()
+                    else NativeBridge.startEngine()
+                    true
                 }
-                true
             }.getOrDefault(false)
             if (ok) {
                 lastKnownPlaying = true
@@ -4272,7 +4312,9 @@ class MainXmlShellHost(
         runCatching { main.seekTo(0.0) }
         activeTrackPosition = 0.0
         if (!lastKnownPlaying) {
-            runCatching { main.startEngine() }
+            activity.lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { NativeBridge.startEngine() }
+            }
         }
         syncLivePlaybackUi()
         syncPlaybackService(isPlayingOverride = true)
@@ -4332,25 +4374,33 @@ class MainXmlShellHost(
     }
 
     private fun selectSubtune(index: Int) {
-        val main = activity as? MainActivity ?: return
         if (activeTrackSubtuneCount <= 1) return
         val target = index.coerceIn(0, activeTrackSubtuneCount - 1)
-        val ok = runCatching { NativeBridge.selectSubtune(target) }.getOrDefault(false)
-        if (!ok) return
-        activeTrackCurrentSubtuneIndex = target
-        activeTrackSubtuneIndex = target
-        activeTrackPosition = 0.0
-        pendingSeekUi = false
-        lastSnapshotPollAtMs = 0L
-        runCatching { main.startEngine() }
-        refreshFavoriteState()
-        activeTrackPath?.let { path ->
-            recordRecentPlayedFile(activeTrackSourceId ?: path, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
+        val path = activeTrackPath
+        val sourceId = activeTrackSourceId ?: path
+        activity.lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val switched = runCatching { NativeBridge.selectSubtune(target) }.getOrDefault(false)
+                if (switched) {
+                    runCatching { NativeBridge.startEngine() }
+                }
+                switched
+            }
+            if (!ok) return@launch
+            activeTrackCurrentSubtuneIndex = target
+            activeTrackSubtuneIndex = target
+            activeTrackPosition = 0.0
+            pendingSeekUi = false
+            lastSnapshotPollAtMs = 0L
+            refreshFavoriteState()
+            if (path != null && sourceId != null) {
+                recordRecentPlayedFile(sourceId, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
+            }
+            syncLivePlaybackUi()
+            syncPlaybackService(isPlayingOverride = true)
+            persistResumeCheckpoint(force = true)
+            (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
         }
-        syncLivePlaybackUi()
-        syncPlaybackService(isPlayingOverride = true)
-        persistResumeCheckpoint(force = true)
-        (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
     }
 
     private fun handleCycleRepeat() {
@@ -4500,10 +4550,7 @@ class MainXmlShellHost(
         )
     }
 
-    private fun audioPrefs(): AndroidAppPreferences =
-        AndroidAppPreferences(
-            activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        )
+    private fun audioPrefs(): AndroidAppPreferences = shellAppPrefs
 
     private fun applyStartupAudioEffects() {
         runCatching {
