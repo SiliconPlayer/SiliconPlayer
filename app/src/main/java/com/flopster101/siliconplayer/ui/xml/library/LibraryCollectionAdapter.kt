@@ -29,11 +29,13 @@ import com.flopster101.siliconplayer.databinding.ViewLibraryActionPillBinding
 import com.flopster101.siliconplayer.databinding.ItemLibrarySearchSectionBinding
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -638,6 +640,19 @@ internal class LibraryCollectionAdapter(
     private inner class PlaylistTrackVH(
         private val binding: ItemLibraryPlaylistTrackRowBinding
     ) : RecyclerView.ViewHolder(binding.root) {
+        init {
+            val density = binding.root.resources.displayMetrics.density
+            val bg = MaterialColors.getColor(
+                binding.playlistTrackIconCard,
+                com.google.android.material.R.attr.colorSurfaceContainerHighest
+            )
+            binding.playlistTrackIconCard.background = roundedRectDrawable(10f * density, bg)
+            binding.playlistTrackIconCard.outlineProvider = ViewOutlineProvider.BACKGROUND
+            binding.playlistTrackIconCard.clipToOutline = true
+            SiliconTypeface.applyWeight(binding.tvPlaylistTrackTitle, 500, "title-small", 500)
+            SiliconTypeface.applyWeight(binding.tvPlaylistTrackSubtitle, 400)
+        }
+
         fun bind(item: LibraryEntryUiItem) {
             binding.tvPlaylistTrackTitle.text = item.title
             binding.cbPlaylistTrack.isVisible = item.editMode
@@ -654,9 +669,7 @@ internal class LibraryCollectionAdapter(
                     }
                 )
             )
-            SiliconTypeface.applyWeight(binding.tvPlaylistTrackTitle, 500, "title-small", 500)
             binding.tvPlaylistTrackSubtitle.text = item.subtitle
-            SiliconTypeface.applyWeight(binding.tvPlaylistTrackSubtitle, 400)
             binding.tvPlaylistTrackSubtitle.isVisible = item.subtitle.isNotBlank()
 
             binding.ivPlaylistTrackIcon.setImageResource(item.iconRes)
@@ -680,11 +693,25 @@ internal class LibraryCollectionAdapter(
     private inner class AlbumGridVH(
         private val binding: ItemLibraryAlbumCardBinding
     ) : RecyclerView.ViewHolder(binding.root) {
+        init {
+            val density = binding.root.resources.displayMetrics.density
+            val cardBg = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurfaceContainerLow)
+            val artBg = MaterialColors.getColor(binding.albumArtCard, com.google.android.material.R.attr.colorSurfaceContainerHighest)
+            val ripple = ColorUtils.setAlphaComponent(
+                MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnSurface),
+                (255 * 0.12f).toInt()
+            )
+            binding.root.background = roundedRippleDrawable(24f * density, cardBg, ripple)
+            binding.albumArtCard.background = roundedRectDrawable(24f * density, artBg)
+            binding.albumArtCard.outlineProvider = ViewOutlineProvider.BACKGROUND
+            binding.albumArtCard.clipToOutline = true
+            SiliconTypeface.applyWeight(binding.tvAlbumTitle, 500, "title-small", 500)
+            SiliconTypeface.applyWeight(binding.tvAlbumSubtitle, 400)
+        }
+
         fun bind(item: LibraryEntryUiItem) {
             binding.tvAlbumTitle.text = item.title
-            SiliconTypeface.applyWeight(binding.tvAlbumTitle, 500, "title-small", 500)
             binding.tvAlbumSubtitle.text = item.subtitle
-            SiliconTypeface.applyWeight(binding.tvAlbumSubtitle, 400)
             binding.tvAlbumSubtitle.isVisible = item.subtitle.isNotBlank()
 
             bindLibraryArtwork(binding.albumArtwork, item)
@@ -695,13 +722,34 @@ internal class LibraryCollectionAdapter(
     private inner class RoundedCardVH(
         private val binding: ItemLibraryArtistCardBinding
     ) : RecyclerView.ViewHolder(binding.root) {
+        private val density = binding.root.resources.displayMetrics.density
+        private val cardBg = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurfaceContainerLow)
+        private val rippleColor = ColorUtils.setAlphaComponent(
+            MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorOnSurface),
+            (255 * 0.12f).toInt()
+        )
+        private var lastFlat: Boolean? = null
+
+        init {
+            val artBg = MaterialColors.getColor(binding.artistIconCard, com.google.android.material.R.attr.colorSurfaceContainerHighest)
+            binding.artistIconCard.background = roundedRectDrawable(10f * density, artBg)
+            binding.artistIconCard.outlineProvider = ViewOutlineProvider.BACKGROUND
+            binding.artistIconCard.clipToOutline = true
+            SiliconTypeface.applyWeight(binding.tvArtistTitle, 500)
+            SiliconTypeface.applyWeight(binding.tvArtistSubtitle, 400)
+        }
+
         fun bind(item: LibraryEntryUiItem) {
             binding.tvArtistTitle.text = item.title
-            SiliconTypeface.applyWeight(binding.tvArtistTitle, 500)
-            binding.root.setCardBackgroundColor(if (item.flat) android.graphics.Color.TRANSPARENT else
-                MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurfaceContainerLow))
+            if (lastFlat != item.flat) {
+                lastFlat = item.flat
+                binding.root.background = roundedRippleDrawable(
+                    14f * density,
+                    if (item.flat) Color.TRANSPARENT else cardBg,
+                    rippleColor
+                )
+            }
             binding.tvArtistSubtitle.text = item.subtitle
-            SiliconTypeface.applyWeight(binding.tvArtistSubtitle, 400)
             binding.tvArtistSubtitle.isVisible = item.subtitle.isNotBlank()
 
             bindLibraryArtwork(binding.artistArtwork, item)
@@ -712,8 +760,20 @@ internal class LibraryCollectionAdapter(
     private inner class FlatTrackVH(
         private val binding: ItemLibraryTrackRowBinding
     ) : RecyclerView.ViewHolder(binding.root) {
+        private val density = binding.root.resources.displayMetrics.density
+        private val bottomGapPx = (4 * density).toInt()
+        private var lastShowDivider: Boolean? = null
+
+        init {
+            val artBg = MaterialColors.getColor(binding.trackIconCard, com.google.android.material.R.attr.colorSurfaceContainerHighest)
+            binding.trackIconCard.background = roundedRectDrawable(8f * density, artBg)
+            binding.trackIconCard.outlineProvider = ViewOutlineProvider.BACKGROUND
+            binding.trackIconCard.clipToOutline = true
+            SiliconTypeface.applyWeight(binding.tvTrackNumber, 400)
+            SiliconTypeface.applyWeight(binding.tvTrackSubtitle, 400)
+        }
+
         fun bind(item: LibraryEntryUiItem) {
-            val density = binding.root.resources.displayMetrics.density
             val isNumbered = item.trackNumber != null
             binding.tvTrackTitle.text = item.title
             binding.trackArtworkSlot.isVisible = !isNumbered
@@ -722,7 +782,6 @@ internal class LibraryCollectionAdapter(
             binding.trackNumberPlayingBadge.root.isVisible = isNumbered && item.isPlaying
             binding.tvTrackNumber.isVisible = isNumbered && !item.isPlaying
             binding.tvTrackNumber.text = item.trackNumber?.toString()
-            SiliconTypeface.applyWeight(binding.tvTrackNumber, 400)
             SiliconTypeface.applyWeight(binding.tvTrackTitle, if (item.isPlaying) 600 else 500)
             binding.tvTrackTitle.setTextColor(
                 MaterialColors.getColor(
@@ -735,13 +794,15 @@ internal class LibraryCollectionAdapter(
                 )
             )
             binding.tvTrackSubtitle.text = item.subtitle
-            SiliconTypeface.applyWeight(binding.tvTrackSubtitle, 400)
             binding.tvTrackSubtitle.isVisible = item.subtitle.isNotBlank()
 
-            binding.trackRowDivider.isVisible = item.showDivider
-            val contentLp = binding.trackRowContent.layoutParams as ViewGroup.MarginLayoutParams
-            contentLp.bottomMargin = if (item.showDivider) 0 else (4 * density).toInt()
-            binding.trackRowContent.layoutParams = contentLp
+            if (lastShowDivider != item.showDivider) {
+                lastShowDivider = item.showDivider
+                binding.trackRowDivider.isVisible = item.showDivider
+                val contentLp = binding.trackRowContent.layoutParams as ViewGroup.MarginLayoutParams
+                contentLp.bottomMargin = if (item.showDivider) 0 else bottomGapPx
+                binding.trackRowContent.layoutParams = contentLp
+            }
 
             if (!isNumbered) {
                 bindLibraryArtwork(binding.trackArtwork, item)
@@ -753,6 +814,20 @@ internal class LibraryCollectionAdapter(
     private inner class EntryVH(
         private val binding: ItemLibraryRowBinding
     ) : RecyclerView.ViewHolder(binding.root) {
+        private val iconBgDrawable: GradientDrawable = roundedRectDrawable(
+            12f * binding.root.resources.displayMetrics.density,
+            MaterialColors.getColor(binding.iconCard, com.google.android.material.R.attr.colorSurfaceContainerHighest)
+        )
+        private var lastIconBgColor: Int = Int.MIN_VALUE
+
+        init {
+            binding.iconCard.background = iconBgDrawable
+            binding.iconCard.outlineProvider = ViewOutlineProvider.BACKGROUND
+            binding.iconCard.clipToOutline = true
+            SiliconTypeface.applyWeight(binding.tvTitle, 600, "title-small", 500)
+            SiliconTypeface.applyWeight(binding.tvSubtitle, 400)
+        }
+
         fun bind(item: LibraryEntryUiItem) {
             binding.ivPinIndicator.isVisible = item.isPinned
             binding.tvTitle.text = item.title
@@ -766,9 +841,7 @@ internal class LibraryCollectionAdapter(
                     }
                 )
             )
-            SiliconTypeface.applyWeight(binding.tvTitle, 600, "title-small", 500)
             binding.tvSubtitle.text = item.subtitle
-            SiliconTypeface.applyWeight(binding.tvSubtitle, 400)
             binding.tvSubtitle.isVisible = item.subtitle.isNotBlank()
 
             val bgAttr = when {
@@ -781,7 +854,11 @@ internal class LibraryCollectionAdapter(
                     com.google.android.material.R.attr.colorOnSecondaryContainer
                 else -> com.google.android.material.R.attr.colorOnSurfaceVariant
             }
-            binding.iconCard.setCardBackgroundColor(MaterialColors.getColor(binding.iconCard, bgAttr))
+            val nextBg = MaterialColors.getColor(binding.iconCard, bgAttr)
+            if (lastIconBgColor != nextBg) {
+                lastIconBgColor = nextBg
+                iconBgDrawable.setColor(nextBg)
+            }
 
             val baseTint = MaterialColors.getColor(binding.ivIcon, fgAttr)
             val coverTint = harmonizedPlaylistTint(binding.ivIcon, item.cover?.tintArgb)
@@ -1058,3 +1135,20 @@ internal fun bindLibraryEmptyState(
     lp.topMargin = ((if (row.centered) 8 else 4) * density).toInt()
     binding.emptyBody.layoutParams = lp
 }
+
+private fun roundedRectDrawable(radiusPx: Float, color: Int): GradientDrawable =
+    GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radiusPx
+        setColor(color)
+    }
+
+private fun roundedRippleDrawable(
+    radiusPx: Float,
+    fillColor: Int,
+    rippleColor: Int
+): RippleDrawable = RippleDrawable(
+    ColorStateList.valueOf(rippleColor),
+    roundedRectDrawable(radiusPx, fillColor),
+    roundedRectDrawable(radiusPx, Color.WHITE)
+)

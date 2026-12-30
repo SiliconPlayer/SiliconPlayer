@@ -28,19 +28,15 @@
             android:clipChildren="false"
             android:clipToPadding="false">
 
-            <com.google.android.material.card.MaterialCardView
+            <FrameLayout
                 android:id="@+id/trackIconCard"
                 android:layout_width="48dp"
-                android:layout_height="48dp"
-                app:cardBackgroundColor="?attr/colorSurfaceContainerHighest"
-                app:cardCornerRadius="8dp"
-                app:cardElevation="0dp"
-                app:strokeWidth="0dp">
+                android:layout_height="48dp">
 
                 <include
                     android:id="@+id/trackArtwork"
                     layout="@layout/view_library_artwork" />
-            </com.google.android.material.card.MaterialCardView>
+            </FrameLayout>
 
             <include
                 android:id="@+id/trackArtworkPlayingBadge"

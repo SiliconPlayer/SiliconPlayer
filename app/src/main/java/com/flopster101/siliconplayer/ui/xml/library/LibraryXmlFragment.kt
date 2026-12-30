@@ -218,7 +218,23 @@ internal class LibraryXmlFragment : Fragment() {
     private var refreshJob: Job? = null
     private var tabBuildJob: Job? = null
     private var hasLoadedOnce: Boolean = false
+    private var needsRefreshOnOpen: Boolean = false
     private var lastScanUiRebuildMs: Long = 0L
+    private var pagerWarmupStep: Int = 0
+    private val pagerWarmupRunnable = object : Runnable {
+        override fun run() {
+            val b = _binding ?: return
+            if (!isAdded || isHidden) return
+            val next = pagerWarmupStep + 1
+            if (next <= 3) {
+                pagerWarmupStep = next
+                b.libraryViewPager.offscreenPageLimit = next
+                if (next < 3) {
+                    b.root.postDelayed(this, 220L)
+                }
+            }
+        }
+    }
     private var tabDataRevision: Int = 0
     private val cachedPrefs by lazy {
         requireContext().applicationContext.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
@@ -563,6 +579,8 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        _binding?.root?.removeCallbacks(pagerWarmupRunnable)
+        pagerWarmupStep = 0
         coverPreviewJob?.cancel()
         coverPreviewJob = null
         coverDialog?.dismiss()
@@ -780,8 +798,14 @@ internal class LibraryXmlFragment : Fragment() {
 
     fun onLibraryOpened() {
         val ctx = context ?: return
-        if (refreshJob?.isActive != true && hasLoadedOnce) {
+        if (refreshJob?.isActive != true && (!hasLoadedOnce || needsRefreshOnOpen)) {
             refreshData()
+        }
+        if (pagerWarmupStep < 3) {
+            _binding?.root?.let { root ->
+                root.removeCallbacks(pagerWarmupRunnable)
+                root.postDelayed(pagerWarmupRunnable, 360L)
+            }
         }
         viewLifecycleOwner.lifecycleScope.launch {
             LibraryRepository.maybeStartAutoScan(ctx)
@@ -789,6 +813,7 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     fun refreshData() {
+        needsRefreshOnOpen = false
         val ctx = context?.applicationContext ?: return
         val prefs = cachedPrefs
         val buildRootNow = !isSearchActive && activeDetail == null
@@ -3206,6 +3231,7 @@ internal class LibraryXmlFragment : Fragment() {
         private var bottomPadPx: Int = 0
         private var syncState = LibrarySyncState()
         private var revision: Int = -1
+        private val attachedHolders = HashMap<Int, PageVH>(4)
 
         class PageVH(
             val container: FrameLayout,
@@ -3254,12 +3280,19 @@ internal class LibraryXmlFragment : Fragment() {
         }
 
         override fun onBindViewHolder(holder: PageVH, position: Int) {
+            attachedHolders[position] = holder
             val ctx = holder.recyclerView.context
             val density = ctx.resources.displayMetrics.density
             val topPad = ((if (position == 0) 14 else 16) * density).toInt()
             val bottomPad = bottomPadPx + (16 * density).toInt()
             val sidePad = ((if (position == 1 && albumsGridMode) 10 else 16) * density).toInt()
-            holder.recyclerView.setPadding(sidePad, topPad, sidePad, bottomPad)
+            if (holder.recyclerView.paddingLeft != sidePad ||
+                holder.recyclerView.paddingTop != topPad ||
+                holder.recyclerView.paddingRight != sidePad ||
+                holder.recyclerView.paddingBottom != bottomPad
+            ) {
+                holder.recyclerView.setPadding(sidePad, topPad, sidePad, bottomPad)
+            }
 
             if (position == 1 && albumsGridMode) {
                 val glm = holder.recyclerView.layoutManager as? GridLayoutManager
@@ -3305,6 +3338,14 @@ internal class LibraryXmlFragment : Fragment() {
 
         }
 
+        override fun onViewRecycled(holder: PageVH) {
+            val pos = holder.bindingAdapterPosition
+            if (attachedHolders[pos] === holder) {
+                attachedHolders.remove(pos)
+            }
+            super.onViewRecycled(holder)
+        }
+
         fun updateData(
             playlists: List<LibraryListRow>,
             albums: List<LibraryListRow>,
@@ -3328,12 +3369,27 @@ internal class LibraryXmlFragment : Fragment() {
             this.tracks = tracks
             this.albumsGridMode = albumsGridMode
             this.bottomPadPx = bottomInsetPx
-            notifyItemRangeChanged(0, 4)
+            for (pos in 0 until 4) {
+                val holder = attachedHolders[pos]
+                if (holder != null) {
+                    onBindViewHolder(holder, pos)
+                } else {
+                    notifyItemChanged(pos)
+                }
+            }
         }
 
         fun updateBottomInset(bottomInsetPx: Int) {
+            if (this.bottomPadPx == bottomInsetPx) return
             this.bottomPadPx = bottomInsetPx
-            notifyDataSetChanged()
+            for (pos in 0 until 4) {
+                val holder = attachedHolders[pos]
+                if (holder != null) {
+                    onBindViewHolder(holder, pos)
+                } else {
+                    notifyItemChanged(pos)
+                }
+            }
         }
     }
 
