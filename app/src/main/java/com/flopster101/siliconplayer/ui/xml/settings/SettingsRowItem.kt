@@ -82,6 +82,33 @@ sealed interface SettingsRowItem {
         val onToggle: (Boolean) -> Unit
     ) : SettingsRowItem
 
+    data class SoundFontLoaded(
+        override val id: String,
+        val subtitle: String
+    ) : SettingsRowItem
+
+    data class SoundFontCard(
+        override val id: String,
+        val file: String,
+        val label: String,
+        val formatLabel: String,
+        val enabled: Boolean,
+        val path: String,
+        val detailsText: String,
+        val missing: Boolean,
+        val gainPercent: Int,
+        val onGainPreview: (Int) -> Unit,
+        val onGainCommit: (Int) -> Unit,
+        val onUse: () -> Unit,
+        val onToggle: (Boolean) -> Unit,
+        val onRemove: () -> Unit
+    ) : SettingsRowItem
+
+    data class SoundFontAdd(
+        override val id: String,
+        val onClick: () -> Unit
+    ) : SettingsRowItem
+
     data class AboutHero(
         override val id: String,
         val versionLabel: String,

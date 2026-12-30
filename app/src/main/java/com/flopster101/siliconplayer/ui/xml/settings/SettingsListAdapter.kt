@@ -18,8 +18,10 @@ import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.flopster101.siliconplayer.FluidSynthConfig
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.databinding.ItemSettingAboutEntityBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingAboutHeroBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingAboutSectionBinding
@@ -29,8 +31,12 @@ import com.flopster101.siliconplayer.databinding.ItemSettingHintBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingLibrarySourceBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingNavigationBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingSectionHeaderBinding
+import com.flopster101.siliconplayer.databinding.ItemSettingSoundfontAddBinding
+import com.flopster101.siliconplayer.databinding.ItemSettingSoundfontBinding
+import com.flopster101.siliconplayer.databinding.ItemSettingSoundfontLoadedBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingSwitchBinding
 import com.google.android.material.color.MaterialColors
+import kotlin.math.roundToInt
 
 internal class SettingsListAdapter(
     private val onStartDrag: ((RecyclerView.ViewHolder) -> Unit)? = null
@@ -45,6 +51,9 @@ internal class SettingsListAdapter(
         pool.setMaxRecycledViews(VIEW_TYPE_SWITCH, 24)
         pool.setMaxRecycledViews(VIEW_TYPE_LIBRARY_SOURCE, 12)
         pool.setMaxRecycledViews(VIEW_TYPE_AUDIO_CORE, 20)
+        pool.setMaxRecycledViews(VIEW_TYPE_SOUNDFONT_LOADED, 4)
+        pool.setMaxRecycledViews(VIEW_TYPE_SOUNDFONT, 16)
+        pool.setMaxRecycledViews(VIEW_TYPE_SOUNDFONT_ADD, 4)
     }
 
     override fun getItemViewType(position: Int): Int = when (getItem(position)) {
@@ -57,6 +66,9 @@ internal class SettingsListAdapter(
         is SettingsRowItem.AboutHero -> VIEW_TYPE_ABOUT_HERO
         is SettingsRowItem.AboutSection -> VIEW_TYPE_ABOUT_SECTION
         is SettingsRowItem.DownloadPack -> VIEW_TYPE_DOWNLOAD_PACK
+        is SettingsRowItem.SoundFontLoaded -> VIEW_TYPE_SOUNDFONT_LOADED
+        is SettingsRowItem.SoundFontCard -> VIEW_TYPE_SOUNDFONT
+        is SettingsRowItem.SoundFontAdd -> VIEW_TYPE_SOUNDFONT_ADD
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -71,6 +83,9 @@ internal class SettingsListAdapter(
             VIEW_TYPE_ABOUT_HERO -> AboutHeroHolder(ItemSettingAboutHeroBinding.inflate(inflater, parent, false))
             VIEW_TYPE_ABOUT_SECTION -> AboutSectionHolder(ItemSettingAboutSectionBinding.inflate(inflater, parent, false))
             VIEW_TYPE_DOWNLOAD_PACK -> DownloadPackHolder(ItemSettingDownloadPackBinding.inflate(inflater, parent, false))
+            VIEW_TYPE_SOUNDFONT_LOADED -> SoundFontLoadedHolder(ItemSettingSoundfontLoadedBinding.inflate(inflater, parent, false))
+            VIEW_TYPE_SOUNDFONT -> SoundFontCardHolder(ItemSettingSoundfontBinding.inflate(inflater, parent, false))
+            VIEW_TYPE_SOUNDFONT_ADD -> SoundFontAddHolder(ItemSettingSoundfontAddBinding.inflate(inflater, parent, false))
             else -> error("Unknown settings viewType: $viewType")
         }
     }
@@ -88,6 +103,9 @@ internal class SettingsListAdapter(
             is AboutHeroHolder -> holder.bind(item as SettingsRowItem.AboutHero)
             is AboutSectionHolder -> holder.bind(item as SettingsRowItem.AboutSection)
             is DownloadPackHolder -> holder.bind(item as SettingsRowItem.DownloadPack, groupPos)
+            is SoundFontLoadedHolder -> holder.bind(item as SettingsRowItem.SoundFontLoaded, groupPos)
+            is SoundFontCardHolder -> holder.bind(item as SettingsRowItem.SoundFontCard, groupPos)
+            is SoundFontAddHolder -> holder.bind(item as SettingsRowItem.SoundFontAdd, groupPos)
         }
     }
 
@@ -619,6 +637,146 @@ internal class SettingsListAdapter(
         }
     }
 
+    private inner class SoundFontLoadedHolder(private val binding: ItemSettingSoundfontLoadedBinding) :
+        RecyclerView.ViewHolder(binding.root) {
+        init {
+            SiliconTypeface.applyWeight(binding.loadedTitleText, 500)
+            SiliconTypeface.applyWeight(binding.loadedSubtitleText, 400)
+        }
+
+        fun bind(item: SettingsRowItem.SoundFontLoaded, pos: GroupPosition) {
+            applyGroupCardStyle(binding.cardContainer, pos)
+            binding.loadedSubtitleText.text = item.subtitle
+        }
+    }
+
+    private inner class SoundFontAddHolder(private val binding: ItemSettingSoundfontAddBinding) :
+        RecyclerView.ViewHolder(binding.root) {
+        private var boundItem: SettingsRowItem.SoundFontAdd? = null
+
+        init {
+            SiliconTypeface.applyWeight(binding.btnAddSoundFont, 600)
+            binding.btnAddSoundFont.setOnClickListener {
+                boundItem?.onClick?.invoke()
+            }
+        }
+
+        fun bind(item: SettingsRowItem.SoundFontAdd, pos: GroupPosition) {
+            boundItem = item
+            applyGroupCardStyle(binding.cardContainer, pos)
+        }
+    }
+
+    private inner class SoundFontCardHolder(private val binding: ItemSettingSoundfontBinding) :
+        RecyclerView.ViewHolder(binding.root) {
+        private var boundItem: SettingsRowItem.SoundFontCard? = null
+        private var currentGain: Int = FluidSynthConfig.defaultGainPercent
+
+        init {
+            SiliconTypeface.applyWeight(binding.labelText, 500)
+            SiliconTypeface.applyWeight(binding.formatText, 500)
+            SiliconTypeface.applyWeight(binding.offText, 500)
+            SiliconTypeface.applyWeight(binding.pathText, 400)
+            SiliconTypeface.applyWeight(binding.detailsText, 400)
+            SiliconTypeface.applyWeight(binding.gainLabelText, 400)
+            SiliconTypeface.applyWeight(binding.gainValueText, 400)
+            binding.dragHandleContainer.setOnTouchListener { _, event ->
+                val cur = boundItem
+                if (cur != null && event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    onStartDrag?.invoke(this)
+                    true
+                } else {
+                    false
+                }
+            }
+            binding.menuButton.setOnClickListener { anchor ->
+                val cur = boundItem ?: return@setOnClickListener
+                val entries = listOf(
+                    SiliconPopupMenu.Entry.Action("Use this one") { cur.onUse() },
+                    SiliconPopupMenu.Entry.Action(if (cur.enabled) "Disable" else "Enable") {
+                        cur.onToggle(!cur.enabled)
+                    },
+                    SiliconPopupMenu.Entry.Action("Remove") { cur.onRemove() }
+                )
+                SiliconPopupMenu.show(anchor, entries)
+            }
+            binding.gainSlider.addOnChangeListener { slider, value, fromUser ->
+                if (fromUser) {
+                    val cur = boundItem ?: return@addOnChangeListener
+                    val next = value.roundToInt().coerceIn(
+                        FluidSynthConfig.gainPercentRange.first,
+                        FluidSynthConfig.gainPercentRange.last
+                    )
+                    currentGain = next
+                    updateGainText(next)
+                    cur.onGainPreview(next)
+                }
+            }
+            binding.gainSlider.addOnSliderTouchListener(object : com.google.android.material.slider.Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(slider: com.google.android.material.slider.Slider) = Unit
+                override fun onStopTrackingTouch(slider: com.google.android.material.slider.Slider) {
+                    val cur = boundItem ?: return
+                    val next = currentGain.coerceIn(
+                        FluidSynthConfig.gainPercentRange.first,
+                        FluidSynthConfig.gainPercentRange.last
+                    )
+                    cur.onGainCommit(next)
+                }
+            })
+            binding.gainMinusButton.setOnClickListener {
+                val cur = boundItem ?: return@setOnClickListener
+                nudgeGain(cur, -5)
+            }
+            binding.gainPlusButton.setOnClickListener {
+                val cur = boundItem ?: return@setOnClickListener
+                nudgeGain(cur, 5)
+            }
+        }
+
+        private fun updateGainText(value: Int) {
+            binding.gainValueText.text = "$value%"
+            binding.gainMinusButton.isEnabled = value > FluidSynthConfig.gainPercentRange.first
+            binding.gainPlusButton.isEnabled = value < FluidSynthConfig.gainPercentRange.last
+        }
+
+        private fun nudgeGain(item: SettingsRowItem.SoundFontCard, delta: Int) {
+            val next = (currentGain + delta).coerceIn(
+                FluidSynthConfig.gainPercentRange.first,
+                FluidSynthConfig.gainPercentRange.last
+            )
+            currentGain = next
+            binding.gainSlider.value = next.toFloat()
+            updateGainText(next)
+            item.onGainPreview(next)
+            item.onGainCommit(next)
+        }
+
+        fun bind(item: SettingsRowItem.SoundFontCard, pos: GroupPosition) {
+            boundItem = item
+            applyGroupCardStyle(binding.cardContainer, pos)
+            if (binding.labelText.text?.toString() != item.label) binding.labelText.text = item.label
+            binding.formatText.text = item.formatLabel
+            binding.offText.isVisible = !item.enabled
+            binding.pathText.text = item.path
+            binding.detailsText.text = item.detailsText
+            binding.detailsText.setTextColor(
+                MaterialColors.getColor(
+                    binding.detailsText,
+                    if (item.missing) androidx.appcompat.R.attr.colorError
+                    else com.google.android.material.R.attr.colorOnSurfaceVariant
+                )
+            )
+            val min = FluidSynthConfig.gainPercentRange.first
+            val max = FluidSynthConfig.gainPercentRange.last
+            val value = item.gainPercent.coerceIn(min, max)
+            currentGain = value
+            binding.gainSlider.valueFrom = min.toFloat()
+            binding.gainSlider.valueTo = max.toFloat()
+            binding.gainSlider.value = value.toFloat()
+            updateGainText(value)
+        }
+    }
+
     private inner class DownloadPackHolder(private val binding: ItemSettingDownloadPackBinding) :
         RecyclerView.ViewHolder(binding.root) {
         fun bind(item: SettingsRowItem.DownloadPack, pos: GroupPosition) {
@@ -710,6 +868,17 @@ internal class SettingsListAdapter(
                         oldItem.progressFraction == newItem.progressFraction &&
                         oldItem.trailingAction?.iconRes == newItem.trailingAction?.iconRes &&
                         oldItem.trailingAction?.description == newItem.trailingAction?.description
+                oldItem is SettingsRowItem.SoundFontLoaded && newItem is SettingsRowItem.SoundFontLoaded ->
+                    oldItem.subtitle == newItem.subtitle
+                oldItem is SettingsRowItem.SoundFontCard && newItem is SettingsRowItem.SoundFontCard ->
+                    oldItem.file == newItem.file &&
+                        oldItem.label == newItem.label &&
+                        oldItem.formatLabel == newItem.formatLabel &&
+                        oldItem.enabled == newItem.enabled &&
+                        oldItem.path == newItem.path &&
+                        oldItem.detailsText == newItem.detailsText &&
+                        oldItem.missing == newItem.missing &&
+                        oldItem.gainPercent == newItem.gainPercent
                 else -> false
             }
 
@@ -728,5 +897,8 @@ internal class SettingsListAdapter(
         private const val VIEW_TYPE_ABOUT_HERO = 6
         private const val VIEW_TYPE_ABOUT_SECTION = 7
         private const val VIEW_TYPE_DOWNLOAD_PACK = 8
+        private const val VIEW_TYPE_SOUNDFONT_LOADED = 9
+        private const val VIEW_TYPE_SOUNDFONT = 10
+        private const val VIEW_TYPE_SOUNDFONT_ADD = 11
     }
 }

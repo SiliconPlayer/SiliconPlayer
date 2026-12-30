@@ -1393,29 +1393,6 @@ internal object SettingsRoutesBuilder {
         )
     )
 
-    fun buildSoundFont(
-        prefs: CorePreferences,
-        callbacks: HostCallbacks
-    ): List<SettingsRowItem> {
-        val sfDir = prefs.getString("fluidsynth_soundfont_dir", "") ?: ""
-        return listOf(
-            SettingsRowItem.SectionHeader("sec_sf", "SoundFonts", isFirst = true),
-            SettingsRowItem.Navigation(
-                id = "sf_dir",
-                title = "SoundFont folder",
-                description = sfDir.ifBlank { "Choose folder containing .sf2 / .sf3 files." },
-                iconRes = R.drawable.ic_folder,
-                showChevron = false,
-                onClick = {
-                    callbacks.onOpenDirectoryPicker("Choose SoundFont folder") { dir ->
-                        prefs.edit().putString("fluidsynth_soundfont_dir", dir).apply()
-                        callbacks.onRefresh()
-                    }
-                }
-            )
-        )
-    }
-
     fun buildMisc(
         callbacks: HostCallbacks
     ): List<SettingsRowItem> = listOf(

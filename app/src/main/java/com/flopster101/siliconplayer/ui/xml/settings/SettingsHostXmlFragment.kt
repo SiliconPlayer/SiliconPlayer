@@ -38,6 +38,7 @@ import com.flopster101.siliconplayer.AboutEntity
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.DecoderPlatform
+import com.flopster101.siliconplayer.FluidSynthConfig
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.PLAYBACK_CAP_ASYNC_DIRECT_SEEK
 import com.flopster101.siliconplayer.PLAYBACK_CAP_LIVE_REPEAT_MODE
@@ -62,7 +63,9 @@ import com.flopster101.siliconplayer.settingsRouteOrder
 import com.flopster101.siliconplayer.settingsSecondaryTitle
 import com.flopster101.siliconplayer.ui.xml.dialogs.AboutEntityXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
+import com.flopster101.siliconplayer.ui.xml.dialogs.FilePickerChoiceXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.FloatingDownloadProgressHandle
+import com.flopster101.siliconplayer.ui.xml.dialogs.StorageFilePickerXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingConfirmDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingDownloadProgressDialog
 import com.flopster101.siliconplayer.downloads.formatByteSize
@@ -73,6 +76,11 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.flopster101.siliconplayer.PlaylistMetadataRefresher
+import com.flopster101.siliconplayer.queryRealPathFromUri
+import com.flopster101.siliconplayer.soundfont.SoundFontDetails
+import com.flopster101.siliconplayer.soundfont.SoundFontEntry
+import com.flopster101.siliconplayer.soundfont.SoundFontStore
+import com.flopster101.siliconplayer.soundfont.readSoundFontDetails
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import java.io.File
@@ -84,6 +92,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class SettingsHostXmlFragment : Fragment() {
@@ -123,6 +133,12 @@ class SettingsHostXmlFragment : Fragment() {
     private var projectMDownloadJob: Job? = null
     private var projectMProgressHandle: FloatingDownloadProgressHandle? = null
     private var projectMPromptShownForVisit: Boolean = false
+    private var soundFontEntries: List<SoundFontEntry> = emptyList()
+    private var soundFontDetails: Map<String, SoundFontDetails?> = emptyMap()
+    private var soundFontEntriesJob: Job? = null
+    private var soundFontDetailsJob: Job? = null
+    private var soundFontDownloadController: SoundFontDownloadXmlController? = null
+    private val soundFontIoMutex = Mutex()
     var hostBridge: HostBridge? = null
     private val fileActions = SettingsFilesXmlActions(
         fragment = this,
@@ -145,6 +161,28 @@ class SettingsHostXmlFragment : Fragment() {
             }
         }
         renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+    }
+
+    private val soundFontDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val ctx = context ?: return@registerForActivityResult
+        viewLifecycleOwner.lifecycleScope.launch {
+            val path = withContext(Dispatchers.IO) {
+                runCatching { queryRealPathFromUri(ctx, uri) }.getOrNull()
+            }
+            if (!isAdded) return@launch
+            if (path != null) {
+                addSoundFontPath(path)
+            } else {
+                Toast.makeText(
+                    requireContext(),
+                    "That location has no file path. Use the built-in picker.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
 
     private val prefs: CorePreferences by lazy {
@@ -385,6 +423,38 @@ class SettingsHostXmlFragment : Fragment() {
 
         override fun onChanged() {
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+    }
+
+    private val soundFontCallbacks = object : SoundFontXmlBuilder.Callbacks {
+        override fun onAddRequested() = showSoundFontPickerChoice()
+
+        override fun onDownloadRequested() = showSoundFontDownloadPrompt()
+
+        override fun onClearRequested() = showSoundFontClearPrompt()
+
+        override fun onGainPreview(entry: SoundFontEntry, value: Int) {
+            soundFontEntries = soundFontEntries.map {
+                if (it.file == entry.file) it.copy(gainPercent = value) else it
+            }
+        }
+
+        override fun onGainCommit(entry: SoundFontEntry, value: Int) {
+            commitSoundFontGain(entry.file, value)
+        }
+
+        override fun onUse(entry: SoundFontEntry) {
+            mutateSoundFonts { SoundFontStore.moveToFront(prefs, entry.file) }
+        }
+
+        override fun onToggle(entry: SoundFontEntry, enabled: Boolean) {
+            mutateSoundFonts {
+                SoundFontStore.update(prefs, entry.file) { it.copy(enabled = enabled) }
+            }
+        }
+
+        override fun onRemove(entry: SoundFontEntry) {
+            mutateSoundFonts { SoundFontStore.remove(prefs, entry.file) }
         }
     }
 
@@ -665,14 +735,27 @@ class SettingsHostXmlFragment : Fragment() {
                 val fromPos = viewHolder.bindingAdapterPosition
                 val toPos = target.bindingAdapterPosition
                 val items = adapter.currentList
-                val fromItem = items.getOrNull(fromPos) as? SettingsRowItem.AudioCore ?: return false
-                val toItem = items.getOrNull(toPos) as? SettingsRowItem.AudioCore ?: return false
-                if (!fromItem.draggable || !toItem.draggable) return false
-                val fromIdx = orderedPluginNames.indexOf(fromItem.coreName)
-                val toIdx = orderedPluginNames.indexOf(toItem.coreName)
+                val fromCore = items.getOrNull(fromPos) as? SettingsRowItem.AudioCore
+                val toCore = items.getOrNull(toPos) as? SettingsRowItem.AudioCore
+                if (fromCore != null && toCore != null) {
+                    if (!fromCore.draggable || !toCore.draggable) return false
+                    val fromIdx = orderedPluginNames.indexOf(fromCore.coreName)
+                    val toIdx = orderedPluginNames.indexOf(toCore.coreName)
+                    if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return false
+                    Collections.swap(orderedPluginNames, fromIdx, toIdx)
+                    persistPluginPriorityOrder()
+                    renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                    return true
+                }
+                val fromFont = items.getOrNull(fromPos) as? SettingsRowItem.SoundFontCard ?: return false
+                val toFont = items.getOrNull(toPos) as? SettingsRowItem.SoundFontCard ?: return false
+                val fromIdx = soundFontEntries.indexOfFirst { it.file == fromFont.file }
+                val toIdx = soundFontEntries.indexOfFirst { it.file == toFont.file }
                 if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return false
-                Collections.swap(orderedPluginNames, fromIdx, toIdx)
-                persistPluginPriorityOrder()
+                val reordered = soundFontEntries.toMutableList()
+                Collections.swap(reordered, fromIdx, toIdx)
+                soundFontEntries = reordered
+                persistSoundFontOrder(reordered)
                 renderCurrentRoute(restoreScroll = false, animateDirection = 0)
                 return true
             }
@@ -749,6 +832,9 @@ class SettingsHostXmlFragment : Fragment() {
 
     override fun onDestroyView() {
         cancelProjectMDownload()
+        leaveSoundFontRoute()
+        soundFontDownloadController?.dismiss()
+        soundFontDownloadController = null
         fileActions.dismissDialogs()
         _binding = null
         super.onDestroyView()
@@ -756,6 +842,9 @@ class SettingsHostXmlFragment : Fragment() {
 
     fun navigateTo(route: SettingsRoute, coreName: String? = null, resetHistory: Boolean = false) {
         val previous = backStack.lastOrNull()?.route ?: SettingsRoute.Root
+        if (previous == SettingsRoute.SoundFont && route != SettingsRoute.SoundFont) {
+            leaveSoundFontRoute()
+        }
         if (resetHistory) {
             backStack.clear()
         } else {
@@ -771,6 +860,9 @@ class SettingsHostXmlFragment : Fragment() {
         if (route == SettingsRoute.Library || route == SettingsRoute.LibraryScanner) {
             refreshLibraryState()
         }
+        if (route == SettingsRoute.SoundFont) {
+            enterSoundFontRoute()
+        }
         if (route == SettingsRoute.VisualizationAdvancedProjectM) {
             enterProjectMRoute()
         }
@@ -778,12 +870,19 @@ class SettingsHostXmlFragment : Fragment() {
 
     fun popRoute(): Boolean {
         if (backStack.size <= 1) return false
+        val popped = backStack.lastOrNull()?.route
         pluginPriorityEditMode = false
         backStack.removeLast()
-        renderCurrentRoute(restoreScroll = true, animateDirection = -1)
         val cur = backStack.lastOrNull()?.route
+        if (popped == SettingsRoute.SoundFont && cur != SettingsRoute.SoundFont) {
+            leaveSoundFontRoute()
+        }
+        renderCurrentRoute(restoreScroll = true, animateDirection = -1)
         if (cur == SettingsRoute.Library || cur == SettingsRoute.LibraryScanner) {
             refreshLibraryState()
+        }
+        if (cur == SettingsRoute.SoundFont) {
+            enterSoundFontRoute()
         }
         if (cur == SettingsRoute.VisualizationAdvancedProjectM) {
             scanProjectMCounts()
@@ -853,6 +952,188 @@ class SettingsHostXmlFragment : Fragment() {
             }
             projectMState = projectMState.copy(presetCount = total, indexing = false)
             refreshProjectMIfVisible()
+        }
+    }
+
+    private fun soundFontDownload(): SoundFontDownloadXmlController {
+        val existing = soundFontDownloadController
+        if (existing != null) return existing
+        return SoundFontDownloadXmlController(requireContext(), viewLifecycleOwner.lifecycleScope)
+            .also { soundFontDownloadController = it }
+    }
+
+    private fun enterSoundFontRoute() {
+        if (!isAdded) return
+        soundFontEntriesJob?.cancel()
+        soundFontDetailsJob?.cancel()
+        soundFontDetails = emptyMap()
+        soundFontEntriesJob = viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { SoundFontStore.load(prefs) }
+            if (!isAdded || _binding == null || backStack.lastOrNull()?.route != SettingsRoute.SoundFont) {
+                return@launch
+            }
+            soundFontEntries = loaded
+            scheduleSoundFontDetails(loaded)
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+    }
+
+    private fun leaveSoundFontRoute() {
+        soundFontEntriesJob?.cancel()
+        soundFontEntriesJob = null
+        soundFontDetailsJob?.cancel()
+        soundFontDetailsJob = null
+        soundFontDownloadController?.cancel()
+    }
+
+    private fun scheduleSoundFontDetails(entries: List<SoundFontEntry>) {
+        val missing = entries.map { it.file }.distinct()
+            .filter { !soundFontDetails.containsKey(it) }
+        if (missing.isEmpty()) return
+        soundFontDetailsJob?.cancel()
+        val base = soundFontDetails
+        soundFontDetailsJob = viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                missing.associateWith { readSoundFontDetails(File(it)) }
+            }
+            if (!isAdded || _binding == null) return@launch
+            soundFontDetails = base + loaded
+            if (backStack.lastOrNull()?.route == SettingsRoute.SoundFont) {
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            }
+        }
+    }
+
+    private fun mutateSoundFonts(
+        message: String? = null,
+        mutation: () -> List<SoundFontEntry>
+    ) {
+        val ctx = context ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                soundFontIoMutex.withLock {
+                    mutation().also { SoundFontStore.pushToCore(prefs) }
+                }
+            }
+            if (!isAdded || _binding == null) return@launch
+            soundFontEntries = next
+            val activeFiles = next.map { it.file }.toSet()
+            soundFontDetails = soundFontDetails.filterKeys { it in activeFiles }
+            scheduleSoundFontDetails(next)
+            if (message != null) Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show()
+            if (backStack.lastOrNull()?.route == SettingsRoute.SoundFont) {
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            }
+        }
+    }
+
+    private fun commitSoundFontGain(file: String, value: Int) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                soundFontIoMutex.withLock {
+                    SoundFontStore.update(prefs, file) { it.copy(gainPercent = value) }
+                    SoundFontStore.pushToCore(prefs)
+                }
+            }
+        }
+    }
+
+    private fun persistSoundFontOrder(entries: List<SoundFontEntry>) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                soundFontIoMutex.withLock {
+                    SoundFontStore.save(prefs, entries)
+                    SoundFontStore.pushToCore(prefs)
+                }
+            }
+        }
+    }
+
+    private fun addSoundFontPath(path: String) {
+        val ctx = context ?: return
+        if (!File(path).isFile) {
+            Toast.makeText(ctx, "SoundFont not found", Toast.LENGTH_SHORT).show()
+            return
+        }
+        soundFontDetails = soundFontDetails - path
+        mutateSoundFonts(message = "Added ${File(path).name}") {
+            SoundFontStore.add(prefs, path)
+        }
+    }
+
+    private fun showSoundFontPickerChoice() {
+        val ctx = context ?: return
+        FilePickerChoiceXmlSheet.show(
+            context = ctx,
+            title = "Add SoundFont",
+            subtitle = null,
+            systemPickerDescription = "Browse with Android's document picker (SAF)",
+            onSelectSaf = {
+                soundFontDocumentLauncher.launch(
+                    arrayOf("audio/x-soundfont", "application/x-soundfont", "application/octet-stream", "*/*")
+                )
+            },
+            onSelectBuiltIn = {
+                if (isAdded) {
+                    StorageFilePickerXmlSheet.show(
+                        context = requireContext(),
+                        title = "Add SoundFont",
+                        singleSelect = true,
+                        fileFilter = ::isSoundFontFile,
+                        fileIcon = R.drawable.ic_music_note,
+                        emptyText = "No folders or SoundFont files (.sf2, .sf3)",
+                        onConfirmFiles = { files ->
+                            files.firstOrNull()?.let { addSoundFontPath(it.absolutePath) }
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    private fun showSoundFontDownloadPrompt() {
+        val ctx = context ?: return
+        showFloatingConfirmDialog(
+            context = ctx,
+            title = "Download ${FluidSynthConfig.downloadLabel}",
+            message = "${FluidSynthConfig.downloadLabel} (${FluidSynthConfig.downloadSizeLabel}) " +
+                "is saved to the app's SoundFont folder and used right away.",
+            confirmText = "Download",
+            dismissText = "Not now",
+            confirmAsTextButton = true
+        ) {
+            soundFontDownload().start { result ->
+                if (isAdded) {
+                    result.onSuccess { addSoundFontPath(it.absolutePath) }
+                        .onFailure { error ->
+                            Toast.makeText(
+                                requireContext(),
+                                "Download failed: ${error.message ?: "unknown error"}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                }
+            }
+        }
+    }
+
+    private fun showSoundFontClearPrompt() {
+        val ctx = context ?: return
+        val appContext = ctx.applicationContext
+        showFloatingConfirmDialog(
+            context = ctx,
+            title = "Clear all SoundFonts?",
+            message = "The list is emptied and MIDI files play silently until a SoundFont is added.",
+            confirmText = "Clear",
+            dismissText = "Cancel",
+            confirmAsTextButton = true
+        ) {
+            mutateSoundFonts {
+                SoundFontStore.clear(
+                    prefs,
+                    SoundFontStore.downloadDirectory(appContext.filesDir)
+                )
+            }
         }
     }
 
@@ -1411,7 +1692,15 @@ class SettingsHostXmlFragment : Fragment() {
             prefs = prefs,
             callbacks = pluginDetailCallbacks
         )
-        SettingsRoute.SoundFont -> SettingsRoutesBuilder.buildSoundFont(prefs, routeCallbacks)
+        SettingsRoute.SoundFont -> SoundFontXmlBuilder.build(
+            entries = soundFontEntries,
+            details = soundFontDetails,
+            downloadDirectory = File(
+                requireContext().applicationContext.filesDir,
+                FluidSynthConfig.soundFontDirectoryName
+            ),
+            callbacks = soundFontCallbacks
+        )
         SettingsRoute.UrlCache -> SettingsRoutesBuilder.buildUrlCache(prefs, routeCallbacks)
         SettingsRoute.CacheManager -> SettingsRoutesBuilder.buildCacheManager(false, routeCallbacks)
         SettingsRoute.StreamingCacheManager -> SettingsRoutesBuilder.buildCacheManager(true, routeCallbacks)
