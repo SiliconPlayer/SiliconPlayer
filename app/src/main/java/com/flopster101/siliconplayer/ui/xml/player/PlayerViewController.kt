@@ -174,7 +174,6 @@ class PlayerViewController(
     private var activeSeekTargetPosition: Double? = null
     private var lastTapSideForward: Boolean? = null
     private var lastTapTimestampMs: Long = 0L
-    private var pendingSingleTapRunnable: Runnable? = null
     private var seekFeedbackRunnable: Runnable? = null
     private var feedbackToken: Long = 0L
 
@@ -832,8 +831,6 @@ class PlayerViewController(
     }
 
     private fun clearSeekFeedback() {
-        pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
-        pendingSingleTapRunnable = null
         seekFeedbackRunnable?.let(mainHandler::removeCallbacks)
         seekFeedbackRunnable = null
         accumulatedSeekSeconds = 0
@@ -869,20 +866,7 @@ class PlayerViewController(
         val fraction = (rawX - loc[0]) / width
         val step = canvasTapToSeekSeconds
         val seekAvailable = state.canSeek && step > 0 && state.durationSeconds > 0.0
-        if (!seekAvailable) {
-            pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
-            pendingSingleTapRunnable = null
-            lastTapSideForward = null
-            lastTapTimestampMs = 0L
-            clearSeekFeedback()
-            if (state.hasTrack) setFullscreenAffordance(true)
-            return
-        }
-        if (fraction in 0.35f..0.65f) {
-            pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
-            pendingSingleTapRunnable = null
-            lastTapSideForward = null
-            lastTapTimestampMs = 0L
+        if (!seekAvailable || fraction in 0.35f..0.65f) {
             clearSeekFeedback()
             if (state.hasTrack) setFullscreenAffordance(true)
             return
@@ -893,8 +877,6 @@ class PlayerViewController(
             (binding.playerSeekFeedbackBackward.isVisible && !forward && now - lastTapTimestampMs <= 750L) ||
             (binding.playerSeekFeedbackForward.isVisible && forward && now - lastTapTimestampMs <= 750L)
         if (isMultiTap) {
-            pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
-            pendingSingleTapRunnable = null
             setFullscreenAffordance(false)
             lastTapTimestampMs = now
             accumulatedSeekSeconds = if (accumulatedSeekSeconds <= 0) step else accumulatedSeekSeconds + step
@@ -919,20 +901,10 @@ class PlayerViewController(
             seekFeedbackRunnable = runnable
             mainHandler.postDelayed(runnable, 700L)
         } else {
-            pendingSingleTapRunnable?.let(mainHandler::removeCallbacks)
+            clearSeekFeedback()
             lastTapSideForward = forward
             lastTapTimestampMs = now
-            accumulatedSeekSeconds = 0
-            activeSeekTargetPosition = null
-            val runnable = Runnable {
-                if (currentState.hasTrack) setFullscreenAffordance(true)
-                lastTapSideForward = null
-                lastTapTimestampMs = 0L
-                accumulatedSeekSeconds = 0
-                activeSeekTargetPosition = null
-            }
-            pendingSingleTapRunnable = runnable
-            mainHandler.postDelayed(runnable, 280L)
+            if (state.hasTrack) setFullscreenAffordance(true)
         }
     }
 
