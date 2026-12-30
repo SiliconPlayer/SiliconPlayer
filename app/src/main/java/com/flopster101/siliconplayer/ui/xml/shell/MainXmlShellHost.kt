@@ -36,6 +36,11 @@ import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.flopster101.siliconplayer.mainViewOrder
 import com.flopster101.siliconplayer.samePath
 import com.flopster101.siliconplayer.CorePlaybackSession
+import com.flopster101.siliconplayer.CorePreferenceKeys
+import com.flopster101.siliconplayer.DECODER_NOTICE_MISSING_SOUNDFONT
+import com.flopster101.siliconplayer.DECODER_NOTICE_SOUNDFONT_FAILED
+import com.flopster101.siliconplayer.FluidSynthConfig
+import com.flopster101.siliconplayer.FluidSynthDefaults
 import com.flopster101.siliconplayer.PlaylistMetadataRefresher
 import com.flopster101.siliconplayer.RepeatMode
 import com.flopster101.siliconplayer.cycleRepeatModeValue
@@ -260,12 +265,15 @@ import com.flopster101.siliconplayer.FAVORITES_PLAYLIST_ID
 import com.flopster101.siliconplayer.removeStoredPlaylistEntry
 import com.flopster101.siliconplayer.ui.xml.dialogs.TrackInfoXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.UrlOrPathXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.showNoSoundFontDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.VisualizationPickerXmlDialogs
 import com.flopster101.siliconplayer.ui.xml.home.HomeXmlFragment
 import com.flopster101.siliconplayer.ui.xml.library.LibraryXmlFragment
 import com.flopster101.siliconplayer.ui.xml.player.PlayerViewController
 import com.flopster101.siliconplayer.ui.xml.settings.SettingsHostXmlFragment
+import com.flopster101.siliconplayer.ui.xml.settings.SoundFontDownloadXmlController
 import com.flopster101.siliconplayer.ui.xml.theme.SiliconXmlThemeManager
+import com.flopster101.siliconplayer.soundfont.SoundFontStore
 import com.flopster101.siliconplayer.writePinnedHomeEntries
 import com.flopster101.siliconplayer.readNetworkNodes
 import com.flopster101.siliconplayer.resolveNetworkNodeHttpRootPath
@@ -544,7 +552,7 @@ class MainXmlShellHost(
                     Toast.makeText(activity, decoderFallbackMessage(unavailable, fallback), Toast.LENGTH_LONG).show()
                 }
                 runCatching { NativeBridge.consumeDecoderNoticeEvent() }.getOrNull()?.let { (kind, decoder) ->
-                    Toast.makeText(activity, "$decoder notice: $kind", Toast.LENGTH_LONG).show()
+                    handleDecoderNotice(kind, decoder)
                 }
                 if (pendingSeekUi) {
                     val stillSeeking = main?.let {
@@ -1124,6 +1132,104 @@ class MainXmlShellHost(
         }
     }
 
+    private fun soundFontDownload(): SoundFontDownloadXmlController {
+        val existing = soundFontDownloadController
+        if (existing != null) return existing
+        return SoundFontDownloadXmlController(activity, activity.lifecycleScope)
+            .also { soundFontDownloadController = it }
+    }
+
+    private fun handleDecoderNotice(kind: String, decoder: String) {
+        val isSoundFontNotice = kind == DECODER_NOTICE_MISSING_SOUNDFONT ||
+            kind == DECODER_NOTICE_SOUNDFONT_FAILED
+        if (!isSoundFontNotice) {
+            Toast.makeText(activity, "$decoder notice: $kind", Toast.LENGTH_LONG).show()
+            return
+        }
+        val prefs = shellPrefs
+        if (!prefs.getBoolean(
+                CorePreferenceKeys.FLUIDSYNTH_WARN_MISSING_SOUNDFONT,
+                FluidSynthDefaults.warnMissingSoundFont
+            )
+        ) {
+            return
+        }
+        soundFontNoticeDialog?.dismiss()
+        val message = if (kind == DECODER_NOTICE_SOUNDFONT_FAILED) {
+            "The selected SoundFont could not be loaded, so this track is silent."
+        } else {
+            "FluidSynth needs a SoundFont to make sound. This track plays silently."
+        }
+        val dialog = showNoSoundFontDialog(
+            context = activity,
+            message = message,
+            confirmText = "Download ${FluidSynthConfig.downloadLabel}",
+            onConsume = {
+                soundFontNoticeDialog = null
+            },
+            onOpenSoundFonts = {
+                openSettingsRoute(SettingsRoute.SoundFont)
+            },
+            onDownload = {
+                startPromptSoundFontDownload()
+            }
+        )
+        soundFontNoticeDialog = dialog
+    }
+
+    private fun startPromptSoundFontDownload() {
+        soundFontDownload().start { result ->
+            result.onSuccess { file -> onSoundFontReadyFromPrompt(file) }
+                .onFailure { error ->
+                    Toast.makeText(
+                        activity,
+                        "Download failed: ${error.message ?: "unknown error"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+        }
+    }
+
+    private fun onSoundFontReadyFromPrompt(file: File) {
+        val prefs = shellPrefs
+        val path = activeTrackPath
+        val wasPlaying = lastKnownPlaying ||
+            (runCatching { (activity as? MainActivity)?.isEnginePlaying() }.getOrNull() == true)
+        activity.lifecycleScope.launch {
+            var added = false
+            val reopened = withContext(Dispatchers.IO) {
+                added = runCatching {
+                    SoundFontStore.add(prefs, file.absolutePath)
+                    SoundFontStore.pushToCore(prefs)
+                }.isSuccess
+                if (!added) return@withContext false
+                val localFile = path?.let(::File)?.takeIf { it.isFile } ?: return@withContext false
+                val isFluidSynth = runCatching { NativeBridge.getCurrentDecoderName() }.getOrNull() ==
+                    DecoderNames.FLUID_SYNTH
+                if (!isFluidSynth) return@withContext false
+                runCatching {
+                    NativeBridge.releaseCurrentDecoder()
+                    NativeBridge.replaceCurrentAudio(localFile.absolutePath)
+                    NativeBridge.seekTo(0.0)
+                    if (wasPlaying) NativeBridge.startEngineWithPauseResumeFade()
+                    true
+                }.getOrDefault(false)
+            }
+            if (added) {
+                Toast.makeText(activity, "Added ${file.name}", Toast.LENGTH_SHORT).show()
+            }
+            if (reopened) {
+                activeTrackPosition = 0.0
+                nativeTrackActive = true
+                lastKnownPlaying = wasPlaying
+                lastSnapshotPollAtMs = 0L
+                scheduleTechnicalInfoRefresh()
+                pushPlaybackUiState(wasPlaying)
+                syncPlaybackService(isPlayingOverride = wasPlaying)
+            }
+        }
+    }
+
     fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_ACTIVE_VIEW, activeView.name)
         outState.putBoolean(STATE_PLAYER_EXPANDED, isPlayerExpanded)
@@ -1136,6 +1242,10 @@ class MainXmlShellHost(
         cancelFragmentPrewarm()
         mainHandler.removeCallbacks(playbackTicker)
         playWithDialog?.dismiss()
+        soundFontNoticeDialog?.dismiss()
+        soundFontNoticeDialog = null
+        soundFontDownloadController?.dismiss()
+        soundFontDownloadController = null
         updateChannelScopeCapture(null)
         visualizerRenderer?.release()
         visualizerRenderer = null
@@ -2395,6 +2505,8 @@ class MainXmlShellHost(
     }
 
     private var remoteOpenJob: Job? = null
+    private var soundFontNoticeDialog: androidx.appcompat.app.AlertDialog? = null
+    private var soundFontDownloadController: SoundFontDownloadXmlController? = null
     private var lastRemoteStatusPostedMs = 0L
 
     private fun publishRemoteLoadStatus(status: RemoteLoadUiState) {

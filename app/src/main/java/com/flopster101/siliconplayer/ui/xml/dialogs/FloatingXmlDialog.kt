@@ -494,6 +494,38 @@ internal fun createDialogTextField(
     return til to edit
 }
 
+private fun createFooterTextButton(
+    context: Context,
+    palette: XmlDialogPalette,
+    text: String,
+    horizontalPaddingDp: Int = 12,
+    onClick: () -> Unit
+): MaterialButton {
+    val textBtnCtx = ContextThemeWrapper(
+        context,
+        com.google.android.material.R.style.Widget_Material3_Button_TextButton
+    )
+    return MaterialButton(textBtnCtx).apply {
+        this.text = text
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+        SiliconTypeface.applyWeight(this, 500)
+        setTextColor(palette.primary)
+        backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+        rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.primary, 31))
+        cornerRadius = palette.dp(12)
+        insetTop = 0
+        insetBottom = 0
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = palette.dp(40)
+        minimumHeight = palette.dp(40)
+        setPadding(palette.dp(horizontalPaddingDp), 0, palette.dp(horizontalPaddingDp), 0)
+        stateListAnimator = null
+        elevation = 0f
+        setOnClickListener { onClick() }
+    }
+}
+
 internal fun createFloatingXmlDialog(
     context: Context,
     palette: XmlDialogPalette,
@@ -505,6 +537,8 @@ internal fun createFloatingXmlDialog(
     confirmAsTextButton: Boolean = false,
     dismissText: String? = null,
     bodyMaxHeightDp: Float = 460f,
+    footerHorizontalPaddingDp: Int = 24,
+    compactTextButtons: Boolean = false,
     headerAction: View? = null,
     leadingFooterAction: View? = null,
     onDismissClick: (() -> Unit)? = null,
@@ -575,35 +609,20 @@ internal fun createFloatingXmlDialog(
         val footerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(palette.dp(24), palette.dp(8), palette.dp(24), palette.dp(18))
+            setPadding(palette.dp(footerHorizontalPaddingDp), palette.dp(8), palette.dp(footerHorizontalPaddingDp), palette.dp(18))
         }
         if (leadingFooterAction != null) {
             footerRow.addView(leadingFooterAction)
             footerRow.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
         }
         if (dismissText != null) {
-            val textBtnCtx = ContextThemeWrapper(
+            val btnCancel = createFooterTextButton(
                 context,
-                com.google.android.material.R.style.Widget_Material3_Button_TextButton
-            )
-            val btnCancel = MaterialButton(textBtnCtx).apply {
-                text = dismissText
-                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
-                SiliconTypeface.applyWeight(this, 500)
-                setTextColor(palette.primary)
-                backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-                rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.primary, 31))
-                cornerRadius = palette.dp(12)
-                insetTop = 0
-                insetBottom = 0
-                minHeight = palette.dp(40)
-                minimumHeight = palette.dp(40)
-                setPadding(palette.dp(12), 0, palette.dp(12), 0)
-                stateListAnimator = null
-                elevation = 0f
-                setOnClickListener {
-                    if (onDismissClick != null) onDismissClick() else dialog.cancel()
-                }
+                palette,
+                dismissText,
+                horizontalPaddingDp = if (compactTextButtons) 8 else 12
+            ) {
+                if (onDismissClick != null) onDismissClick() else dialog.cancel()
             }
             footerRow.addView(btnCancel)
         }
@@ -645,7 +664,7 @@ internal fun createFloatingXmlDialog(
                 minHeight = palette.dp(40)
                 minimumHeight = palette.dp(40)
                 val padH = when {
-                    confirmAsTextButton -> palette.dp(12)
+                    confirmAsTextButton -> palette.dp(if (compactTextButtons) 8 else 12)
                     confirmIconRes != null -> palette.dp(20)
                     else -> palette.dp(24)
                 }
@@ -709,6 +728,54 @@ internal fun showFloatingConfirmDialog(
         setTextColor(palette.onSurfaceVariant)
     })
     handle.dialog.showAdaptiveFloating()
+    return handle.dialog
+}
+
+internal fun showNoSoundFontDialog(
+    context: Context,
+    message: String,
+    confirmText: String,
+    onConsume: () -> Unit,
+    onOpenSoundFonts: () -> Unit,
+    onDownload: () -> Unit
+): AlertDialog {
+    val palette = XmlDialogPalette(context)
+    var dialogRef: AlertDialog? = null
+    val leftActions = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    leftActions.addView(createFooterTextButton(context, palette, "SoundFonts", horizontalPaddingDp = 8) {
+        dialogRef?.dismiss()
+        onOpenSoundFonts()
+    })
+    leftActions.addView(createFooterTextButton(context, palette, "Ignore", horizontalPaddingDp = 8) {
+        dialogRef?.dismiss()
+    })
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = "No SoundFont",
+        confirmText = confirmText,
+        confirmAsTextButton = true,
+        dismissText = null,
+        bodyMaxHeightDp = 300f,
+        footerHorizontalPaddingDp = 16,
+        compactTextButtons = true,
+        leadingFooterAction = leftActions,
+        onConfirmClick = { dialog ->
+            dialog.dismiss()
+            onDownload()
+        },
+        onDismiss = onConsume
+    )
+    handle.bodyContainer.addView(TextView(context).apply {
+        text = message
+        TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+        setTextColor(palette.onSurfaceVariant)
+    })
+    handle.dialog.showAdaptiveFloating()
+    dialogRef = handle.dialog
     return handle.dialog
 }
 
