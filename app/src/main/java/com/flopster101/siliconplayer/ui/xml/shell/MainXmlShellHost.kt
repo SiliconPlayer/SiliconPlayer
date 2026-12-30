@@ -139,12 +139,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 import com.flopster101.siliconplayer.ManualRemoteOpenResult
 import com.flopster101.siliconplayer.RemoteLoadPhase
+import com.flopster101.siliconplayer.RemoteLoadUiState
+import com.flopster101.siliconplayer.remoteLoadProgressLabel
 import com.flopster101.siliconplayer.SOURCE_CACHE_MAX_BYTES_DEFAULT
 import com.flopster101.siliconplayer.SOURCE_CACHE_MAX_TRACKS_DEFAULT
 import com.flopster101.siliconplayer.downloadRemoteUrlToCache
@@ -418,6 +421,7 @@ class MainXmlShellHost(
     private var activeTrackArtwork: Bitmap? = null
     private var activeTrackIsFavorited: Boolean = false
     private var activeTrackLoading: Boolean = false
+    private var remoteLoadUiState: RemoteLoadUiState? = null
     private var nativeTrackActive: Boolean = false
     private var lastSnapshotPollAtMs: Long = 0L
     private var pendingSeekUi: Boolean = false
@@ -2391,13 +2395,29 @@ class MainXmlShellHost(
     }
 
     private var remoteOpenJob: Job? = null
+    private var lastRemoteStatusPostedMs = 0L
+
+    private fun publishRemoteLoadStatus(status: RemoteLoadUiState) {
+        val now = SystemClock.uptimeMillis()
+        val phaseChanged = remoteLoadUiState?.phase != status.phase
+        val percentChanged = remoteLoadUiState?.percent != status.percent
+        if (!phaseChanged && !percentChanged && now - lastRemoteStatusPostedMs < 100L) return
+        lastRemoteStatusPostedMs = now
+        mainHandler.post {
+            if (remoteOpenJob?.isActive != true) return@post
+            remoteLoadUiState = status
+            pushPlaybackUiState(false)
+        }
+    }
 
     private fun openRemoteTrack(
         input: String,
         forceCaching: Boolean = false,
         title: String? = null,
         artist: String? = null,
-        forcedDecoderName: String? = null
+        forcedDecoderName: String? = null,
+        initialSubtuneIndex: Int? = null,
+        clearQueue: Boolean = true
     ) {
         val resolved = resolveManualSourceInput(input)
         if (resolved == null) {
@@ -2405,61 +2425,80 @@ class MainXmlShellHost(
             return
         }
         val previousOpen = remoteOpenJob
+        remoteOpenJob = null
         remoteOpenJob = activity.lifecycleScope.launch {
-            previousOpen?.cancelAndJoin()
-            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            val dialog = MaterialAlertDialogBuilder(activity)
-                .setTitle("Opening remote track")
-                .setMessage("Connecting…")
-                .setCancelable(false)
-                .setNegativeButton("Cancel") { _, _ -> remoteOpenJob?.cancel() }
-                .show()
-            val result = try {
-                executeManualRemoteOpen(
+            val thisJob = currentCoroutineContext()[Job]
+            try {
+                previousOpen?.cancelAndJoin()
+                val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                trackLoadJob?.cancel()
+                clearTrackState(clearQueue)
+                activeTrackPath = resolved.displayFile?.absolutePath ?: resolved.requestUrl
+                activeTrackSourceId = resolved.sourceId
+                activeTrackTitle = title.orEmpty()
+                activeTrackArtist = artist.orEmpty()
+                activeTrackLoading = true
+                lastRemoteStatusPostedMs = 0L
+                isPlayerSurfaceVisible = true
+                remoteLoadUiState = RemoteLoadUiState(
+                    sourceId = resolved.sourceId,
+                    phase = RemoteLoadPhase.Connecting,
+                    indeterminate = true
+                )
+                pushPlaybackUiState(false)
+                val result = executeManualRemoteOpen(
                     resolved = resolved,
                     forceCaching = forceCaching,
-                    initialSubtuneIndex = null,
+                    initialSubtuneIndex = initialSubtuneIndex,
                     cacheRoot = File(activity.cacheDir, REMOTE_SOURCE_CACHE_DIR),
                     selectedFileAbsolutePath = activeTrackPath,
                     urlCacheMaxTracks = prefs.getInt(AppPreferenceKeys.URL_CACHE_MAX_TRACKS, SOURCE_CACHE_MAX_TRACKS_DEFAULT),
                     urlCacheMaxBytes = prefs.getLong(AppPreferenceKeys.URL_CACHE_MAX_BYTES, SOURCE_CACHE_MAX_BYTES_DEFAULT),
                     decoderNameOverride = forcedDecoderName,
-                    onStatus = { status ->
-                        val message = when (status.phase) {
-                            RemoteLoadPhase.Connecting -> "Connecting…"
-                            RemoteLoadPhase.Downloading -> status.percent?.let { "Downloading… ${it}%" } ?: "Downloading…"
-                            RemoteLoadPhase.Opening -> "Opening cached track…"
-                        }
-                        dialog.setMessage(message)
-                    },
+                    onStatus = { publishRemoteLoadStatus(it) },
                     downloadToCache = { source, request, onStatus ->
                         val smb = resolved.smbSpec
                         if (smb == null) downloadRemoteUrlToCache(activity, source, request, onStatus)
                         else downloadSmbSourceToCache(activity, source, smb, onStatus)
                     }
                 )
+                when (result) {
+                    is ManualRemoteOpenResult.Success -> {
+                        val opened = result.value
+                        val path = if (opened.displayFile.isFile) opened.displayFile.absolutePath else opened.requestUrl
+                        remoteLoadUiState = null
+                        loadAndPlayTrack(
+                            path = path,
+                            title = title,
+                            artist = artist,
+                            sourceIdOverride = opened.sourceId,
+                            subtuneIndex = initialSubtuneIndex,
+                            clearQueue = clearQueue,
+                            alreadyLoaded = true
+                        )
+                    }
+                    is ManualRemoteOpenResult.Failed -> {
+                        clearTrackState()
+                        Toast.makeText(activity, "Unable to open the remote track", Toast.LENGTH_SHORT).show()
+                    }
+                    ManualRemoteOpenResult.DownloadCancelled -> {
+                        clearTrackState()
+                    }
+                }
             } catch (cancelled: CancellationException) {
+                if (remoteOpenJob === thisJob) clearTrackState()
                 throw cancelled
             } catch (_: Exception) {
-                ManualRemoteOpenResult.Failed("Unable to open the remote track.")
-            } finally {
-                dialog.dismiss()
-            }
-            when (result) {
-                is ManualRemoteOpenResult.Success -> {
-                    val opened = result.value
-                    val path = if (opened.displayFile.isFile) opened.displayFile.absolutePath else opened.requestUrl
-                    loadAndPlayTrack(
-                        path = path,
-                        title = title,
-                        artist = artist,
-                        sourceIdOverride = opened.sourceId,
-                        alreadyLoaded = true
-                    )
-                }
-                is ManualRemoteOpenResult.Failed ->
+                if (remoteOpenJob === thisJob) {
+                    clearTrackState()
                     Toast.makeText(activity, "Unable to open the remote track", Toast.LENGTH_SHORT).show()
-                ManualRemoteOpenResult.DownloadCancelled -> Unit
+                }
+            } finally {
+                if (remoteOpenJob === thisJob) {
+                    remoteOpenJob = null
+                    remoteLoadUiState = null
+                    pushPlaybackUiState(false)
+                }
             }
         }
     }
@@ -3206,7 +3245,7 @@ class MainXmlShellHost(
         }
     }
 
-    private fun clearTrackState() {
+    private fun clearTrackState(clearQueue: Boolean = true) {
         updateChannelScopeCapture(null)
         activeTrackPath = null
         activeTrackTitle = ""
@@ -3234,9 +3273,11 @@ class MainXmlShellHost(
         hasTrackLoaded = false
         activeTrackSourceId = null
         activeTrackSubtuneIndex = null
-        activePlaylist = null
-        activePlaylistEntryId = null
-        activePlaylistShuffleActive = false
+        if (clearQueue) {
+            activePlaylist = null
+            activePlaylistEntryId = null
+            activePlaylistShuffleActive = false
+        }
         applyAudioEffectsForCurrentTrack()
         technicalInfoGeneration += 1
         artworkGeneration += 1
@@ -3571,27 +3612,35 @@ class MainXmlShellHost(
     }
 
     private fun playQueueEntry(entry: PlaylistTrackEntry) {
-        val resolvedLocal = resolvePlaylistEntryLocalFile(entry.source)
-        val localFile = resolvedLocal?.takeIf { it.exists() && it.isFile }
-        val cachedFile = if (localFile == null) {
-            val cacheRoot = File(activity.cacheDir, REMOTE_SOURCE_CACHE_DIR)
-            (findExistingCachedFileForSource(cacheRoot, entry.source)
-                ?: entry.requestUrlHint?.let { findExistingCachedFileForSource(cacheRoot, it) })
-                ?.takeIf { it.exists() && it.isFile }
-        } else null
-        val playable = localFile ?: cachedFile
-        if (playable == null && resolvedLocal != null) {
-            Toast.makeText(activity, "Playlist entry is not available", Toast.LENGTH_SHORT).show()
+        val localFile = resolvePlaylistEntryLocalFile(entry.source)
+        if (localFile != null) {
+            if (!localFile.exists() || !localFile.isFile) {
+                Toast.makeText(activity, "Playlist entry is not available", Toast.LENGTH_SHORT).show()
+                return
+            }
+            loadAndPlayTrack(
+                path = localFile.absolutePath,
+                title = entry.effectiveTitle,
+                artist = entry.artist,
+                sourceIdOverride = localFile.absolutePath,
+                subtuneIndex = entry.subtuneIndex,
+                clearQueue = false
+            )
             return
         }
-        loadAndPlayTrack(
-            path = playable?.absolutePath ?: entry.source,
-            title = entry.effectiveTitle,
-            artist = entry.artist,
-            sourceIdOverride = entry.source,
-            subtuneIndex = entry.subtuneIndex,
-            clearQueue = false
-        )
+        val input = sanitizePlaylistTrackRequestUrlHint(entry.source, entry.requestUrlHint)
+            ?: entry.source
+        if (isRemoteQueuePlaybackSource(input)) {
+            openRemoteTrack(
+                input = input,
+                title = entry.effectiveTitle,
+                artist = entry.artist,
+                initialSubtuneIndex = entry.subtuneIndex,
+                clearQueue = false
+            )
+        } else {
+            Toast.makeText(activity, "Playlist entry is not available", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun playAdjacentQueueEntry(offset: Int, wrap: Boolean? = null): Boolean {
@@ -4238,14 +4287,19 @@ class MainXmlShellHost(
             (runCatching { (activity as? MainActivity)?.isSeekInProgress() }.getOrNull() == true)
 
         val canResume = canResumeStoppedTrack()
-        val showMetadataLoading = file != null && activeTrackLoading && rawTitle.isBlank()
+        val loading = activeTrackLoading || remoteLoadUiState != null
+        val showMetadataLoading = file != null && loading && rawTitle.isBlank()
         val miniState = MiniPlayerViewController.UiState(
             visible = isPlayerSurfaceVisible,
             title = resolveMiniPlayerTitle(rawTitle, file),
             artist = resolveMiniPlayerArtist(formattedArtist, file),
-            metaLine = "$formatLabel • $posText / $durText",
+            metaLine = if (remoteLoadUiState != null) {
+                remoteLoadProgressLabel(remoteLoadUiState)
+            } else {
+                "$formatLabel • $posText / $durText"
+            },
             isPlaying = isPlaying,
-            isLoading = activeTrackLoading,
+            isLoading = loading,
             showMetadataLoading = showMetadataLoading,
             canPlayPause = hasTrackLoaded || canResume,
             canPrevious = transport.previousEnabled,
@@ -4300,7 +4354,8 @@ class MainXmlShellHost(
             canSeek = canSeek,
             isLoopPointRepeat = activeRepeatMode == RepeatMode.LoopPoint,
             isPlaying = isPlaying,
-            isLoading = activeTrackLoading,
+            isLoading = loading,
+            loadingStatusText = remoteLoadProgressLabel(remoteLoadUiState),
             showMetadataLoading = showMetadataLoading,
             seekInProgress = seekBusy,
             hasTrack = hasTrackLoaded && file != null,
@@ -4580,6 +4635,8 @@ class MainXmlShellHost(
 
     private fun stopPlaybackPreservingTarget(sendServiceStop: Boolean = true) {
         remoteOpenJob?.cancel()
+        remoteOpenJob = null
+        remoteLoadUiState = null
         trackLoadJob?.cancel()
         togglePlayPauseJob?.cancel()
         if (hasTrackLoaded && !activeTrackPath.isNullOrBlank()) {

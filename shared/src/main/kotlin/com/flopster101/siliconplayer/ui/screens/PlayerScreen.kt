@@ -203,7 +203,7 @@ import com.flopster101.siliconplayer.isWatchDevice
 import com.flopster101.siliconplayer.adaptiveDialogModifier
 import com.flopster101.siliconplayer.adaptiveDialogProperties
 import com.flopster101.siliconplayer.decodePercentEncodedForDisplay
-import com.flopster101.siliconplayer.formatByteCount
+import com.flopster101.siliconplayer.remoteLoadProgressLabel
 import com.flopster101.siliconplayer.pluginNameForCoreName
 import com.flopster101.siliconplayer.RemoteLoadPhase
 import com.flopster101.siliconplayer.RemoteLoadUiState
@@ -4484,25 +4484,6 @@ private fun TransportControls(
     }
 }
 
-private fun remoteLoadProgressLabel(remoteLoadUiState: RemoteLoadUiState?): String {
-    if (remoteLoadUiState == null) return "Loading track..."
-    val phaseLabel = when (remoteLoadUiState.phase) {
-        RemoteLoadPhase.Connecting -> "Connecting..."
-        RemoteLoadPhase.Downloading -> "Downloading..."
-        RemoteLoadPhase.Opening -> "Opening..."
-    }
-    if (remoteLoadUiState.phase == RemoteLoadPhase.Connecting) return phaseLabel
-    val downloadedLabel = formatByteCount(remoteLoadUiState.downloadedBytes)
-    val sizeLabel = remoteLoadUiState.totalBytes
-        ?.takeIf { it > 0L }
-        ?.let { total -> "$downloadedLabel / ${formatByteCount(total)}" }
-        ?: downloadedLabel
-    val percentLabel = remoteLoadUiState.percent
-        ?.takeIf { it in 0..100 }
-        ?.let { percent -> " • $percent%" }
-        .orEmpty()
-    return "$phaseLabel $sizeLabel$percentLabel"
-}
 
 private data class ChannelControlItem(
     val name: String,

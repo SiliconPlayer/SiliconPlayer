@@ -19,6 +19,26 @@ internal data class RemoteLoadUiState(
     val indeterminate: Boolean = true
 )
 
+internal fun remoteLoadProgressLabel(remoteLoadUiState: RemoteLoadUiState?): String {
+    if (remoteLoadUiState == null) return "Loading track..."
+    val phaseLabel = when (remoteLoadUiState.phase) {
+        RemoteLoadPhase.Connecting -> "Connecting..."
+        RemoteLoadPhase.Downloading -> "Downloading..."
+        RemoteLoadPhase.Opening -> "Opening..."
+    }
+    if (remoteLoadUiState.phase == RemoteLoadPhase.Connecting) return phaseLabel
+    val downloadedLabel = formatByteCount(remoteLoadUiState.downloadedBytes)
+    val sizeLabel = remoteLoadUiState.totalBytes
+        ?.takeIf { it > 0L }
+        ?.let { total -> "$downloadedLabel / ${formatByteCount(total)}" }
+        ?: downloadedLabel
+    val percentLabel = remoteLoadUiState.percent
+        ?.takeIf { it in 0..100 }
+        ?.let { percent -> " • $percent%" }
+        .orEmpty()
+    return "$phaseLabel $sizeLabel$percentLabel"
+}
+
 internal data class RemoteDownloadResult(
     val file: File?,
     val errorMessage: String? = null,

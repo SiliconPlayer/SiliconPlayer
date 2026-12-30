@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flopster101.siliconplayer.platform.LocalWindowSizeInfo
+import com.flopster101.siliconplayer.remoteLoadProgressLabel
 import com.flopster101.siliconplayer.ui.theme.ExpressiveLinearProgressIndicator
 import com.flopster101.siliconplayer.ui.theme.rememberMorphingCornerShape
 import java.io.File
@@ -384,7 +385,7 @@ internal fun MiniPlayerBar(
                     }
                     Text(
                         text = if (remoteLoadActive) {
-                            miniRemoteLoadProgressLabel(remoteLoadUiState)
+                            remoteLoadProgressLabel(remoteLoadUiState)
                         } else {
                             "$formatLabel • $positionLabel / $durationLabel"
                         },
@@ -584,25 +585,6 @@ private fun BoxScope.MiniPlayerLongPressTransportOverlay(
     )
 }
 
-private fun miniRemoteLoadProgressLabel(remoteLoadUiState: RemoteLoadUiState?): String {
-    if (remoteLoadUiState == null) return "Loading track..."
-    val phaseLabel = when (remoteLoadUiState.phase) {
-        RemoteLoadPhase.Connecting -> "Connecting..."
-        RemoteLoadPhase.Downloading -> "Downloading..."
-        RemoteLoadPhase.Opening -> "Opening..."
-    }
-    if (remoteLoadUiState.phase == RemoteLoadPhase.Connecting) return phaseLabel
-    val downloadedLabel = formatByteCount(remoteLoadUiState.downloadedBytes)
-    val sizeLabel = remoteLoadUiState.totalBytes
-        ?.takeIf { it > 0L }
-        ?.let { total -> "$downloadedLabel / ${formatByteCount(total)}" }
-        ?: downloadedLabel
-    val percentLabel = remoteLoadUiState.percent
-        ?.takeIf { it in 0..100 }
-        ?.let { percent -> " • $percent%" }
-        .orEmpty()
-    return "$phaseLabel $sizeLabel$percentLabel"
-}
 
 internal fun formatTimeForMini(seconds: Double): String {
     val safeSeconds = seconds.coerceAtLeast(0.0).toInt()
