@@ -445,6 +445,9 @@ class MainXmlShellHost(
     private val miniOverlayAnimToken = PlayerAnimations.Token()
     private var miniOverlayTargetVisible = false
     private var lastPublishedPlayerState: PlayerViewController.UiState? = null
+    private var pendingHomeRefresh: Boolean = false
+    private var pendingLibraryRefresh: Boolean = false
+    private var playbackListRefreshRunnable: Runnable? = null
     private var lastPersistedResumeAtMs: Long = 0L
     private var lastPersistedResumeSource: String? = null
     private var lastPersistedResumePositionBucket: Int = Int.MIN_VALUE
@@ -1422,6 +1425,9 @@ class MainXmlShellHost(
                         container.isVisible = false
                         container.translationY = 0f
                         setMiniOverlayVisible(isPlayerSurfaceVisible, animated = true)
+                        if (pendingHomeRefresh || pendingLibraryRefresh) {
+                            schedulePlaybackListRefresh(320L)
+                        }
                     }
                 }.start()
         }
@@ -2466,7 +2472,7 @@ class MainXmlShellHost(
             )
             val updated = (listOf(entry) + existing.filterNot { it.path == path }).take(limit)
             writeRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, updated, maxItems = limit)
-            mainHandler.post { refreshHomeFragment() }
+            mainHandler.post { schedulePlaybackListRefresh() }
             val cacheKey = runCatching {
                 ensureRecentArtworkThumbnailCached(appCtx, path)
             }.getOrNull()
@@ -2476,7 +2482,7 @@ class MainXmlShellHost(
                     if (item.path == path) item.copy(artworkThumbnailCacheKey = cacheKey) else item
                 }
                 writeRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, patched, maxItems = limit)
-                mainHandler.post { refreshHomeFragment() }
+                mainHandler.post { schedulePlaybackListRefresh() }
             }
         }
     }
@@ -2496,9 +2502,36 @@ class MainXmlShellHost(
 
     private fun refreshHomeFragment() {
         val home = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Home)) as? HomeXmlFragment
-        if (home != null && home.isAdded && home.view != null) {
+        if (home == null) return
+        if (isPlayerExpanded) {
+            pendingHomeRefresh = true
+            return
+        }
+        pendingHomeRefresh = false
+        if (home.isAdded && home.view != null) {
             home.reloadFromStorage()
         }
+    }
+
+    private fun refreshLibraryPlayingRows() {
+        val library = libraryFragment() ?: return
+        if (isPlayerExpanded) {
+            pendingLibraryRefresh = true
+            return
+        }
+        pendingLibraryRefresh = false
+        library.refreshPlayingRows()
+    }
+
+    private fun schedulePlaybackListRefresh(delayMs: Long = 350L) {
+        playbackListRefreshRunnable?.let(mainHandler::removeCallbacks)
+        val runnable = Runnable {
+            playbackListRefreshRunnable = null
+            refreshHomeFragment()
+            refreshLibraryPlayingRows()
+        }
+        playbackListRefreshRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
     }
 
     private fun refreshLibraryFragment() {
@@ -3685,7 +3718,7 @@ class MainXmlShellHost(
                 persistActivePlaylistSession()
                 persistResumeCheckpoint(force = true)
                 schedulePlayableContextForAnchor(path)
-                (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+                schedulePlaybackListRefresh()
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 activeTrackLoading = false
@@ -4096,8 +4129,7 @@ class MainXmlShellHost(
             activeTrackDuration = snapshot.durationSeconds
         }
         if (metadataChanged) {
-            refreshHomeFragment()
-            (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+            schedulePlaybackListRefresh()
         }
     }
 
@@ -4761,7 +4793,7 @@ class MainXmlShellHost(
             syncLivePlaybackUi()
             syncPlaybackService(isPlayingOverride = true)
             persistResumeCheckpoint(force = true)
-            (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+            schedulePlaybackListRefresh()
         }
     }
 
@@ -4821,8 +4853,7 @@ class MainXmlShellHost(
                 )
             }
         }
-        refreshHomeFragment()
-        (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+        schedulePlaybackListRefresh()
     }
 
     private fun dismissMiniPlayerWhenPaused() {

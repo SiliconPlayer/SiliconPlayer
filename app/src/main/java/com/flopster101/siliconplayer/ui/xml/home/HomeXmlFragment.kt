@@ -127,6 +127,7 @@ class HomeXmlFragment : Fragment() {
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
+    private var needsReloadOnShow: Boolean = false
 
     var host: Host? = null
     private var bottomPaddingPx: Int = 0
@@ -245,6 +246,11 @@ class HomeXmlFragment : Fragment() {
         reloadFromStorage()
     }
 
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && needsReloadOnShow) reloadFromStorage()
+    }
+
     override fun onDestroyView() {
         titleOffsetListener?.let { _binding?.homeAppBar?.removeOnOffsetChangedListener(it) }
         titleOffsetListener = null
@@ -270,6 +276,11 @@ class HomeXmlFragment : Fragment() {
     )
 
     fun reloadFromStorage() {
+        if (_binding == null || !isAdded || isHidden) {
+            needsReloadOnShow = true
+            return
+        }
+        needsReloadOnShow = false
         val ctx = context?.applicationContext ?: return
         val prefs = cachedPrefs
         val configDir = DomainStoreDirs.configDir ?: ctx.filesDir
@@ -311,7 +322,10 @@ class HomeXmlFragment : Fragment() {
                 val perSubtuneRows = prefs.getBoolean(AppPreferenceKeys.RECENTS_PER_SUBTUNE_ROWS, false)
                 HomeReloadData(favorites, storage, nodes, pinned, recentFolders, recentFiles, perSubtuneRows)
             }
-            if (!isAdded || _binding == null) return@launch
+            if (!isAdded || _binding == null || isHidden) {
+                needsReloadOnShow = true
+                return@launch
+            }
             favoriteSources = loaded.favorites
             storageDescriptors = loaded.storage
             networkNodes = loaded.nodes
