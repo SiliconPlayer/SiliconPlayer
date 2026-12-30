@@ -2446,6 +2446,11 @@ class MainXmlShellHost(
                     indeterminate = true
                 )
                 pushPlaybackUiState(false)
+                withContext(Dispatchers.IO) {
+                    runCatching { NativeBridge.cancelActiveSmbAvioHandles() }
+                    runCatching { NativeBridge.releaseCurrentDecoder() }
+                }
+                coroutineContext.ensureActive()
                 val result = executeManualRemoteOpen(
                     resolved = resolved,
                     forceCaching = forceCaching,
