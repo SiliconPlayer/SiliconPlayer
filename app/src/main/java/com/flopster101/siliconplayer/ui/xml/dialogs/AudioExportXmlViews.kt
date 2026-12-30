@@ -38,6 +38,7 @@ import com.flopster101.siliconplayer.export.AudioExportDialogSource
 import com.flopster101.siliconplayer.export.audioExportSubtuneLabel
 import com.flopster101.siliconplayer.formatTime
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.ui.xml.common.applyXmlAnimationScale
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -462,7 +463,7 @@ internal class ExportConnectedToggleControl<T>(
         val spring = SpringAnimation(holder).apply {
             spring = SpringForce(1f).apply {
                 dampingRatio = 0.65f
-                stiffness = 420f
+                stiffness = EXPORT_SPRING_STIFFNESS
             }
         }
         ButtonState(
@@ -554,6 +555,11 @@ internal class ExportConnectedToggleControl<T>(
         state.spring.cancel()
         state.startRadii = state.currentRadii.copyOf()
         state.targetRadii = targets
+        if (!state.spring.spring.applyXmlAnimationScale(context, EXPORT_SPRING_STIFFNESS)) {
+            state.currentRadii = targets.copyOf()
+            applyRadii(state)
+            return
+        }
         state.spring.setStartValue(0f)
         state.spring.animateToFinalPosition(1f)
     }
@@ -972,3 +978,5 @@ internal fun animateExportVisibility(view: View, visible: Boolean, animate: Bool
         }
     }
 }
+
+private const val EXPORT_SPRING_STIFFNESS = 420f

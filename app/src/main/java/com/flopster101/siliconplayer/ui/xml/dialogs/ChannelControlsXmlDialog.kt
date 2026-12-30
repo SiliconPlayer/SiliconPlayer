@@ -27,6 +27,7 @@ import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.ui.xml.common.applyXmlAnimationScale
 
 object ChannelControlsXmlDialog {
 
@@ -177,6 +178,22 @@ object ChannelControlsXmlDialog {
             else -> inactiveCornerPx
         }
 
+        fun applyChipCorner(handle: ChipHandle, cornerPx: Float) {
+            val clamped = cornerPx.coerceAtLeast(0f)
+            handle.currentCornerPx = clamped
+            handle.bgDrawable.cornerRadius = clamped
+            handle.maskDrawable.cornerRadius = clamped
+        }
+
+        fun animateChipCorner(handle: ChipHandle, target: Float) {
+            if (handle.cornerSpring.spring.applyXmlAnimationScale(context, CHANNEL_SPRING_STIFFNESS)) {
+                handle.cornerSpring.animateToFinalPosition(target)
+            } else {
+                handle.cornerSpring.cancel()
+                applyChipCorner(handle, target)
+            }
+        }
+
         fun applyChipState(handle: ChipHandle, item: ChannelItem, animate: Boolean) {
             val isActive = item.available && !item.muted
             handle.currentItem = item
@@ -219,7 +236,7 @@ object ChannelControlsXmlDialog {
                         start()
                     }
                 }
-                handle.cornerSpring.animateToFinalPosition(wantedCorner)
+                animateChipCorner(handle, wantedCorner)
             } else {
                 handle.bgAnim?.cancel()
                 handle.fgAnim?.cancel()
@@ -311,7 +328,7 @@ object ChannelControlsXmlDialog {
                     val spring = SpringAnimation(cornerHolder).apply {
                         spring = SpringForce(initCorner).apply {
                             dampingRatio = 0.65f
-                            stiffness = 420f
+                            stiffness = CHANNEL_SPRING_STIFFNESS
                         }
                     }
                     val handle = ChipHandle(
@@ -326,10 +343,7 @@ object ChannelControlsXmlDialog {
                         cornerSpring = spring
                     )
                     spring.addUpdateListener { _, value, _ ->
-                        val clamped = value.coerceAtLeast(0f)
-                        handle.currentCornerPx = clamped
-                        bgDrawable.cornerRadius = clamped
-                        maskDrawable.cornerRadius = clamped
+                        applyChipCorner(handle, value)
                     }
 
                     chip.setOnTouchListener { _, event ->
@@ -337,11 +351,11 @@ object ChannelControlsXmlDialog {
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
                                 handle.pressed = true
-                                handle.cornerSpring.animateToFinalPosition(pressedCornerPx)
+                                animateChipCorner(handle, pressedCornerPx)
                             }
                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                                 handle.pressed = false
-                                handle.cornerSpring.animateToFinalPosition(targetCorner(handle))
+                                animateChipCorner(handle, targetCorner(handle))
                             }
                         }
                         false
@@ -527,3 +541,5 @@ object ChannelControlsXmlDialog {
         return dialogHandle.dialog
     }
 }
+
+private const val CHANNEL_SPRING_STIFFNESS = 420f

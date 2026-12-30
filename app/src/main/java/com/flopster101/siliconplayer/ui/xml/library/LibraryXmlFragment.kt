@@ -70,6 +70,7 @@ import com.flopster101.siliconplayer.platform.rotatePlaylistCoverFile
 import com.flopster101.siliconplayer.platform.saveNormalizedPlaylistCover
 import com.flopster101.siliconplayer.ui.screens.ArtistContentMode
 import com.flopster101.siliconplayer.ui.screens.PLAYLIST_COVER_TINT_PALETTE
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScaleFragment
 import com.flopster101.siliconplayer.ui.xml.dialogs.ColorPickerXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlaylistXmlDialogs
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingConfirmDialog
@@ -91,7 +92,6 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
-import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutLinearInInterpolator
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
@@ -146,7 +146,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
-internal class LibraryXmlFragment : Fragment() {
+internal class LibraryXmlFragment : XmlAnimationScaleFragment() {
 
     interface Callbacks {
         fun onNavigateBack() {}
@@ -606,7 +606,6 @@ internal class LibraryXmlFragment : Fragment() {
         if (_binding == null || isSearchActive == active) return
         isSearchActive = active
 
-        // Fade nav icon swap matching Compose librarySearchNavigationIcon (180ms/150ms)
         binding.ivLibraryBackIcon.animate().cancel()
         binding.ivLibraryBackIcon.animate()
             .alpha(0f)

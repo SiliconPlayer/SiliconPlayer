@@ -15,6 +15,8 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.View
 import androidx.core.graphics.ColorUtils
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScale
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationTime
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -45,8 +47,10 @@ class PlayerMarqueeTextView @JvmOverloads constructor(
     private var travelDistancePx: Float = 0f
     private var travelDurationMs: Long = 0L
     private var cycleDurationMs: Long = 0L
-    private var animationStartMs: Long = 0L
+    private val animationTime = XmlAnimationTime()
+    private var animationStarted = false
     private var isTicking: Boolean = false
+    private var stopObservingScale: (() -> Unit)? = null
     private var lineHeightPx: Float? = null
 
     private var lastFadeWidth = -1f
@@ -139,13 +143,20 @@ class PlayerMarqueeTextView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (overflowPx > 0f && animationStartMs == 0L) {
-            animationStartMs = SystemClock.uptimeMillis()
+        stopObservingScale = XmlAnimationScale.observe(context) { scale ->
+            if (scale > 0f) updateTickerState() else stopTicker()
+            invalidate()
+        }
+        if (overflowPx > 0f && !animationStarted) {
+            animationTime.reset()
+            animationStarted = true
         }
         updateTickerState()
     }
 
     override fun onDetachedFromWindow() {
+        stopObservingScale?.invoke()
+        stopObservingScale = null
         stopTicker()
         super.onDetachedFromWindow()
     }
@@ -166,8 +177,11 @@ class PlayerMarqueeTextView @JvmOverloads constructor(
 
         var offsetX = 0f
         var fadeAlpha = 0f
-        if (overflowPx > 0f && cycleDurationMs > 0L) {
-            val elapsed = (SystemClock.uptimeMillis() - animationStartMs).coerceAtLeast(0L)
+        if (overflowPx > 0f && cycleDurationMs > 0L && animationStarted) {
+            val elapsed = animationTime.elapsed(
+                SystemClock.uptimeMillis(),
+                XmlAnimationScale.get(context)
+            )
             val cyclePos = elapsed % cycleDurationMs
             val targetOffset = -travelDistancePx
             when {
@@ -268,8 +282,9 @@ class PlayerMarqueeTextView @JvmOverloads constructor(
             travelDistancePx = overflowPx + trailingGapPx
             travelDurationMs = ((travelDistancePx / speedPxPerSec) * 1000f).toLong().coerceAtLeast(1L)
             cycleDurationMs = START_PAUSE_MS + travelDurationMs * 2L + TURNAROUND_PAUSE_MS + RESET_PAUSE_MS
-            if (resetAnimation || overflowChanged || animationStartMs == 0L) {
-                animationStartMs = SystemClock.uptimeMillis()
+            if (resetAnimation || overflowChanged || !animationStarted) {
+                animationTime.reset()
+                animationStarted = true
             }
         } else {
             travelDistancePx = 0f
@@ -280,7 +295,8 @@ class PlayerMarqueeTextView @JvmOverloads constructor(
     }
 
     private fun updateTickerState() {
-        val shouldTick = isAttachedToWindow && visibility == VISIBLE && overflowPx > 0f
+        val shouldTick = isAttachedToWindow && visibility == VISIBLE && overflowPx > 0f &&
+            XmlAnimationScale.get(context) > 0f
         if (shouldTick && !isTicking) {
             isTicking = true
             postOnAnimation(tickRunnable)

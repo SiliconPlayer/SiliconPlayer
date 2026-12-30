@@ -12,6 +12,8 @@ import android.util.AttributeSet
 import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScale
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationTime
 import com.flopster101.siliconplayer.R
 import com.google.android.material.color.MaterialColors
 
@@ -27,6 +29,8 @@ class BrowserSkeletonRowView @JvmOverloads constructor(
     private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shaderMatrix = Matrix()
     private var shimmerShader: LinearGradient? = null
+    private val animationTime = XmlAnimationTime()
+    private var stopObservingScale: (() -> Unit)? = null
     private val highlightColor: Int
     private val folderDrawable = ContextCompat.getDrawable(context, R.drawable.ic_folder)?.mutate()
 
@@ -102,7 +106,10 @@ class BrowserSkeletonRowView @JvmOverloads constructor(
         val shader = shimmerShader
         if (shader != null) {
             val cycle = 1200L
-            val phase = ((SystemClock.uptimeMillis() % cycle) / cycle.toFloat() + rowIndex * 0.07f) % 1f
+            val phase = ((animationTime.elapsed(
+                SystemClock.uptimeMillis(),
+                XmlAnimationScale.get(context)
+            ) % cycle) / cycle.toFloat() + rowIndex * 0.07f) % 1f
             val band = w * 0.35f
             val centerX = -band + phase * (w + band * 2f)
             shaderMatrix.setTranslate(centerX, 0f)
@@ -115,9 +122,21 @@ class BrowserSkeletonRowView @JvmOverloads constructor(
             )
         }
 
-        if (isAttachedToWindow) {
+        if (isAttachedToWindow && XmlAnimationScale.get(context) > 0f) {
             postInvalidateOnAnimation()
         }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        animationTime.reset()
+        stopObservingScale = XmlAnimationScale.observe(context) { invalidate() }
+    }
+
+    override fun onDetachedFromWindow() {
+        stopObservingScale?.invoke()
+        stopObservingScale = null
+        super.onDetachedFromWindow()
     }
 
     private fun drawShapes(

@@ -167,7 +167,9 @@ internal object PlayerAnimations {
         durationMs: Long = ARTWORK_CROSSFADE_MS
     ) {
         val validPrev = prevBitmap?.takeUnless { it.isRecycled }
-        if (animate && validPrev != null && validPrev !== nextBitmap) {
+        val scaledDurationMs = (durationMs * XmlAnimationScale.get(imageView.context)).toLong()
+        val canAnimate = animate && scaledDurationMs > 0L
+        if (canAnimate && validPrev != null && validPrev !== nextBitmap) {
             val res = imageView.resources
             val transition = TransitionDrawable(
                 arrayOf(BitmapDrawable(res, validPrev), BitmapDrawable(res, nextBitmap))
@@ -175,10 +177,10 @@ internal object PlayerAnimations {
             imageView.setImageDrawable(transition)
             imageView.alpha = 1f
             imageView.visibility = View.VISIBLE
-            transition.startTransition(durationMs.toInt())
+            transition.startTransition(scaledDurationMs.toInt())
         } else {
             imageView.setImageBitmap(nextBitmap)
-            if (animate && !hadPreviousImage) {
+            if (canAnimate && !hadPreviousImage) {
                 imageView.alpha = 0f
                 imageView.visibility = View.VISIBLE
                 imageView.animate().alpha(1f).setDuration(durationMs).start()

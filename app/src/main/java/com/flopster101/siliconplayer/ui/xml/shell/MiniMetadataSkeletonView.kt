@@ -11,6 +11,8 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 import androidx.core.graphics.ColorUtils
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScale
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationTime
 import com.google.android.material.color.MaterialColors
 
 class MiniMetadataSkeletonView @JvmOverloads constructor(
@@ -23,6 +25,8 @@ class MiniMetadataSkeletonView @JvmOverloads constructor(
     private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shaderMatrix = Matrix()
     private var shimmerShader: LinearGradient? = null
+    private val animationTime = XmlAnimationTime()
+    private var stopObservingScale: (() -> Unit)? = null
     private val highlightColor: Int
 
     init {
@@ -79,7 +83,10 @@ class MiniMetadataSkeletonView @JvmOverloads constructor(
         val shader = shimmerShader
         if (shader != null) {
             val cycle = 1050L
-            val phase = (SystemClock.uptimeMillis() % cycle) / cycle.toFloat()
+            val phase = (animationTime.elapsed(
+                SystemClock.uptimeMillis(),
+                XmlAnimationScale.get(context)
+            ) % cycle) / cycle.toFloat()
             val band = w * 0.35f
             val centerX = -band + phase * (w + band * 2f)
             shaderMatrix.setTranslate(centerX, 0f)
@@ -91,9 +98,21 @@ class MiniMetadataSkeletonView @JvmOverloads constructor(
             )
         }
 
-        if (isAttachedToWindow) {
+        if (isAttachedToWindow && XmlAnimationScale.get(context) > 0f) {
             postInvalidateOnAnimation()
         }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        animationTime.reset()
+        stopObservingScale = XmlAnimationScale.observe(context) { invalidate() }
+    }
+
+    override fun onDetachedFromWindow() {
+        stopObservingScale?.invoke()
+        stopObservingScale = null
+        super.onDetachedFromWindow()
     }
 
     private fun drawBars(

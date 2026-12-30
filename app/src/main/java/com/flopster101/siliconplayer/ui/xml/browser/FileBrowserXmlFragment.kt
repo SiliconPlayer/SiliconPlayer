@@ -18,12 +18,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import androidx.core.widget.doAfterTextChanged
-import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScaleFragment
 import com.flopster101.siliconplayer.databinding.FragmentFileBrowserBinding
 import com.flopster101.siliconplayer.ExportFileItem
 import com.flopster101.siliconplayer.session.exportFilesToTree
@@ -53,7 +53,7 @@ data class RemoteBrowserHeader(
     val iconRes: Int
 )
 
-class FileBrowserXmlFragment : Fragment() {
+class FileBrowserXmlFragment : XmlAnimationScaleFragment() {
 
     interface Host : BrowserEntryAdapter.Callbacks {
         fun onNavigateUp()

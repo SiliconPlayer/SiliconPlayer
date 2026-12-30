@@ -11,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.core.view.isVisible
-import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.flopster101.siliconplayer.AppPreferenceKeys
@@ -24,6 +23,7 @@ import com.flopster101.siliconplayer.NetworkNode
 import com.flopster101.siliconplayer.NetworkNodeType
 import com.flopster101.siliconplayer.NetworkSourceKind
 import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScaleFragment
 import com.flopster101.siliconplayer.buildCurrentNetworkInfoFields
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
 import com.flopster101.siliconplayer.buildHttpSourceId
@@ -79,7 +79,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class NetworkBrowserXmlFragment : Fragment() {
+class NetworkBrowserXmlFragment : XmlAnimationScaleFragment() {
 
     interface Host {
         fun onNavigateBack()

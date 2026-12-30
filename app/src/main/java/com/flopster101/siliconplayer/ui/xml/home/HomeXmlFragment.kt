@@ -27,7 +27,6 @@ import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
-import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DomainStoreDirs
@@ -51,6 +50,7 @@ import com.flopster101.siliconplayer.storagePresentationForEntry
 import com.flopster101.siliconplayer.HomePinnedEntry
 import com.flopster101.siliconplayer.PINNED_HOME_ENTRIES_LIMIT
 import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScaleFragment
 import com.flopster101.siliconplayer.RECENT_FILES_LIMIT_DEFAULT
 import com.flopster101.siliconplayer.RECENT_FOLDERS_LIMIT_DEFAULT
 import com.flopster101.siliconplayer.RecentPathEntry
@@ -94,7 +94,7 @@ private const val RECENT_PROMOTE_INITIAL_FRACTION = 0.9f
 private const val HOME_INTRO_DURATION_MS = 240L
 private const val HOME_INTRO_STAGGER_MS = 34L
 
-class HomeXmlFragment : Fragment() {
+class HomeXmlFragment : XmlAnimationScaleFragment() {
 
     interface Host {
         fun isCurrentTrack(path: String, subtuneIndex: Int? = null): Boolean
