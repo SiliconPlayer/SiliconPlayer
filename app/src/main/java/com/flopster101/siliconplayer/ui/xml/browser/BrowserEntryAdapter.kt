@@ -12,7 +12,6 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import androidx.core.widget.TextViewCompat
-import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -156,16 +155,6 @@ class BrowserEntryAdapter(
         }
     }
 
-    private var animationEpoch: Int = 0
-    private var animatedEpoch: Int = -1
-    private var lastAnimatedPosition: Int = -1
-    private val interpolator = FastOutSlowInInterpolator()
-
-    fun triggerEntryAppearAnimation() {
-        animationEpoch += 1
-        lastAnimatedPosition = -1
-    }
-
     override fun getItemViewType(position: Int): Int = when (getItem(position).kind) {
         BrowserEntryKind.SEARCH_EMPTY -> VIEW_TYPE_SEARCH_EMPTY
         BrowserEntryKind.SKELETON -> VIEW_TYPE_SKELETON
@@ -192,7 +181,8 @@ class BrowserEntryAdapter(
         } else if (holder is EntryVH) {
             holder.bind(item, position)
         }
-        applyAppearAnimationIfNeeded(holder.itemView, position)
+        holder.itemView.alpha = 1f
+        holder.itemView.translationY = 0f
     }
 
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
@@ -215,30 +205,6 @@ class BrowserEntryAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
         fun bind(position: Int) {
             binding.root.rowIndex = position
-        }
-    }
-
-    private fun applyAppearAnimationIfNeeded(view: View, position: Int) {
-        view.animate().cancel()
-        if (animatedEpoch != animationEpoch) {
-            animatedEpoch = animationEpoch
-            lastAnimatedPosition = -1
-        }
-        if (position > lastAnimatedPosition && position < 14) {
-            lastAnimatedPosition = position
-            val offsetPx = 14f * view.resources.displayMetrics.density
-            view.alpha = 0f
-            view.translationY = offsetPx
-            view.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(position * 18L)
-                .setDuration(220L)
-                .setInterpolator(interpolator)
-                .start()
-        } else {
-            view.alpha = 1f
-            view.translationY = 0f
         }
     }
 

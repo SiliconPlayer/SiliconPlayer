@@ -91,6 +91,7 @@ internal class RemoteBrowserXmlController(
         fun onOpenCachedArchive(archiveFile: File)
         fun onOpenCachedPlaylist(playlistFile: File)
         fun currentActiveSourceId(): String?
+        fun onExitRemoteBrowser() {}
     }
 
     enum class Mode { NONE, SMB, HTTP }
@@ -124,6 +125,12 @@ internal class RemoteBrowserXmlController(
     private var sessionUsername: String? = null
     private var sessionPassword: String? = null
     private var authDialog: AlertDialog? = null
+    private val loadingLogLines = ArrayList<String>()
+    private var loadingLoadedCount = 0
+    private var httpPartialEntries: List<HttpBrowserEntry> = emptyList()
+    private var hasLoadedCurrentKey: String? = null
+    private var activeLoadKey: String? = null
+    private var lastLoadFailed = false
 
     private val supportedExtensions: Set<String> by lazy {
         runCatching {
@@ -158,7 +165,60 @@ internal class RemoteBrowserXmlController(
         mode = Mode.NONE
         searchQuery = ""
         currentRows = emptyList()
+        loadingLogLines.clear()
+        loadingLoadedCount = 0
+        httpPartialEntries = emptyList()
+        hasLoadedCurrentKey = null
+        activeLoadKey = null
         fragmentProvider()?.setRemoteMode(null)
+    }
+
+    fun ensureLoaded() {
+        if (!isActive) return
+        val key = when (mode) {
+            Mode.SMB -> smbCacheKey()
+            Mode.HTTP -> httpCacheKey()
+            Mode.NONE -> return
+        }
+        if (activeJob?.isActive == true && activeLoadKey == key) return
+        if (hasLoadedCurrentKey == key) return
+        loadCurrent(forceReload = false, transition = BrowserTransitionDirection.NONE)
+    }
+
+    private fun appendLoadingLog(message: String) {
+        val lineNumber = loadingLogLines.size + 1
+        loadingLogLines += "[${lineNumber.toString().padStart(2, '0')}] $message"
+        val maxLines = 80
+        while (loadingLogLines.size > maxLines) {
+            loadingLogLines.removeAt(0)
+        }
+    }
+
+    private fun showLoadedHttpEntriesNow() {
+        if (mode != Mode.HTTP) return
+        val partialSnapshot = httpPartialEntries
+        activeJob?.cancel()
+        activeJob = null
+        activeLoadKey = null
+        loadSequence += 1
+        httpEntries = partialSnapshot
+        hasLoadedCurrentKey = httpCacheKey()
+        loadingLoadedCount = 0
+        httpPartialEntries = emptyList()
+        updateHttpPlayableQueue(partialSnapshot)
+        submitCurrent(restoreScroll = false, transition = BrowserTransitionDirection.NONE)
+    }
+
+    private fun cancelHttpLoadAndGoBack() {
+        activeJob?.cancel()
+        activeJob = null
+        activeLoadKey = null
+        loadSequence += 1
+        loadingLoadedCount = 0
+        httpPartialEntries = emptyList()
+        if (!navigateUp()) {
+            callbacks.onExitRemoteBrowser()
+        }
     }
 
     fun openSmb(input: String, sourceNodeId: Long?, allowHostShareNavigation: Boolean = true): Boolean {
@@ -237,7 +297,7 @@ internal class RemoteBrowserXmlController(
         loadCurrent(
             forceReload = true,
             transition = BrowserTransitionDirection.NONE,
-            showLoadingView = false,
+            showLoadingView = lastLoadFailed,
             exitSelection = false
         )
     }
@@ -354,6 +414,9 @@ internal class RemoteBrowserXmlController(
         if (!forceReload) {
             smbCache[cacheKey]?.let { cached ->
                 activeJob?.cancel()
+                activeLoadKey = null
+                hasLoadedCurrentKey = cacheKey
+                lastLoadFailed = false
                 smbEntries = cached
                 updateSmbPlayableQueue(cached, creds, share, subPath)
                 submitCurrent(restoreScroll = transition == BrowserTransitionDirection.BACKWARD, transition = transition)
@@ -363,18 +426,50 @@ internal class RemoteBrowserXmlController(
 
         activeJob?.cancel()
         val seq = ++loadSequence
-        fragment.beginDirectoryLoad(
-            pathKey = cacheKey,
-            title = "File Browser",
-            showLoadingView = showLoadingView,
-            exitSelection = exitSelection,
-            displayPath = displayPath,
-            storageLabelOverride = "File Browser",
-            pathIconRes = R.drawable.ic_smb_share,
-            transition = transition,
-            showParentEntry = canUp,
-            parentKeyOverride = PARENT_KEY
-        )
+        activeLoadKey = cacheKey
+        hasLoadedCurrentKey = null
+        loadingLogLines.clear()
+        appendLoadingLog("Connecting to smb://${creds.host}")
+        if (share.isBlank()) {
+            appendLoadingLog("Enumerating host shares")
+        } else {
+            appendLoadingLog("Opening share '$share'")
+            appendLoadingLog(
+                if (subPath.isNullOrBlank()) {
+                    "Listing share root directory"
+                } else {
+                    "Listing '$subPath'"
+                }
+            )
+        }
+        val sharePicker = share.isBlank()
+        if (showLoadingView) {
+            if (exitSelection) fragment.exitSelectionMode()
+            fragment.showRemoteLoading(
+                pathKey = cacheKey,
+                title = "File Browser",
+                displayPath = displayPath,
+                pathIconRes = R.drawable.ic_smb_share,
+                cardTitle = if (sharePicker) "Loading SMB shares..." else "Loading SMB directory...",
+                cardSubtitle = if (sharePicker) "Fetching available shares from host" else "Fetching folder entries",
+                logLines = loadingLogLines,
+                waitingLine = "[00] Waiting for SMB response...",
+                exitSelection = exitSelection
+            )
+        } else {
+            fragment.beginDirectoryLoad(
+                pathKey = cacheKey,
+                title = "File Browser",
+                showLoadingView = false,
+                exitSelection = exitSelection,
+                displayPath = displayPath,
+                storageLabelOverride = "File Browser",
+                pathIconRes = R.drawable.ic_smb_share,
+                transition = transition,
+                showParentEntry = canUp,
+                parentKeyOverride = PARENT_KEY
+            )
+        }
 
         activeJob = activity.lifecycleScope.launch {
             val result = smbAdapter.list(
@@ -385,15 +480,27 @@ internal class RemoteBrowserXmlController(
                 )
             ).map { it.entries }
             if (seq != loadSequence || mode != Mode.SMB) return@launch
+            activeLoadKey = null
             result.onSuccess { resolved ->
                 smbEntries = resolved
                 smbCache[cacheKey] = resolved
+                hasLoadedCurrentKey = cacheKey
+                lastLoadFailed = false
+                val folders = resolved.count { it.isDirectory }
+                val files = resolved.size - folders
+                appendLoadingLog("Found ${resolved.size} entries")
+                appendLoadingLog("$folders folders, $files files")
+                appendLoadingLog("Load finished")
                 updateSmbPlayableQueue(resolved, creds, share, subPath)
                 submitCurrent(restoreScroll = false, transition = BrowserTransitionDirection.NONE)
             }.onFailure { throwable ->
                 if (throwable is CancellationException) return@onFailure
                 smbEntries = emptyList()
+                lastLoadFailed = true
                 RemotePlayableSourceIdsHolder.current = emptyList()
+                appendLoadingLog(
+                    "Load failed: ${throwable.message ?: throwable.javaClass.simpleName ?: "Unknown error"}"
+                )
                 val authReason = resolveSmbAuthenticationFailureReason(throwable)?.let { reason ->
                     if (
                         (reason == SmbAuthenticationFailureReason.Unknown ||
@@ -405,9 +512,16 @@ internal class RemoteBrowserXmlController(
                         SmbAuthenticationFailureReason.AuthenticationRequired
                     } else reason
                 }
+                val errorTitle = if (sharePicker) "Unable to list SMB shares" else "Unable to open SMB directory"
+                val parentHandler: (() -> Unit)? = if (canUp) ({ navigateUp(); Unit }) else null
                 if (authReason != null) {
                     val message = smbAuthenticationFailureMessage(authReason)
-                    fragmentProvider()?.showError(message)
+                    fragmentProvider()?.showError(
+                        message = message,
+                        titleOverride = errorTitle,
+                        showParentRow = canUp,
+                        onParentClick = parentHandler
+                    )
                     showAuthPrompt(isSmb = true, errorMessage = message) { user, pass, remember ->
                         sessionUsername = user
                         sessionPassword = pass
@@ -422,7 +536,10 @@ internal class RemoteBrowserXmlController(
                     }
                 } else {
                     fragmentProvider()?.showError(
-                        throwable.message ?: if (share.isBlank()) "Unable to list SMB shares" else "Unable to list SMB directory"
+                        message = throwable.message ?: if (share.isBlank()) "Unable to list SMB shares" else "Unable to list SMB directory",
+                        titleOverride = errorTitle,
+                        showParentRow = canUp,
+                        onParentClick = parentHandler
                     )
                 }
             }
@@ -444,6 +561,9 @@ internal class RemoteBrowserXmlController(
         if (!forceReload) {
             httpCache[cacheKey]?.let { cached ->
                 activeJob?.cancel()
+                activeLoadKey = null
+                hasLoadedCurrentKey = cacheKey
+                lastLoadFailed = false
                 httpEntries = cached
                 updateHttpPlayableQueue(cached)
                 submitCurrent(restoreScroll = transition == BrowserTransitionDirection.BACKWARD, transition = transition)
@@ -451,35 +571,95 @@ internal class RemoteBrowserXmlController(
             }
         }
 
+        val protocolLabel = if (spec.scheme.equals("https", ignoreCase = true)) "HTTPS" else "HTTP"
         activeJob?.cancel()
         val seq = ++loadSequence
-        fragment.beginDirectoryLoad(
-            pathKey = cacheKey,
-            title = "File Browser",
-            showLoadingView = showLoadingView,
-            exitSelection = exitSelection,
-            displayPath = displayPath,
-            storageLabelOverride = "File Browser",
-            pathIconRes = R.drawable.ic_world_code,
-            transition = transition,
-            showParentEntry = canUp,
-            parentKeyOverride = PARENT_KEY
-        )
+        activeLoadKey = cacheKey
+        hasLoadedCurrentKey = null
+        loadingLoadedCount = 0
+        httpPartialEntries = emptyList()
+        loadingLogLines.clear()
+        appendLoadingLog("Connecting to $displayPath")
+        appendLoadingLog("Listing directory page")
+
+        if (showLoadingView) {
+            fragment.showRemoteLoading(
+                pathKey = cacheKey,
+                title = "File Browser",
+                displayPath = displayPath,
+                pathIconRes = R.drawable.ic_world_code,
+                cardTitle = "Loading $protocolLabel directory...",
+                cardSubtitle = "Fetching folder entries",
+                logLines = loadingLogLines,
+                waitingLine = "[00] Waiting for $protocolLabel response...",
+                exitSelection = exitSelection,
+                showActions = true,
+                showNowEnabled = false,
+                onShowNow = { showLoadedHttpEntriesNow() },
+                onCancel = { cancelHttpLoadAndGoBack() }
+            )
+        } else {
+            fragment.beginDirectoryLoad(
+                pathKey = cacheKey,
+                title = "File Browser",
+                showLoadingView = false,
+                exitSelection = exitSelection,
+                displayPath = displayPath,
+                storageLabelOverride = "File Browser",
+                pathIconRes = R.drawable.ic_world_code,
+                transition = transition,
+                showParentEntry = canUp,
+                parentKeyOverride = PARENT_KEY
+            )
+        }
 
         activeJob = activity.lifecycleScope.launch {
-            val result = httpAdapter.list(HttpBrowserListLocation(spec))
+            var lastLoggedCount = 0
+            val result = httpAdapter.list(
+                location = HttpBrowserListLocation(spec),
+                onProgress = { loadedCount, partialEntries ->
+                    if (seq != loadSequence || mode != Mode.HTTP) return@list
+                    loadingLoadedCount = loadedCount
+                    httpPartialEntries = partialEntries
+                    if (loadedCount > 0 && (loadedCount - lastLoggedCount) >= 50) {
+                        appendLoadingLog("Loaded $loadedCount entries...")
+                        lastLoggedCount = loadedCount
+                    }
+                    fragmentProvider()?.updateRemoteLoading(
+                        cardSubtitle = if (loadedCount > 0) "$loadedCount entries loaded so far" else "Fetching folder entries",
+                        logLines = loadingLogLines,
+                        waitingLine = "[00] Waiting for $protocolLabel response...",
+                        showNowEnabled = loadedCount > 0
+                    )
+                }
+            )
             if (seq != loadSequence || mode != Mode.HTTP) return@launch
+            activeLoadKey = null
+            loadingLoadedCount = 0
+            httpPartialEntries = emptyList()
             result.onSuccess { listing ->
                 val resolvedSpec = listing.metadata.copy(username = sessionUsername, password = sessionPassword)
                 httpSpec = resolvedSpec
                 httpEntries = listing.entries
-                httpCache[buildHttpRequestUri(resolvedSpec.copy(path = normalizeHttpDirectoryPath(resolvedSpec.path)))] = listing.entries
+                val resolvedKey = buildHttpRequestUri(resolvedSpec.copy(path = normalizeHttpDirectoryPath(resolvedSpec.path)))
+                httpCache[resolvedKey] = listing.entries
+                hasLoadedCurrentKey = resolvedKey
+                lastLoadFailed = false
+                val folders = listing.entries.count { it.isDirectory }
+                val files = listing.entries.size - folders
+                appendLoadingLog("Found ${listing.entries.size} entries")
+                appendLoadingLog("$folders folders, $files files")
+                appendLoadingLog("Load finished")
                 updateHttpPlayableQueue(listing.entries)
                 submitCurrent(restoreScroll = false, transition = BrowserTransitionDirection.NONE)
             }.onFailure { throwable ->
                 if (throwable is CancellationException) return@onFailure
                 httpEntries = emptyList()
+                lastLoadFailed = true
                 RemotePlayableSourceIdsHolder.current = emptyList()
+                appendLoadingLog(
+                    "Load failed: ${throwable.message ?: throwable.javaClass.simpleName ?: "Unknown error"}"
+                )
                 val authReason = resolveHttpAuthenticationFailureReason(throwable)?.let { reason ->
                     if (
                         reason == HttpAuthenticationFailureReason.Unknown &&
@@ -489,9 +669,15 @@ internal class RemoteBrowserXmlController(
                         HttpAuthenticationFailureReason.AuthenticationRequired
                     } else reason
                 }
+                val parentHandler: (() -> Unit)? = if (canUp) ({ navigateUp(); Unit }) else null
                 if (authReason != null) {
                     val message = httpAuthenticationFailureMessage(authReason)
-                    fragmentProvider()?.showError(message)
+                    fragmentProvider()?.showError(
+                        message = message,
+                        titleOverride = "Unable to open HTTP directory",
+                        showParentRow = canUp,
+                        onParentClick = parentHandler
+                    )
                     showAuthPrompt(isSmb = false, errorMessage = message) { user, pass, remember ->
                         sessionUsername = user
                         sessionPassword = pass
@@ -505,7 +691,12 @@ internal class RemoteBrowserXmlController(
                         loadCurrent(forceReload = true, transition = BrowserTransitionDirection.NONE)
                     }
                 } else {
-                    fragmentProvider()?.showError(throwable.message ?: "Unable to list HTTP directory")
+                    fragmentProvider()?.showError(
+                        message = throwable.message ?: "Unable to list HTTP directory",
+                        titleOverride = "Unable to open HTTP directory",
+                        showParentRow = canUp,
+                        onParentClick = parentHandler
+                    )
                 }
             }
         }
@@ -1197,6 +1388,9 @@ internal class RemoteBrowserXmlController(
     private fun cancelJobs() {
         activeJob?.cancel()
         activeJob = null
+        activeLoadKey = null
+        hasLoadedCurrentKey = null
+        lastLoadFailed = false
         downloadJob?.cancel()
         downloadJob = null
         authDialog?.dismiss()

@@ -6,6 +6,7 @@ import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Environment
 import android.view.LayoutInflater
@@ -15,9 +16,11 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
+import androidx.core.widget.ImageViewCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.flopster101.siliconplayer.R
@@ -76,6 +79,7 @@ class FileBrowserXmlFragment : Fragment() {
     private var searchAnimator: ValueAnimator? = null
     private val scrollPositions = HashMap<String, Pair<Int, Int>>()
     private val interpolator = FastOutSlowInInterpolator()
+    private val fadeInInterpolator = LinearOutSlowInInterpolator()
     private var isSelectionMode: Boolean = false
     private var currentDisplayPath: String = ""
     private val selectedKeys = LinkedHashSet<String>()
@@ -83,6 +87,8 @@ class FileBrowserXmlFragment : Fragment() {
     private var pendingExportFiles: List<File> = emptyList()
     private var paneTransitionAnimator: AnimatorSet? = null
     private var isShowingSkeleton: Boolean = false
+    private var isShowingRemoteLoading: Boolean = false
+    private var lastRemoteLogLineCount: Int = 0
     private var pendingSkeletonRunnable: Runnable? = null
     private var pendingLoadTransition: BrowserTransitionDirection = BrowserTransitionDirection.NONE
     private var remoteHeader: RemoteBrowserHeader? = null
@@ -196,6 +202,8 @@ class FileBrowserXmlFragment : Fragment() {
             host?.onSearchQueryChanged(text?.toString().orEmpty())
         }
         SiliconTypeface.applyWeight(binding.tvStorageLocationsHeader, 600, "title-medium", 600)
+        SiliconTypeface.applyWeight(binding.tvRemoteLoadingTitle, 600, "title-small", 600)
+        SiliconTypeface.applyWeight(binding.tvErrorTitle, 600, "title-small", 600)
         applyRemoteChrome()
     }
 
@@ -550,12 +558,14 @@ class FileBrowserXmlFragment : Fragment() {
         cancelPendingSkeleton()
         exitSelectionMode()
         isShowingStorageLocations = true
+        isShowingRemoteLoading = false
         binding.tvStorageLabel.text = "File Browser"
         binding.pathSubtitleRow.isVisible = true
         binding.ivPathIcon.setImageResource(R.drawable.ic_home)
         binding.tvCurrentPath.text = "Storage locations"
         binding.storageLocationsView.isVisible = true
         binding.swipeRefresh.isVisible = false
+        binding.remoteLoadingView.isVisible = false
         binding.emptyView.isVisible = false
         binding.errorView.isVisible = false
         animatePaneChange(
@@ -662,7 +672,7 @@ class FileBrowserXmlFragment : Fragment() {
         animators += ObjectAnimator.ofFloat(incoming, View.ALPHA, 0f, 1f).apply {
             duration = fadeDuration
             startDelay = fadeDelay
-            interpolator = this@FileBrowserXmlFragment.interpolator
+            interpolator = fadeInInterpolator
         }
 
         if (animators.isEmpty()) return
@@ -901,19 +911,23 @@ class FileBrowserXmlFragment : Fragment() {
         updatePathHeader(pathKey, title, displayPath, storageLabelOverride, pathIconRes)
 
         val wasSkeleton = isShowingSkeleton
+        val wasRemoteLoading = isShowingRemoteLoading
+        isShowingRemoteLoading = false
+        binding.remoteLoadingView.isVisible = false
+        binding.swipeRefresh.isVisible = true
         val effectiveTransition = if (transition != BrowserTransitionDirection.NONE) {
             transition
         } else {
             pendingLoadTransition
         }
         pendingLoadTransition = BrowserTransitionDirection.NONE
-        val shouldAnimateRows = effectiveTransition != BrowserTransitionDirection.NONE ||
-            forceAppearAnimation ||
-            wasSkeleton
-        if (shouldAnimateRows) {
-            adapter.triggerEntryAppearAnimation()
-        }
-        if (effectiveTransition != BrowserTransitionDirection.NONE && !wasSkeleton) {
+        if (wasRemoteLoading) {
+            animatePaneChange(
+                incoming = binding.swipeRefresh,
+                direction = BrowserTransitionDirection.NONE,
+                loadingTransition = true
+            )
+        } else if (effectiveTransition != BrowserTransitionDirection.NONE && !wasSkeleton) {
             animatePaneChange(
                 incoming = binding.swipeRefresh,
                 direction = effectiveTransition
@@ -979,14 +993,142 @@ class FileBrowserXmlFragment : Fragment() {
         adapter.submitList(updated)
     }
 
-    fun showError(message: String) {
+    fun showRemoteLoading(
+        pathKey: String,
+        title: String,
+        displayPath: String,
+        pathIconRes: Int,
+        cardTitle: String,
+        cardSubtitle: String,
+        logLines: List<String>,
+        waitingLine: String,
+        exitSelection: Boolean = true,
+        showActions: Boolean = false,
+        showNowEnabled: Boolean = false,
+        onShowNow: (() -> Unit)? = null,
+        onCancel: (() -> Unit)? = null
+    ) {
+        if (_binding == null) return
+        val wasAlreadyLoading = isShowingRemoteLoading
+        cancelPendingSkeleton()
+        clearPaneTransition()
+        hideStorageLocations()
+        if (exitSelection) exitSelectionMode()
+        saveCurrentScrollPosition()
+        currentPathKey = pathKey
+        pendingLoadTransition = BrowserTransitionDirection.NONE
+        isShowingSkeleton = false
+        isShowingRemoteLoading = true
+        lastRemoteLogLineCount = 0
+        updatePathHeader(pathKey, title, displayPath, storageLabelOverride = "File Browser", pathIconRes = pathIconRes)
+
+        binding.swipeRefresh.isRefreshing = false
+        binding.swipeRefresh.isVisible = false
+        binding.emptyView.isVisible = false
+        binding.errorView.isVisible = false
+        binding.ivRemoteLoadingIcon.setImageResource(pathIconRes)
+        binding.tvRemoteLoadingTitle.text = cardTitle
+        binding.tvRemoteLoadingSubtitle.text = cardSubtitle
+        binding.remoteLoadingActions.isVisible = showActions
+        binding.btnRemoteShowNow.isEnabled = showNowEnabled
+        binding.btnRemoteShowNow.setOnClickListener { onShowNow?.invoke() }
+        binding.btnRemoteCancel.setOnClickListener { onCancel?.invoke() }
+        renderRemoteLoadingLogs(logLines, waitingLine)
+        binding.remoteLoadingView.isVisible = true
+        if (!wasAlreadyLoading) {
+            animatePaneChange(
+                incoming = binding.remoteLoadingView,
+                direction = BrowserTransitionDirection.NONE,
+                loadingTransition = true
+            )
+        }
+    }
+
+    fun updateRemoteLoading(
+        cardSubtitle: String,
+        logLines: List<String>,
+        waitingLine: String,
+        showNowEnabled: Boolean
+    ) {
+        val b = _binding ?: return
+        if (!isShowingRemoteLoading) return
+        b.tvRemoteLoadingSubtitle.text = cardSubtitle
+        b.btnRemoteShowNow.isEnabled = showNowEnabled
+        renderRemoteLoadingLogs(logLines, waitingLine)
+    }
+
+    private fun renderRemoteLoadingLogs(logLines: List<String>, waitingLine: String) {
+        val b = _binding ?: return
+        if (logLines.isEmpty()) {
+            b.tvRemoteLoadingLog.text = waitingLine
+            lastRemoteLogLineCount = 0
+            return
+        }
+        b.tvRemoteLoadingLog.text = logLines.joinToString("\n")
+        if (logLines.size != lastRemoteLogLineCount) {
+            lastRemoteLogLineCount = logLines.size
+            b.remoteLoadingLogScroll.post {
+                _binding?.remoteLoadingLogScroll?.fullScroll(View.FOCUS_DOWN)
+            }
+        }
+    }
+
+    fun showError(
+        message: String,
+        titleOverride: String? = null,
+        showParentRow: Boolean = false,
+        onParentClick: (() -> Unit)? = null
+    ) {
+        if (_binding == null) return
+        val wasRemoteLoading = isShowingRemoteLoading
         cancelPendingSkeleton()
         binding.swipeRefresh.isRefreshing = false
         isShowingSkeleton = false
-        binding.emptyView.visibility = View.GONE
+        isShowingRemoteLoading = false
+        binding.remoteLoadingView.isVisible = false
+        binding.swipeRefresh.isVisible = false
+        binding.emptyView.isVisible = false
         binding.rvBrowserEntries.visibility = View.GONE
+
+        binding.tvErrorTitle.text = titleOverride ?: "Unable to open directory"
         binding.tvErrorMessage.text = message
-        binding.errorView.visibility = View.VISIBLE
+        val parentRow = binding.errorParentRow
+        parentRow.root.isVisible = showParentRow && onParentClick != null
+        if (showParentRow && onParentClick != null) {
+            val density = resources.displayMetrics.density
+            val primaryContainer = MaterialColors.getColor(
+                parentRow.root,
+                com.google.android.material.R.attr.colorPrimaryContainer
+            )
+            val onPrimaryContainer = MaterialColors.getColor(
+                parentRow.root,
+                com.google.android.material.R.attr.colorOnPrimaryContainer
+            )
+            parentRow.iconChipContainer.radius = 14f * density
+            parentRow.iconChipContainer.setCardBackgroundColor(primaryContainer)
+            parentRow.ivEntryIcon.setImageResource(R.drawable.ic_folder)
+            ImageViewCompat.setImageTintList(
+                parentRow.ivEntryIcon,
+                ColorStateList.valueOf(onPrimaryContainer)
+            )
+            parentRow.ivEntryPlayingBadge.isVisible = false
+            parentRow.btnEntryFavorite.isVisible = false
+            parentRow.btnEntryOverflow.isVisible = false
+            parentRow.tvEntryTitle.text = ".."
+            parentRow.tvEntrySubtitle.text = "Parent directory"
+            parentRow.ivEntrySubtitleIcon.isVisible = false
+            parentRow.root.setOnClickListener { onParentClick() }
+        } else {
+            parentRow.root.setOnClickListener(null)
+        }
+        binding.errorView.isVisible = true
+        if (wasRemoteLoading) {
+            animatePaneChange(
+                incoming = binding.errorView,
+                direction = BrowserTransitionDirection.NONE,
+                loadingTransition = true
+            )
+        }
     }
 
     fun setBottomContentPaddingPx(paddingPx: Int) {
@@ -1011,6 +1153,8 @@ class FileBrowserXmlFragment : Fragment() {
         searchAnimator?.cancel()
         searchAnimator = null
         clearPaneTransition()
+        isShowingRemoteLoading = false
+        isShowingSkeleton = false
         saveCurrentScrollPosition()
         super.onDestroyView()
         _binding = null
