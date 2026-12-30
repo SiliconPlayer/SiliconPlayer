@@ -53,7 +53,10 @@ import com.flopster101.siliconplayer.clearUrlCacheNowAction
 import com.flopster101.siliconplayer.pluginNameForCoreName
 import com.flopster101.siliconplayer.data.findExistingCachedFileForSource
 import com.flopster101.siliconplayer.AppDefaults
+import com.flopster101.siliconplayer.BrowserLaunchState
 import com.flopster101.siliconplayer.BrowserNameSortMode
+import com.flopster101.siliconplayer.persistRememberedBrowserLaunchState
+import com.flopster101.siliconplayer.readRememberedBrowserLaunchState
 import com.flopster101.siliconplayer.FilePreviewKind
 import com.flopster101.siliconplayer.data.FileItem
 import com.flopster101.siliconplayer.data.FileRepository
@@ -209,6 +212,8 @@ import com.flopster101.siliconplayer.ui.xml.browser.BrowserEntryKind
 import com.flopster101.siliconplayer.ui.xml.browser.BrowserEntryUiItem
 import com.flopster101.siliconplayer.ui.xml.browser.BrowserTransitionDirection
 import com.flopster101.siliconplayer.ui.xml.browser.FileBrowserXmlFragment
+import com.flopster101.siliconplayer.ui.xml.browser.resolveXmlBrowserLocationRoot
+import com.flopster101.siliconplayer.ui.xml.browser.resolveXmlBrowserUpDirectory
 import com.flopster101.siliconplayer.ui.xml.browser.NetworkBrowserXmlFragment
 import com.flopster101.siliconplayer.ui.xml.browser.RemoteBrowserXmlController
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlDialog
@@ -331,6 +336,9 @@ class MainXmlShellHost(
     private val prewarmRunnable = Runnable { prewarmNextFragmentWhenIdle() }
 
     private var currentBrowserDir: File = Environment.getExternalStorageDirectory()
+    // Mirrors Compose FileBrowserScreen.selectedLocation (storage root id) and currentDirectory == null.
+    private var browserSelectedLocationRoot: String? = null
+    private var isBrowserAtLocationsHome: Boolean = false
     private var currentBrowserSearch: String = ""
     private val folderSummaryCache = HashMap<String, String>()
     private var browserLoadGeneration: Int = 0
@@ -1495,7 +1503,12 @@ class MainXmlShellHost(
                         remoteBrowserController.ensureLoaded()
                     } else {
                         browserFragment()?.setRemoteMode(null)
-                        if (currentBrowserListingDir != currentBrowserDir.absolutePath) {
+                        if (isBrowserAtLocationsHome) {
+                            browserFragment()?.showStorageLocations()
+                        } else if (
+                            currentBrowserListingDir != currentBrowserDir.absolutePath ||
+                            browserFragment()?.isShowingStorageLocations() == true
+                        ) {
                             loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = true)
                         }
                     }
@@ -1629,10 +1642,7 @@ class MainXmlShellHost(
                     override fun onOpenSettings() = openSettingsRoute(SettingsRoute.Root)
                     override fun onOpenPlayerSurface() = setPlayerExpanded(true)
                     override fun onOpenFiles() {
-                        remoteBrowserController.clearMode()
-                        browserReturnView = MainView.Home
-                        currentBrowserDir = Environment.getExternalStorageDirectory()
-                        selectDestination(MainView.Browser)
+                        openBrowserFromFilesQuickAction()
                     }
 
                     override fun onOpenLibrary() = selectDestination(MainView.Playlists)
@@ -1709,19 +1719,26 @@ class MainXmlShellHost(
                             } else {
                                 BrowserTransitionDirection.FORWARD
                             }
-                            currentBrowserDir = dir
                             currentBrowserSearch = ""
-                            loadDirectoryIntoBrowser(dir, restoreScroll = false, transition = direction)
+                            openBrowserDirectoryInPlace(
+                                dir,
+                                locationId = null,
+                                restoreScroll = false,
+                                transition = direction,
+                                persistLaunch = true
+                            )
                         }
                     }
 
                     override fun onOpenStorageRoot(dir: File) {
                         remoteBrowserController.clearMode()
-                        currentBrowserDir = dir
-                        loadDirectoryIntoBrowser(
+                        val locationId = browserLocationIdForRoot(dir)
+                        openBrowserDirectoryInPlace(
                             dir,
+                            locationId = locationId,
                             restoreScroll = false,
-                            transition = BrowserTransitionDirection.FORWARD
+                            transition = BrowserTransitionDirection.FORWARD,
+                            persistLaunch = true
                         )
                     }
 
@@ -1793,11 +1810,12 @@ class MainXmlShellHost(
                             return
                         }
                         if (file.isDirectory) {
-                            currentBrowserDir = file
-                            loadDirectoryIntoBrowser(
+                            openBrowserDirectoryInPlace(
                                 file,
+                                locationId = browserSelectedLocationRoot,
                                 restoreScroll = false,
-                                transition = BrowserTransitionDirection.FORWARD
+                                transition = BrowserTransitionDirection.FORWARD,
+                                persistLaunch = true
                             )
                         } else {
                             when (item.kind) {
@@ -2667,53 +2685,174 @@ class MainXmlShellHost(
         if (dir.isDirectory) {
             remoteBrowserController.clearMode()
             browserReturnView = MainView.Home
-            currentBrowserDir = dir
             currentBrowserSearch = ""
+            openBrowserDirectoryInPlace(
+                dir,
+                locationId = null,
+                restoreScroll = false,
+                transition = BrowserTransitionDirection.FORWARD,
+                persistLaunch = true
+            )
             selectDestination(MainView.Browser)
         } else {
             Toast.makeText(activity, "Folder unavailable: $path", Toast.LENGTH_SHORT).show()
         }
     }
 
+    private fun browserStorageLocations(): List<com.flopster101.siliconplayer.platform.PlatformStorageLocation> =
+        runCatching { com.flopster101.siliconplayer.platform.detectAndroidStorageLocations(activity) }
+            .getOrDefault(emptyList())
+
+    private fun browserStorageRoots(): List<String> {
+        val detected = browserStorageLocations().map { it.directory.absolutePath }
+        return if (detected.isEmpty()) listOf("/", Environment.getExternalStorageDirectory().absolutePath) else detected
+    }
+
+    private fun isRememberBrowserLocationEnabled(): Boolean =
+        shellPrefs.getBoolean(AppPreferenceKeys.REMEMBER_BROWSER_LOCATION, true)
+
+    private fun browserLocationIdForRoot(dir: File): String =
+        browserStorageLocations().firstOrNull { it.directory.absolutePath == dir.absolutePath }?.id
+            ?: dir.absolutePath.ifBlank { "/" }
+
+    private fun persistBrowserLaunchLocation(dir: File, locationId: String?) {
+        if (!isRememberBrowserLocationEnabled()) return
+        persistRememberedBrowserLaunchState(
+            shellPrefs,
+            BrowserLaunchState(locationId = locationId, directoryPath = dir.absolutePath)
+        )
+    }
+
+    private fun openBrowserDirectoryInPlace(
+        dir: File,
+        locationId: String?,
+        restoreScroll: Boolean,
+        transition: BrowserTransitionDirection,
+        persistLaunch: Boolean
+    ) {
+        currentBrowserDir = dir
+        isBrowserAtLocationsHome = false
+        browserSelectedLocationRoot = locationId?.let { id ->
+            if (browserStorageRoots().contains(id)) id else null
+        } ?: resolveXmlBrowserLocationRoot(dir.absolutePath, locationId, browserStorageRoots())
+            ?: browserLocationIdForRoot(dir)
+        if (persistLaunch) persistBrowserLaunchLocation(dir, browserSelectedLocationRoot)
+        loadDirectoryIntoBrowserIfReady(dir, restoreScroll = restoreScroll, transition = transition)
+    }
+
+    private fun loadDirectoryIntoBrowserIfReady(
+        dir: File,
+        restoreScroll: Boolean,
+        transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE
+    ) {
+        val fragment = browserFragment() ?: return
+        if (!fragment.isAdded || fragment.view == null || activeView != MainView.Browser) return
+        loadDirectoryIntoBrowser(dir, restoreScroll = restoreScroll, transition = transition)
+    }
+
+    /** Mirrors FileBrowserScreen.openBrowserHome(). */
+    private fun openXmlBrowserLocationsHome() {
+        browserSelectedLocationRoot = null
+        isBrowserAtLocationsHome = true
+        browserLoadingDirPath = null
+        val fragment = browserFragment()
+        if (fragment != null && fragment.isAdded && fragment.view != null) {
+            fragment.showStorageLocations()
+        }
+    }
+
+    /** Compose's Home Files click: browserOpenRequest() + remembered last location fallback. */
+    private fun openBrowserFromFilesQuickAction() {
+        remoteBrowserController.clearMode()
+        browserReturnView = MainView.Home
+        currentBrowserSearch = ""
+
+        val remembered = if (isRememberBrowserLocationEnabled()) {
+            readRememberedBrowserLaunchState(shellPrefs)
+        } else {
+            BrowserLaunchState()
+        }
+        val initialLocation = remembered.locationId
+            ?.let { id -> browserStorageLocations().firstOrNull { it.id == id } }
+        val targetDir = remembered.directoryPath
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?.takeIf { it.exists() && it.isDirectory }
+            ?: initialLocation?.directory
+
+        if (targetDir == null) {
+            openXmlBrowserLocationsHome()
+        } else {
+            val resolvedLocationId = initialLocation?.id
+                ?: resolveXmlBrowserLocationRoot(targetDir.absolutePath, null, browserStorageRoots())
+            openBrowserDirectoryInPlace(
+                targetDir,
+                locationId = resolvedLocationId,
+                restoreScroll = true,
+                transition = BrowserTransitionDirection.FORWARD,
+                persistLaunch = false
+            )
+        }
+        selectDestination(MainView.Browser)
+    }
+
     private fun navigateBrowserUp(): Boolean {
         if (remoteBrowserController.isActive) {
             return remoteBrowserController.navigateUp()
         }
+        val fragment = browserFragment()
+        if (fragment != null && fragment.handleBack()) return true
+        if (isBrowserAtLocationsHome || fragment?.isShowingStorageLocations() == true) return false
         val archiveMount = findXmlArchiveMount(currentBrowserDir)
         if (archiveMount != null) {
             val currentMountPath = normalizedMountPath(currentBrowserDir)
             if (currentMountPath != archiveMount.mountRootPath) {
                 val parent = currentBrowserDir.parentFile ?: return false
-                currentBrowserDir = parent
-                loadDirectoryIntoBrowser(parent, restoreScroll = true, transition = BrowserTransitionDirection.BACKWARD)
+                openBrowserDirectoryInPlace(
+                    parent,
+                    locationId = browserSelectedLocationRoot,
+                    restoreScroll = true,
+                    transition = BrowserTransitionDirection.BACKWARD,
+                    persistLaunch = true
+                )
                 return true
             }
-            val returnDir = File(archiveMount.returnTargetPath)
-            currentBrowserDir = if (returnDir.exists() && returnDir.isDirectory) {
-                returnDir
+            val returnDir = File(archiveMount.returnTargetPath).takeIf { it.exists() && it.isDirectory }
+            if (returnDir == null) {
+                openXmlBrowserLocationsHome()
             } else {
-                Environment.getExternalStorageDirectory()
+                openBrowserDirectoryInPlace(
+                    returnDir,
+                    locationId = browserSelectedLocationRoot,
+                    restoreScroll = true,
+                    transition = BrowserTransitionDirection.BACKWARD,
+                    persistLaunch = true
+                )
             }
-            loadDirectoryIntoBrowser(
-                currentBrowserDir,
-                restoreScroll = true,
-                transition = BrowserTransitionDirection.BACKWARD
-            )
             return true
         }
-        val root = Environment.getExternalStorageDirectory()
-        if (currentBrowserDir.absolutePath == root.absolutePath) {
-            val fragment = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
-                as? FileBrowserXmlFragment
-            if (fragment != null && fragment.isAdded && !fragment.isShowingStorageLocations()) {
-                fragment.showStorageLocations()
-                return true
-            }
-            return false
+
+        val root = browserSelectedLocationRoot
+            ?: resolveXmlBrowserLocationRoot(currentBrowserDir.absolutePath, null, browserStorageRoots())
+            ?: "/"
+        val parentPath = resolveXmlBrowserUpDirectory(currentBrowserDir.absolutePath, root)
+        if (parentPath == null) {
+            openXmlBrowserLocationsHome()
+            return true
         }
-        val parent = currentBrowserDir.parentFile ?: return false
-        currentBrowserDir = parent
-        loadDirectoryIntoBrowser(parent, restoreScroll = true, transition = BrowserTransitionDirection.BACKWARD)
+        val parent = File(parentPath)
+        if (!parent.exists() || !parent.isDirectory) {
+            openXmlBrowserLocationsHome()
+            return true
+        }
+        openBrowserDirectoryInPlace(
+            parent,
+            locationId = browserSelectedLocationRoot,
+            restoreScroll = true,
+            transition = BrowserTransitionDirection.BACKWARD,
+            persistLaunch = true
+        )
         return true
     }
 

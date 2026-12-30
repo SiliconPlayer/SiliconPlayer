@@ -1044,7 +1044,14 @@ internal object SettingsRoutesBuilder {
                 description = "Restore last storage and folder when reopening the library browser.",
                 checked = prefs.getBoolean(AppPreferenceKeys.REMEMBER_BROWSER_LOCATION, true),
                 onCheckedChange = { c ->
-                    prefs.edit().putBoolean(AppPreferenceKeys.REMEMBER_BROWSER_LOCATION, c).apply()
+                    val editor = prefs.edit().putBoolean(AppPreferenceKeys.REMEMBER_BROWSER_LOCATION, c)
+                    if (!c) {
+                        editor
+                            .remove(AppPreferenceKeys.BROWSER_LAST_LOCATION_STATE_JSON)
+                            .remove(AppPreferenceKeys.BROWSER_LAST_LOCATION_ID)
+                            .remove(AppPreferenceKeys.BROWSER_LAST_DIRECTORY_PATH)
+                    }
+                    editor.apply()
                     callbacks.onRefresh()
                 }
             ),
