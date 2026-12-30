@@ -922,7 +922,11 @@ internal class LibraryXmlFragment : Fragment() {
     }
 
     fun refreshPlayingRows() {
-        if (_binding != null) rebuildUi()
+        if (_binding != null && !isHidden) {
+            rebuildUi()
+        } else {
+            needsRefreshOnOpen = true
+        }
     }
 
     private fun updateFabVisibility() {
