@@ -161,6 +161,7 @@ class FileBrowserXmlFragment : Fragment() {
         binding.rvBrowserEntries.layoutManager = LinearLayoutManager(requireContext())
         binding.rvBrowserEntries.adapter = adapter
         binding.rvBrowserEntries.itemAnimator = null
+        binding.rvBrowserEntries.recycledViewPool.setMaxRecycledViews(0, 32)
         adapter.useSelectionOnLongPress = true
 
         binding.toolbar.setNavigationOnClickListener { host?.onNavigateUp() }
@@ -1104,8 +1105,11 @@ class FileBrowserXmlFragment : Fragment() {
                 parentRow.root,
                 com.google.android.material.R.attr.colorOnPrimaryContainer
             )
-            parentRow.iconChipContainer.radius = 14f * density
-            parentRow.iconChipContainer.setCardBackgroundColor(primaryContainer)
+            parentRow.iconChipContainer.background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(primaryContainer)
+            }
             parentRow.ivEntryIcon.setImageResource(R.drawable.ic_folder)
             ImageViewCompat.setImageTintList(
                 parentRow.ivEntryIcon,

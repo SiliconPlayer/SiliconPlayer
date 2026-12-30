@@ -19,14 +19,10 @@
         android:layout_width="38dp"
         android:layout_height="38dp">
 
-        <com.google.android.material.card.MaterialCardView
+        <FrameLayout
             android:id="@+id/iconChipContainer"
             android:layout_width="38dp"
-            android:layout_height="38dp"
-            app:cardBackgroundColor="?attr/colorSurfaceContainerHighest"
-            app:cardCornerRadius="11dp"
-            app:cardElevation="0dp"
-            app:strokeWidth="0dp">
+            android:layout_height="38dp">
 
             <ImageView
                 android:id="@+id/ivEntryIcon"
@@ -36,18 +32,14 @@
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_folder"
                 app:tint="?attr/colorOnSurfaceVariant" />
-        </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
 
-        <com.google.android.material.card.MaterialCardView
+        <FrameLayout
             android:id="@+id/ivEntryPlayingBadge"
             android:layout_width="18dp"
             android:layout_height="18dp"
             android:layout_gravity="bottom|end"
-            android:visibility="gone"
-            app:cardBackgroundColor="?attr/colorPrimary"
-            app:cardCornerRadius="9dp"
-            app:cardElevation="0dp"
-            app:strokeWidth="0dp">
+            android:visibility="gone">
 
             <ImageView
                 android:layout_width="11dp"
@@ -56,7 +48,7 @@
                 android:contentDescription="Currently playing"
                 android:src="@drawable/ic_play_arrow"
                 app:tint="?attr/colorOnPrimary" />
-        </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
     </FrameLayout>
 
     <LinearLayout
@@ -75,30 +67,13 @@
             android:textAppearance="?attr/textAppearanceBodyLarge"
             android:textColor="?attr/colorOnSurface" />
 
-        <LinearLayout
-            android:id="@+id/entryLoadingRow"
+        <ViewStub
+            android:id="@+id/entryLoadingRowStub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <com.google.android.material.progressindicator.CircularProgressIndicator
-                android:layout_width="12dp"
-                android:layout_height="12dp"
-                android:indeterminate="true"
-                app:indicatorSize="12dp"
-                app:trackThickness="1.8dp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="Loading information..."
-                android:textAppearance="?attr/textAppearanceBodySmall"
-                android:textColor="?attr/colorPrimary" />
-        </LinearLayout>
+            android:inflatedId="@+id/entryLoadingRow"
+            android:layout="@layout/item_browser_loading_row" />
 
         <LinearLayout
             android:id="@+id/entrySubtitleRow"

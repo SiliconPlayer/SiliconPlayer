@@ -215,6 +215,10 @@ class BrowserEntryAdapter(
         private var lastBgState: Int = -1
         private var lastNetworkStyleApplied: Boolean? = null
         private var cachedColorsCtx: android.content.Context? = null
+        private var inflatedLoadingRow: View? = null
+        private var chipDrawable: GradientDrawable? = null
+        private var lastChipColor: Int = Int.MIN_VALUE
+        private var lastChipRadius: Float = -1f
         private var colorPrimary = 0
         private var colorOnSurface = 0
         private var colorPrimaryContainer = 0
@@ -240,6 +244,12 @@ class BrowserEntryAdapter(
             )
             colorRipple = ColorUtils.setAlphaComponent(colorOnSurface, (255 * 0.12f).toInt())
             colorSelectedFill = ColorUtils.setAlphaComponent(colorPrimaryContainer, (255 * 0.6f).toInt())
+            val badgeRadius = 9f * ctx.resources.displayMetrics.density
+            binding.ivEntryPlayingBadge.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = badgeRadius
+                setColor(colorPrimary)
+            }
         }
 
         fun bind(item: BrowserEntryUiItem, position: Int) {
@@ -287,7 +297,14 @@ class BrowserEntryAdapter(
                 SiliconTypeface.applyWeight(binding.tvEntryTitle, if (item.isPlaying) 700 else 400)
             }
             binding.tvEntryTitle.setTextColor(if (item.isPlaying) colorPrimary else colorOnSurface)
-            binding.entryLoadingRow.isVisible = item.isLoadingMetadata
+            if (item.isLoadingMetadata) {
+                val loading = inflatedLoadingRow ?: binding.entryLoadingRowStub.inflate().also {
+                    inflatedLoadingRow = it
+                }
+                loading.isVisible = true
+            } else {
+                inflatedLoadingRow?.isVisible = false
+            }
             val effectiveSubtitle = item.styledSubtitle ?: item.subtitle
             binding.tvEntrySubtitle.text = effectiveSubtitle
             val showSubtitle = effectiveSubtitle.isNotBlank()
@@ -316,8 +333,25 @@ class BrowserEntryAdapter(
                 showChip -> colorOnSecondaryContainer
                 else -> colorPrimary
             }
-            binding.iconChipContainer.radius = (if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) 14f else 11f) * density
-            binding.iconChipContainer.setCardBackgroundColor(chipBgColor)
+            val chipRadius = (if (item.kind == BrowserEntryKind.PARENT_DIRECTORY) 14f else 11f) * density
+            if (chipDrawable == null) {
+                chipDrawable = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = chipRadius
+                    setColor(chipBgColor)
+                }.also { binding.iconChipContainer.background = it }
+                lastChipColor = chipBgColor
+                lastChipRadius = chipRadius
+            } else {
+                if (lastChipColor != chipBgColor) {
+                    lastChipColor = chipBgColor
+                    chipDrawable!!.setColor(chipBgColor)
+                }
+                if (lastChipRadius != chipRadius) {
+                    lastChipRadius = chipRadius
+                    chipDrawable!!.cornerRadius = chipRadius
+                }
+            }
             ImageViewCompat.setImageTintList(
                 binding.ivEntryIcon,
                 ColorStateList.valueOf(iconTintColor)
