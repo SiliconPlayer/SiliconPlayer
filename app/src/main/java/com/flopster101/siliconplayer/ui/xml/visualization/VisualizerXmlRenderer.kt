@@ -99,7 +99,6 @@ internal class VisualizerXmlRenderer(
     private var cachedArtworkBitmap: Bitmap? = null
     private var cachedArtworkAccent: Int? = null
     private var cachedArtworkVizColor: Int? = null
-    private var scopeActiveReported = false
 
     private val nameLoadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var nameLoadJob: Job? = null
@@ -355,18 +354,11 @@ internal class VisualizerXmlRenderer(
         } else if (lastFrame != frame) {
             host?.updateFrame(frame, cornerRadiusPx)
         }
-        syncChannelScopeActiveFlag(resolvedMode == VisualizationMode.ChannelScope)
         syncBarsFrequencyGuideOverlay(resolvedMode, snapshot, input.sampleRateHz)
         syncDebugOverlay()
         lastFrame = frame
         lastSnapshot = snapshot
         lastInput = input
-    }
-
-    private fun syncChannelScopeActiveFlag(active: Boolean) {
-        if (scopeActiveReported == active) return
-        scopeActiveReported = active
-        runCatching { NativeBridge.setChannelScopeVisualizerActive(active) }
     }
 
     private fun applyCachedNameMapsToFrame() {
@@ -484,7 +476,6 @@ internal class VisualizerXmlRenderer(
     }
 
     private fun teardown(clearNames: Boolean = true) {
-        syncChannelScopeActiveFlag(false)
         stopScopeCadencePolling()
         mainHandler.removeCallbacks(refreshDebugTextRunnable)
         mainHandler.removeCallbacks(starfieldPauseDelayRunnable)

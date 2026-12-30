@@ -106,6 +106,7 @@ import com.flopster101.siliconplayer.endAction
 import com.flopster101.siliconplayer.canSeekPlayback
 import com.flopster101.siliconplayer.hasReliableDuration
 import com.flopster101.siliconplayer.supportsLiveRepeatMode
+import com.flopster101.siliconplayer.supportsChannelScopeVisualization
 import com.flopster101.siliconplayer.PLAYBACK_CAP_SEEK
 import com.flopster101.siliconplayer.PLAYBACK_CAP_RELIABLE_DURATION
 import com.flopster101.siliconplayer.PLAYBACK_CAP_LIVE_REPEAT_MODE
@@ -451,6 +452,7 @@ class MainXmlShellHost(
     private var fullscreenVisualizerRenderer: VisualizerXmlRenderer? = null
     private var isVisualizationFullscreen: Boolean = false
     private var visualizerHostPaused: Boolean = false
+    private var channelScopeCore: String? = null
     private var preferredRepeatMode: RepeatMode = RepeatMode.None
     private var activeRepeatMode: RepeatMode = RepeatMode.None
     private var persistRepeatMode: Boolean = true
@@ -680,6 +682,7 @@ class MainXmlShellHost(
 
     fun onPause() {
         visualizerHostPaused = true
+        updateChannelScopeCapture(null)
         visualizerRenderer?.setLifecyclePaused(true)
         fullscreenVisualizerRenderer?.setLifecyclePaused(true)
         if (hasTrackLoaded) {
@@ -932,6 +935,25 @@ class MainXmlShellHost(
         ).takeIf { it != VisualizationMode.Off } ?: VisualizationMode.Bars
     }
 
+    private fun updateChannelScopeCapture(decoderName: String?) {
+        val coreName = pluginNameForCoreName(decoderName)
+        if (coreName == channelScopeCore) return
+        channelScopeCore = coreName
+        channelScopeExecutor.execute {
+            val next = coreName?.takeIf(::supportsChannelScopeVisualization)
+            val previous = appliedChannelScopeCore
+            if (next == previous) return@execute
+            if (previous != null) {
+                NativeBridge.setCoreOption(previous, CHANNEL_SCOPE_ACTIVE_OPTION, "false")
+            }
+            if (next != null) {
+                NativeBridge.setCoreOption(next, CHANNEL_SCOPE_ACTIVE_OPTION, "true")
+            }
+            NativeBridge.setChannelScopeVisualizerActive(next != null)
+            appliedChannelScopeCore = next
+        }
+    }
+
     private fun updateVisualizer(
         isPlaying: Boolean,
         placeholderIconRes: Int,
@@ -939,7 +961,10 @@ class MainXmlShellHost(
     ) {
         val mode = currentVisualizationMode()
         val fallback = currentVisualizationFallbackMode()
-        val active = mode != VisualizationMode.Off && hasTrackLoaded && file != null
+        val surfaceVisible = isPlayerExpanded || isVisualizationFullscreen
+        val active = surfaceVisible && mode != VisualizationMode.Off && hasTrackLoaded && file != null
+        val scopeVisible = active && !visualizerHostPaused && mode == VisualizationMode.ChannelScope
+        updateChannelScopeCapture(activeTrackDecoder.takeIf { scopeVisible })
         val prefs = audioPrefs()
         binding.mainShellRoot.keepScreenOn = isPlayerExpanded && (
             prefs.getBoolean(AppPreferenceKeys.KEEP_SCREEN_ON, AppDefaults.Player.keepScreenOn) ||
@@ -974,8 +999,8 @@ class MainXmlShellHost(
             fullscreenVisualizerRenderer?.update(input)
         } else {
             visualizerActiveFlag = active
-            visualizerRenderer?.update(input)
             fullscreenVisualizerRenderer?.update(offInput)
+            visualizerRenderer?.update(input)
         }
     }
 
@@ -1100,6 +1125,7 @@ class MainXmlShellHost(
         trackLoadJob?.cancel()
         togglePlayPauseJob?.cancel()
         mainHandler.removeCallbacks(playbackTicker)
+        updateChannelScopeCapture(null)
         visualizerRenderer?.release()
         visualizerRenderer = null
         if (::playerController.isInitialized) playerController.release()
@@ -1227,6 +1253,7 @@ class MainXmlShellHost(
         isPlayerExpanded = expanded
         if (!expanded) {
             miniExpandPreviewActive = false
+            updateChannelScopeCapture(null)
         }
         if (expanded) {
             if (hasTrackLoaded) syncLivePlaybackUi() else pushPlaybackUiState(false)
@@ -3086,6 +3113,7 @@ class MainXmlShellHost(
     }
 
     private fun clearTrackState() {
+        updateChannelScopeCapture(null)
         activeTrackPath = null
         activeTrackTitle = ""
         activeTrackArtist = ""
@@ -5057,6 +5085,9 @@ class MainXmlShellHost(
     }
 
     companion object {
+        private const val CHANNEL_SCOPE_ACTIVE_OPTION = "visualization.channel_scope_active"
+        private val channelScopeExecutor = Executors.newSingleThreadExecutor()
+        private var appliedChannelScopeCore: String? = null
         private const val STATE_ACTIVE_VIEW = "xml_shell_active_view"
         private const val STATE_PLAYER_EXPANDED = "xml_shell_player_expanded"
         private const val TAG_LIBRARY = "xml_shell_library"
