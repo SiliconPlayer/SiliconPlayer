@@ -149,19 +149,30 @@ class AndroidMp4MetadataTest {
     }
 
     @Test
-    fun rejectsMissingOrNonFinalMoovWithoutChangingFile() {
-        val originals = listOf(
-            atom("ftyp", ByteArray(4)),
-            atom("moov", atom("mvhd", ByteArray(4))) + atom("free", ByteArray(0))
-        )
+    fun rejectsMissingMoovWithoutChangingFile() {
+        val original = atom("ftyp", ByteArray(4))
+        val file = mp4File("missing-moov.m4a", original)
 
-        originals.forEachIndexed { index, original ->
-            val file = mp4File("layout-$index.m4a", original)
-            assertThrows(IllegalArgumentException::class.java) {
-                writeAndroidMp4Metadata(file, AudioExportMetadata(title = "Song"))
-            }
-            assertArrayEquals(original, file.readBytes())
+        assertThrows(IllegalArgumentException::class.java) {
+            writeAndroidMp4Metadata(file, AudioExportMetadata(title = "Song"))
         }
+
+        assertArrayEquals(original, file.readBytes())
+    }
+
+    @Test
+    fun preservesAtomsAfterMoov() {
+        val prefix = atom("ftyp", ByteArray(4)) + atom("mdat", byteArrayOf(5, 6, 7))
+        val originalMoov = atom("moov", atom("mvhd", ByteArray(4)))
+        val trailing = atom("free", byteArrayOf(11, 12)) + atom("wide", ByteArray(0))
+        val file = mp4File("trailing-atoms.m4a", prefix + originalMoov + trailing)
+
+        writeAndroidMp4Metadata(file, AudioExportMetadata(title = "Song"))
+
+        val bytes = file.readBytes()
+        assertArrayEquals(prefix, bytes.copyOfRange(0, prefix.size))
+        assertArrayEquals(trailing, bytes.copyOfRange(bytes.size - trailing.size, bytes.size))
+        assertContains(bytes, "Song".toByteArray())
     }
 
     @Test

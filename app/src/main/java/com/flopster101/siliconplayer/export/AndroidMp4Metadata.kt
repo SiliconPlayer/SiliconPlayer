@@ -54,6 +54,19 @@ internal fun writeAndroidMp4Metadata(file: File, metadata: AudioExportMetadata) 
                     moov.bytes.size - moov.headerSize
                 )
                 output.write(udta)
+                var skip = moov.bytes.size.toLong()
+                while (skip > 0L) {
+                    val count = input.read(buffer, 0, minOf(skip, buffer.size.toLong()).toInt())
+                    if (count < 0) throw IOException("MP4 file changed while writing metadata.")
+                    skip -= count
+                }
+                var trailing = file.length() - (moov.offset + moov.bytes.size)
+                while (trailing > 0L) {
+                    val count = input.read(buffer, 0, minOf(trailing, buffer.size.toLong()).toInt())
+                    if (count < 0) throw IOException("MP4 file changed while writing metadata.")
+                    output.write(buffer, 0, count)
+                    trailing -= count
+                }
             }
         }
         replaceMp4File(temporary, file)
@@ -89,7 +102,6 @@ private fun readFinalMoovAtom(input: RandomAccessFile): FinalMoovAtom {
         require(atomSize >= headerSize && atomSize <= remaining) { "Invalid MP4 atom size." }
         if (type == MOOV_TYPE) {
             require(moov == null) { "MP4 file contains multiple moov atoms." }
-            require(atomSize == remaining) { "The MP4 moov atom must be the final atom." }
             require(atomSize <= Int.MAX_VALUE) { "The MP4 moov atom is too large." }
             val bytes = ByteArray(atomSize.toInt())
             input.seek(offset)
