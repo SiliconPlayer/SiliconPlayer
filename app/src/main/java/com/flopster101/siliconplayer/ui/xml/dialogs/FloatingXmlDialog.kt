@@ -26,6 +26,8 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.graphics.ColorUtils
 import androidx.core.widget.TextViewCompat
 import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.RemoteLoadPhase
+import com.flopster101.siliconplayer.RemoteLoadUiState
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
 import com.google.android.material.button.MaterialButton
@@ -1552,6 +1554,23 @@ internal class FloatingDownloadProgressHandle(
     }
 }
 
+private fun centeredProgressText(
+    context: Context,
+    palette: XmlDialogPalette,
+    appearance: Int,
+    color: Int,
+    bottomDp: Int = 10,
+    gravity: Int = Gravity.CENTER_HORIZONTAL
+): TextView = TextView(context).apply {
+    TextViewCompat.setTextAppearance(this, appearance)
+    setTextColor(color)
+    this.gravity = gravity
+    layoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { if (bottomDp > 0) bottomMargin = palette.dp(bottomDp) }
+}
+
 internal fun showFloatingDownloadProgressDialog(
     context: Context,
     title: String,
@@ -1573,16 +1592,12 @@ internal fun showFloatingDownloadProgressDialog(
     )
     handle.dialog.setCancelable(false)
     handle.dialog.setCanceledOnTouchOutside(false)
-    fun centeredText(appearance: Int, color: Int, bottomDp: Int = 10): TextView = TextView(context).apply {
-        TextViewCompat.setTextAppearance(this, appearance)
-        setTextColor(color)
-        gravity = Gravity.CENTER_HORIZONTAL
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { if (bottomDp > 0) bottomMargin = palette.dp(bottomDp) }
-    }
-    val statusView = centeredText(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge, palette.onSurface).apply {
+    val statusView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyLarge,
+        palette.onSurface
+    ).apply {
         text = "Connecting…"
     }
     val progressBar = com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
@@ -1593,13 +1608,29 @@ internal fun showFloatingDownloadProgressDialog(
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = palette.dp(10) }
     }
-    val sizeView = centeredText(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium, palette.onSurfaceVariant).apply {
+    val sizeView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        palette.onSurfaceVariant
+    ).apply {
         text = "0 B"
     }
-    val percentView = centeredText(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium, palette.onSurfaceVariant).apply {
+    val percentView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        palette.onSurfaceVariant
+    ).apply {
         visibility = View.GONE
     }
-    val speedView = centeredText(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium, palette.onSurfaceVariant, bottomDp = 0).apply {
+    val speedView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        palette.onSurfaceVariant,
+        bottomDp = 0
+    ).apply {
         visibility = View.GONE
     }
     handle.bodyContainer.addView(statusView)
@@ -1609,4 +1640,174 @@ internal fun showFloatingDownloadProgressDialog(
     handle.bodyContainer.addView(speedView)
     handle.dialog.showAdaptiveFloating()
     return FloatingDownloadProgressHandle(handle.dialog, statusView, progressBar, sizeView, percentView, speedView)
+}
+
+internal class FloatingRemoteDownloadProgressHandle(
+    val dialog: AlertDialog,
+    private val indexView: TextView,
+    private val fileNameView: TextView,
+    private val phaseView: TextView,
+    private val progressBar: com.google.android.material.progressindicator.LinearProgressIndicator,
+    private val sizeView: TextView,
+    private val percentView: TextView,
+    private val speedView: TextView,
+    private val bottomSpacingPx: Int
+) {
+    fun update(
+        currentIndex: Int,
+        totalCount: Int,
+        currentFileName: String,
+        loadState: RemoteLoadUiState?,
+        formatSize: (Long) -> String,
+        decodeName: (String?) -> String?
+    ) {
+        indexView.text = "File $currentIndex of $totalCount"
+        fileNameView.text = decodeName(currentFileName) ?: currentFileName
+        phaseView.text = when (loadState?.phase) {
+            RemoteLoadPhase.Connecting -> "Connecting..."
+            RemoteLoadPhase.Downloading -> "Downloading..."
+            RemoteLoadPhase.Opening -> "Preparing..."
+            null -> "Preparing..."
+        }
+        if (loadState == null || loadState.indeterminate) {
+            progressBar.isIndeterminate = true
+        } else {
+            progressBar.isIndeterminate = false
+            val fraction = ((loadState.percent ?: 0).coerceIn(0, 100)) / 100f
+            progressBar.setProgress((fraction * 1000f).roundToInt(), false)
+        }
+        if (loadState != null) {
+            val downloadedLabel = formatSize(loadState.downloadedBytes)
+            sizeView.visibility = View.VISIBLE
+            sizeView.text = loadState.totalBytes
+                ?.takeIf { it > 0L }
+                ?.let { total -> "$downloadedLabel / ${formatSize(total)}" }
+                ?: downloadedLabel
+            val percent = loadState.percent
+            if (percent != null) {
+                percentView.visibility = View.VISIBLE
+                percentView.text = "$percent%"
+            } else {
+                percentView.visibility = View.GONE
+            }
+            val speed = loadState.bytesPerSecond?.takeIf { it > 0L }
+            if (speed != null) {
+                speedView.visibility = View.VISIBLE
+                speedView.text = "${formatSize(speed)}/s"
+            } else {
+                speedView.visibility = View.GONE
+            }
+            (progressBar.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.bottomMargin != bottomSpacingPx) {
+                    lp.bottomMargin = bottomSpacingPx
+                    progressBar.layoutParams = lp
+                }
+            }
+        } else {
+            sizeView.visibility = View.GONE
+            percentView.visibility = View.GONE
+            speedView.visibility = View.GONE
+            (progressBar.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.bottomMargin != 0) {
+                    lp.bottomMargin = 0
+                    progressBar.layoutParams = lp
+                }
+            }
+        }
+    }
+}
+
+internal fun showFloatingRemoteDownloadProgressDialog(
+    context: Context,
+    onCancel: () -> Unit
+): FloatingRemoteDownloadProgressHandle {
+    val palette = XmlDialogPalette(context)
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = "Downloading files",
+        confirmText = "Cancel",
+        confirmAsTextButton = true,
+        dismissText = null,
+        bodyMaxHeightDp = 360f,
+        onConfirmClick = { dialog ->
+            onCancel()
+            dialog.dismiss()
+        }
+    )
+    handle.dialog.setCancelable(false)
+    handle.dialog.setCanceledOnTouchOutside(false)
+    val indexView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        palette.onSurface,
+        gravity = Gravity.START
+    )
+    val fileNameView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
+        palette.onSurfaceVariant,
+        gravity = Gravity.START
+    ).apply {
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+    }
+    val phaseView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        palette.onSurface,
+        gravity = Gravity.START
+    )
+    val progressBar = com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+        max = 1000
+        isIndeterminate = true
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = palette.dp(10) }
+    }
+    val sizeView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        palette.onSurface,
+        gravity = Gravity.START
+    ).apply { visibility = View.GONE }
+    val percentView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        palette.onSurface,
+        gravity = Gravity.START
+    ).apply { visibility = View.GONE }
+    val speedView = centeredProgressText(
+        context,
+        palette,
+        com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        palette.onSurface,
+        bottomDp = 0,
+        gravity = Gravity.START
+    ).apply { visibility = View.GONE }
+    handle.bodyContainer.addView(indexView)
+    handle.bodyContainer.addView(fileNameView)
+    handle.bodyContainer.addView(phaseView)
+    handle.bodyContainer.addView(progressBar)
+    handle.bodyContainer.addView(sizeView)
+    handle.bodyContainer.addView(percentView)
+    handle.bodyContainer.addView(speedView)
+    handle.dialog.showAdaptiveFloating()
+    return FloatingRemoteDownloadProgressHandle(
+        dialog = handle.dialog,
+        indexView = indexView,
+        fileNameView = fileNameView,
+        phaseView = phaseView,
+        progressBar = progressBar,
+        sizeView = sizeView,
+        percentView = percentView,
+        speedView = speedView,
+        bottomSpacingPx = palette.dp(10)
+    )
 }

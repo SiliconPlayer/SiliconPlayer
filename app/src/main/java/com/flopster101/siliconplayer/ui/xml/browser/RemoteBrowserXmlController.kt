@@ -19,7 +19,8 @@ import com.flopster101.siliconplayer.HttpSourceSpec
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.NetworkCredentialStore
 import com.flopster101.siliconplayer.R
-import com.flopster101.siliconplayer.RemoteLoadPhase
+import com.flopster101.siliconplayer.RemoteDownloadResult
+import com.flopster101.siliconplayer.RemoteLoadUiState
 import com.flopster101.siliconplayer.RemotePlayableSourceIdsHolder
 import com.flopster101.siliconplayer.SmbAuthenticationFailureReason
 import com.flopster101.siliconplayer.SmbBrowserEntry
@@ -37,6 +38,7 @@ import com.flopster101.siliconplayer.decodePercentEncodedForDisplay
 import com.flopster101.siliconplayer.downloadRemoteUrlToCache
 import com.flopster101.siliconplayer.downloadSmbSourceToCache
 import com.flopster101.siliconplayer.fileMatchesSupportedExtensions
+import com.flopster101.siliconplayer.formatByteCount
 import com.flopster101.siliconplayer.httpAuthenticationFailureMessage
 import com.flopster101.siliconplayer.isSupportedPlaylistFileName
 import com.flopster101.siliconplayer.joinSmbRelativePath
@@ -67,7 +69,9 @@ import com.flopster101.siliconplayer.ui.screens.matchesBrowserSearchQuery
 import com.flopster101.siliconplayer.ui.screens.readTextPreviewContent
 import com.flopster101.siliconplayer.ui.screens.shouldShowRemoteBrowserEntry
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
+import com.flopster101.siliconplayer.ui.xml.dialogs.FloatingRemoteDownloadProgressHandle
 import com.flopster101.siliconplayer.ui.xml.dialogs.TrackInfoXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingRemoteDownloadProgressDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.util.Locale
@@ -106,6 +110,7 @@ internal class RemoteBrowserXmlController(
 
     private var activeJob: Job? = null
     private var downloadJob: Job? = null
+    private var remoteDownloadProgressHandle: FloatingRemoteDownloadProgressHandle? = null
     private var loadSequence = 0
     private var searchQuery = ""
     private var sourceNodeId: Long? = null
@@ -985,10 +990,10 @@ internal class RemoteBrowserXmlController(
                     loadCurrent(forceReload = false, transition = BrowserTransitionDirection.FORWARD)
                 }
             }
-            isSupportedPlaylistFileName(row.name) -> downloadAndRun(row, "Opening playlist") { file ->
+            isSupportedPlaylistFileName(row.name) -> downloadAndRun(row) { file ->
                 callbacks.onOpenCachedPlaylist(file)
             }
-            browserPreviewKindForName(row.name) == FilePreviewKind.Text -> downloadAndRun(row, "Loading preview") { file ->
+            browserPreviewKindForName(row.name) == FilePreviewKind.Text -> downloadAndRun(row) { file ->
                 val content = withContext(Dispatchers.IO) { readTextPreviewContent(file) }
                 if (content != null) {
                     fragmentProvider()?.openTextPreviewContent(row.name, content)
@@ -996,11 +1001,11 @@ internal class RemoteBrowserXmlController(
                     toast("Unable to preview text file")
                 }
             }
-            browserPreviewKindForName(row.name) == FilePreviewKind.Image -> downloadAndRun(row, "Loading image") { file ->
+            browserPreviewKindForName(row.name) == FilePreviewKind.Image -> downloadAndRun(row) { file ->
                 fragmentProvider()?.openImagePreviewFile(row.name, file)
             }
             browserArchiveCapabilityForName(row.name) == BrowserArchiveCapability.Browsable -> {
-                downloadAndRun(row, "Downloading archive") { file ->
+                downloadAndRun(row, cancelToast = "Archive open cancelled") { file ->
                     callbacks.onOpenCachedArchive(file)
                 }
             }
@@ -1272,37 +1277,68 @@ internal class RemoteBrowserXmlController(
         )
     }
 
+    private fun dismissRemoteDownloadProgress(handle: FloatingRemoteDownloadProgressHandle? = null) {
+        if (handle == null) {
+            remoteDownloadProgressHandle?.dialog?.dismiss()
+            remoteDownloadProgressHandle = null
+            return
+        }
+        if (remoteDownloadProgressHandle === handle) {
+            handle.dialog.dismiss()
+            remoteDownloadProgressHandle = null
+        }
+    }
+
+    private suspend fun downloadRemoteRow(
+        row: RemoteRow,
+        index: Int,
+        total: Int,
+        handle: FloatingRemoteDownloadProgressHandle
+    ): RemoteDownloadResult {
+        fun update(state: RemoteLoadUiState?) {
+            if (remoteDownloadProgressHandle === handle) {
+                handle.update(index, total, row.name, state, ::formatByteCount, ::decodePercentEncodedForDisplay)
+            }
+        }
+        update(null)
+        val onStatus: suspend (RemoteLoadUiState) -> Unit = { state -> update(state) }
+        return when (mode) {
+            Mode.SMB -> {
+                val spec = row.smbEntrySpec
+                if (spec == null) RemoteDownloadResult(file = null, errorMessage = "Unable to download file")
+                else downloadSmbSourceToCache(activity, row.sourceId, spec, onStatus)
+            }
+            Mode.HTTP -> {
+                val entry = row.httpEntry
+                if (entry == null) RemoteDownloadResult(file = null, errorMessage = "Unable to download file")
+                else downloadRemoteUrlToCache(
+                    activity,
+                    row.sourceId,
+                    stripUrlFragment(entry.requestUrl),
+                    onStatus
+                )
+            }
+            Mode.NONE -> RemoteDownloadResult(file = null, errorMessage = "Unable to download file")
+        }
+    }
+
     private fun downloadAndRun(
         row: RemoteRow,
-        title: String,
+        cancelToast: String? = null,
         onReady: suspend (File) -> Unit
     ) {
         downloadJob?.cancel()
+        dismissRemoteDownloadProgress()
         downloadJob = activity.lifecycleScope.launch {
-            val dialog = MaterialAlertDialogBuilder(activity)
-                .setTitle(title)
-                .setMessage("Connecting\u2026")
-                .setCancelable(false)
-                .setNegativeButton("Cancel") { _, _ -> downloadJob?.cancel() }
-                .show()
+            val handle = showFloatingRemoteDownloadProgressDialog(activity) { downloadJob?.cancel() }
+            remoteDownloadProgressHandle = handle
             try {
-                val result = when (mode) {
-                    Mode.SMB -> {
-                        val spec = row.smbEntrySpec ?: return@launch
-                        downloadSmbSourceToCache(activity, row.sourceId, spec) { status ->
-                            dialog.setMessage(formatLoadStatus(status.phase, status.percent))
-                        }
-                    }
-                    Mode.HTTP -> {
-                        val entry = row.httpEntry ?: return@launch
-                        val reqUrl = stripUrlFragment(entry.requestUrl)
-                        downloadRemoteUrlToCache(activity, row.sourceId, reqUrl) { status ->
-                            dialog.setMessage(formatLoadStatus(status.phase, status.percent))
-                        }
-                    }
-                    Mode.NONE -> return@launch
+                val result = downloadRemoteRow(row, 1, 1, handle)
+                dismissRemoteDownloadProgress(handle)
+                if (result.cancelled) {
+                    cancelToast?.let(::toast)
+                    return@launch
                 }
-                dialog.dismiss()
                 val file = result.file
                 if (file != null && file.exists()) {
                     onReady(file)
@@ -1310,11 +1346,14 @@ internal class RemoteBrowserXmlController(
                     toast(result.errorMessage ?: "Download failed")
                 }
             } catch (cancelled: CancellationException) {
-                dialog.dismiss()
+                dismissRemoteDownloadProgress(handle)
+                cancelToast?.let(::toast)
                 throw cancelled
             } catch (_: Exception) {
-                dialog.dismiss()
+                dismissRemoteDownloadProgress(handle)
                 toast("Unable to download file")
+            } finally {
+                dismissRemoteDownloadProgress(handle)
             }
         }
     }
@@ -1322,55 +1361,38 @@ internal class RemoteBrowserXmlController(
     private fun downloadForExport(rows: List<RemoteRow>) {
         if (rows.isEmpty()) return
         downloadJob?.cancel()
+        dismissRemoteDownloadProgress()
         downloadJob = activity.lifecycleScope.launch {
-            val downloaded = mutableListOf<File>()
-            val dialog = MaterialAlertDialogBuilder(activity)
-                .setTitle("Downloading files")
-                .setMessage("Preparing\u2026")
-                .setCancelable(false)
-                .setNegativeButton("Cancel") { _, _ -> downloadJob?.cancel() }
-                .show()
+            val handle = showFloatingRemoteDownloadProgressDialog(activity) { downloadJob?.cancel() }
+            remoteDownloadProgressHandle = handle
             try {
+                val downloaded = mutableListOf<File>()
                 for ((index, row) in rows.withIndex()) {
-                    val prefix = "(${index + 1}/${rows.size}) ${row.name}"
-                    dialog.setMessage(prefix)
-                    val result = when (mode) {
-                        Mode.SMB -> {
-                            val spec = row.smbEntrySpec ?: continue
-                            downloadSmbSourceToCache(activity, row.sourceId, spec) { status ->
-                                dialog.setMessage("$prefix\n${formatLoadStatus(status.phase, status.percent)}")
-                            }
-                        }
-                        Mode.HTTP -> {
-                            val entry = row.httpEntry ?: continue
-                            downloadRemoteUrlToCache(activity, row.sourceId, stripUrlFragment(entry.requestUrl)) { status ->
-                                dialog.setMessage("$prefix\n${formatLoadStatus(status.phase, status.percent)}")
-                            }
-                        }
-                        Mode.NONE -> continue
+                    val result = downloadRemoteRow(row, index + 1, rows.size, handle)
+                    if (result.cancelled) {
+                        dismissRemoteDownloadProgress(handle)
+                        toast("Download cancelled")
+                        return@launch
                     }
                     result.file?.takeIf { it.exists() }?.let(downloaded::add)
                 }
-                dialog.dismiss()
+                dismissRemoteDownloadProgress(handle)
                 if (downloaded.isEmpty()) {
                     toast("Unable to download selected file(s)")
                 } else {
                     fragmentProvider()?.launchExportFiles(downloaded)
                 }
             } catch (cancelled: CancellationException) {
-                dialog.dismiss()
+                dismissRemoteDownloadProgress(handle)
+                toast("Download cancelled")
                 throw cancelled
             } catch (_: Exception) {
-                dialog.dismiss()
+                dismissRemoteDownloadProgress(handle)
                 toast("Download failed")
+            } finally {
+                dismissRemoteDownloadProgress(handle)
             }
         }
-    }
-
-    private fun formatLoadStatus(phase: RemoteLoadPhase, percent: Int?): String = when (phase) {
-        RemoteLoadPhase.Connecting -> "Connecting\u2026"
-        RemoteLoadPhase.Downloading -> percent?.let { "Downloading\u2026 $it%" } ?: "Downloading\u2026"
-        RemoteLoadPhase.Opening -> "Opening\u2026"
     }
 
     private fun canNavigateUpHttp(currentPath: String, rootPath: String): Boolean {
@@ -1393,6 +1415,7 @@ internal class RemoteBrowserXmlController(
         lastLoadFailed = false
         downloadJob?.cancel()
         downloadJob = null
+        dismissRemoteDownloadProgress()
         authDialog?.dismiss()
         authDialog = null
         loadSequence += 1
