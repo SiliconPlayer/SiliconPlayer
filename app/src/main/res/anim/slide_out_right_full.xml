@@ -4,6 +4,6 @@
     <translate
         android:duration="300"
         android:fromXDelta="0%p"
-        android:toXDelta="25%p"
+        android:toXDelta="100%p"
         android:interpolator="@android:interpolator/fast_out_slow_in" />
 </set>

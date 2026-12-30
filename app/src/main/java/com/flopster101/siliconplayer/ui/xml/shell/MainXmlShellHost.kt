@@ -32,6 +32,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import com.flopster101.siliconplayer.mainViewOrder
 import com.flopster101.siliconplayer.samePath
 import com.flopster101.siliconplayer.CorePlaybackSession
 import com.flopster101.siliconplayer.PlaylistMetadataRefresher
@@ -381,6 +383,11 @@ class MainXmlShellHost(
 
                 override fun onOpenCachedPlaylist(playlistFile: File) {
                     openLocalPlaylistFile(playlistFile)
+                }
+
+                override fun onExitRemoteBrowser() {
+                    remoteBrowserController.clearMode()
+                    selectDestination(browserReturnView)
                 }
 
                 override fun currentActiveSourceId(): String? = activeTrackSourceId
@@ -1235,15 +1242,23 @@ class MainXmlShellHost(
         if (expanded) {
             container.isVisible = true
             container.translationY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
-            container.animate().translationY(0f).setDuration(240L).start()
+            container.animate()
+                .translationY(0f)
+                .setDuration(240L)
+                .setInterpolator(FastOutSlowInInterpolator())
+                .start()
             setMiniOverlayVisible(false, animated = false)
         } else {
             val targetY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
-            container.animate().translationY(targetY).setDuration(200L).withEndAction {
-                container.isVisible = false
-                container.translationY = 0f
-                setMiniOverlayVisible(isPlayerSurfaceVisible, animated = true)
-            }.start()
+            container.animate()
+                .translationY(targetY)
+                .setDuration(200L)
+                .setInterpolator(FastOutSlowInInterpolator())
+                .withEndAction {
+                    container.isVisible = false
+                    container.translationY = 0f
+                    setMiniOverlayVisible(isPlayerSurfaceVisible, animated = true)
+                }.start()
         }
     }
 
@@ -1267,19 +1282,24 @@ class MainXmlShellHost(
 
         val fm = activity.supportFragmentManager
         val tx = fm.beginTransaction()
-        if (animated && previousView != view) {
-            val isBack = view == MainView.Home ||
-                (previousView == MainView.Settings && view == previousNonSettingsView)
+        val isBack = mainViewOrder(view) < mainViewOrder(previousView)
+        val shouldAnimate = animated && previousView != view
+        if (shouldAnimate) {
             if (isBack) {
                 tx.setCustomAnimations(
                     R.anim.slide_in_left_quarter,
-                    R.anim.slide_out_right_quarter
+                    R.anim.slide_out_right_full
                 )
             } else {
                 tx.setCustomAnimations(
                     R.anim.slide_in_right_full,
                     R.anim.slide_out_left_quarter
                 )
+            }
+            val frontTag = tagFor(if (isBack) previousView else view)
+            MainView.entries.forEach { dest ->
+                fm.findFragmentByTag(tagFor(dest))?.view?.translationZ =
+                    if (tagFor(dest) == frontTag) 1f else 0f
             }
         }
         MainView.entries.forEach { dest ->
@@ -1302,10 +1322,7 @@ class MainXmlShellHost(
                 MainView.Home -> refreshHomeFragment()
                 MainView.Browser -> {
                     if (remoteBrowserController.isActive) {
-                        remoteBrowserController.loadCurrent(
-                            forceReload = false,
-                            transition = BrowserTransitionDirection.NONE
-                        )
+                        remoteBrowserController.ensureLoaded()
                     } else {
                         browserFragment()?.setRemoteMode(null)
                         if (currentBrowserListingDir != currentBrowserDir.absolutePath) {

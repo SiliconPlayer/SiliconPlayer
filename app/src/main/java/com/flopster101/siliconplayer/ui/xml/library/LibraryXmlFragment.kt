@@ -92,7 +92,9 @@ import androidx.core.content.FileProvider
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
+import androidx.interpolator.view.animation.FastOutLinearInInterpolator
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -244,6 +246,8 @@ internal class LibraryXmlFragment : Fragment() {
     )
     private var extensionArtworkHints: Map<String, DecoderArtworkHint> = emptyMap()
     private val interpolator = FastOutSlowInInterpolator()
+    private val enterFadeInterpolator = LinearOutSlowInInterpolator()
+    private val exitFadeInterpolator = FastOutLinearInInterpolator()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -690,12 +694,19 @@ internal class LibraryXmlFragment : Fragment() {
         detailView.animate().cancel()
         detailView.translationX = w
         detailView.alpha = 0f
-        detailView.animate()
-            .translationX(0f)
-            .alpha(1f)
-            .setDuration(280L)
-            .setInterpolator(interpolator)
-            .start()
+        val set = android.animation.AnimatorSet()
+        set.playTogether(
+            ObjectAnimator.ofFloat(detailView, View.TRANSLATION_X, w, 0f).apply {
+                duration = 280L
+                interpolator = this@LibraryXmlFragment.interpolator
+            },
+            ObjectAnimator.ofFloat(detailView, View.ALPHA, 0f, 1f).apply {
+                duration = 210L
+                startDelay = 40L
+                interpolator = enterFadeInterpolator
+            }
+        )
+        set.start()
     }
 
     private fun fadeDetailInPlace(next: DetailScreen) {
@@ -711,6 +722,7 @@ internal class LibraryXmlFragment : Fragment() {
         detailView.animate()
             .alpha(1f)
             .setDuration(210L)
+            .setInterpolator(enterFadeInterpolator)
             .start()
     }
 
@@ -726,24 +738,44 @@ internal class LibraryXmlFragment : Fragment() {
         val w = detailView.width.takeIf { it > 0 }?.toFloat()
             ?: resources.displayMetrics.widthPixels.toFloat()
         detailView.animate().cancel()
-        detailView.animate()
-            .translationX(w)
-            .alpha(0f)
-            .setDuration(260L)
-            .setInterpolator(interpolator)
-            .withEndAction {
-                if (_binding == null) return@withEndAction
+        detailView.translationZ = 1f
+        pager?.let { p ->
+            p.animate().cancel()
+            p.isVisible = true
+            p.alpha = 0f
+        }
+        val set = android.animation.AnimatorSet()
+        val anims = mutableListOf<android.animation.Animator>(
+            ObjectAnimator.ofFloat(detailView, View.TRANSLATION_X, detailView.translationX, w).apply {
+                duration = 280L
+                interpolator = this@LibraryXmlFragment.interpolator
+            },
+            ObjectAnimator.ofFloat(detailView, View.ALPHA, detailView.alpha, 0f).apply {
+                duration = 110L
+                interpolator = exitFadeInterpolator
+            }
+        )
+        if (pager != null) {
+            anims += ObjectAnimator.ofFloat(pager, View.ALPHA, 0f, 1f).apply {
+                duration = 210L
+                startDelay = 40L
+                interpolator = enterFadeInterpolator
+            }
+        }
+        set.playTogether(anims)
+        set.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (_binding == null) return
+                detailView.translationZ = 0f
                 detailView.translationX = 0f
                 detailView.alpha = 1f
+                pager?.alpha = 1f
                 activeDetail = null
                 detailTracks = emptyList()
                 rebuildUi()
-                pager?.let { p ->
-                    p.alpha = 0f
-                    p.animate().alpha(1f).setDuration(210L).start()
-                }
             }
-            .start()
+        })
+        set.start()
     }
 
     fun onLibraryOpened() {
