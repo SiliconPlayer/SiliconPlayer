@@ -323,6 +323,10 @@ class MainXmlShellHost(
     private var previousNonSettingsView: MainView = MainView.Home
     private var isPlayerExpanded: Boolean = false
     private var lastBottomInsetPx: Int = 0
+    private val prewarmQueue = ArrayDeque<MainView>()
+    private var prewarmScheduled: Boolean = false
+    private var prewarmIdleHandler: android.os.MessageQueue.IdleHandler? = null
+    private val prewarmRunnable = Runnable { prewarmNextFragmentWhenIdle() }
 
     private var currentBrowserDir: File = Environment.getExternalStorageDirectory()
     private var currentBrowserSearch: String = ""
@@ -677,6 +681,7 @@ class MainXmlShellHost(
         refreshStoragePermissionGate()
         maybeRequestNotificationPermission()
         mainHandler.post(playbackTicker)
+        scheduleFragmentPrewarm()
     }
 
     fun onPause() {
@@ -796,6 +801,7 @@ class MainXmlShellHost(
         if (wasVisible && hasPermission) {
             updateStoragePermissionCardWidth()
             selectDestination(activeView, animated = false)
+            scheduleFragmentPrewarm()
         } else if (!hasPermission) {
             updateStoragePermissionCardWidth()
         }
@@ -1123,6 +1129,7 @@ class MainXmlShellHost(
         remoteOpenJob?.cancel()
         trackLoadJob?.cancel()
         togglePlayPauseJob?.cancel()
+        cancelFragmentPrewarm()
         mainHandler.removeCallbacks(playbackTicker)
         playWithDialog?.dismiss()
         updateChannelScopeCapture(null)
@@ -1153,6 +1160,7 @@ class MainXmlShellHost(
         if (isPlayerExpanded) return
         val container = binding.expandedPlayerOverlayContainer
         if (miniExpandPreviewActive) {
+            binding.mainContentContainer.visibility = android.view.View.VISIBLE
             container.isVisible = true
             val heightPx = binding.mainShellRoot.height.takeIf { it > 0 }?.toFloat()
                 ?: container.height.takeIf { it > 0 }?.toFloat()
@@ -1259,32 +1267,44 @@ class MainXmlShellHost(
             if (hasTrackLoaded) syncLivePlaybackUi() else pushPlaybackUiState(false)
         }
         val container = binding.expandedPlayerOverlayContainer
+        val content = binding.mainContentContainer
         updateKeepScreenOnFlag()
+        container.animate().cancel()
         if (!animated) {
             container.isVisible = expanded
             container.translationY = 0f
+            content.visibility = if (expanded) android.view.View.INVISIBLE else android.view.View.VISIBLE
             setMiniOverlayVisible(!expanded && isPlayerSurfaceVisible, animated = false)
             return
         }
         if (expanded) {
+            content.visibility = android.view.View.VISIBLE
             container.isVisible = true
             container.translationY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
             container.animate()
                 .translationY(0f)
                 .setDuration(240L)
                 .setInterpolator(FastOutSlowInInterpolator())
+                .withEndAction {
+                    if (isPlayerExpanded) {
+                        content.visibility = android.view.View.INVISIBLE
+                    }
+                }
                 .start()
             setMiniOverlayVisible(false, animated = false)
         } else {
             val targetY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
+            content.visibility = android.view.View.VISIBLE
             container.animate()
                 .translationY(targetY)
                 .setDuration(200L)
                 .setInterpolator(FastOutSlowInInterpolator())
                 .withEndAction {
-                    container.isVisible = false
-                    container.translationY = 0f
-                    setMiniOverlayVisible(isPlayerSurfaceVisible, animated = true)
+                    if (!isPlayerExpanded) {
+                        container.isVisible = false
+                        container.translationY = 0f
+                        setMiniOverlayVisible(isPlayerSurfaceVisible, animated = true)
+                    }
                 }.start()
         }
     }
@@ -1370,6 +1390,78 @@ class MainXmlShellHost(
             tx.commitNowAllowingStateLoss()
             postNavigate()
         }
+    }
+
+    private fun scheduleFragmentPrewarm() {
+        if (prewarmScheduled) return
+        if (!runCatching { checkStoragePermission(activity) }.getOrDefault(true)) return
+        val fm = activity.supportFragmentManager
+        prewarmQueue.clear()
+        listOf(MainView.Network, MainView.Browser, MainView.Settings, MainView.Playlists).forEach { dest ->
+            if (dest != activeView && fm.findFragmentByTag(tagFor(dest)) == null) {
+                prewarmQueue.addLast(dest)
+            }
+        }
+        if (prewarmQueue.isEmpty()) return
+        prewarmScheduled = true
+        mainHandler.postDelayed(prewarmRunnable, 450L)
+    }
+
+    private fun prewarmNextFragmentWhenIdle() {
+        if (activity.isFinishing || activity.isDestroyed || prewarmQueue.isEmpty()) {
+            prewarmScheduled = false
+            return
+        }
+        val handler = android.os.MessageQueue.IdleHandler {
+            prewarmIdleHandler = null
+            if (activity.isFinishing || activity.isDestroyed || prewarmQueue.isEmpty()) {
+                prewarmScheduled = false
+                return@IdleHandler false
+            }
+            val fm = activity.supportFragmentManager
+            if (fm.isStateSaved) {
+                prewarmScheduled = false
+                return@IdleHandler false
+            }
+            val dest = prewarmQueue.removeFirst()
+            val tag = tagFor(dest)
+            if (dest != activeView && fm.findFragmentByTag(tag) == null) {
+                val created = createFragmentFor(dest)
+                fm.beginTransaction()
+                    .add(R.id.main_content_container, created, tag)
+                    .hide(created)
+                    .commitNowAllowingStateLoss()
+                updateChildBottomInsetsFor(created)
+            }
+            if (prewarmQueue.isNotEmpty()) {
+                mainHandler.postDelayed(prewarmRunnable, 180L)
+            } else {
+                prewarmScheduled = false
+            }
+            false
+        }
+        prewarmIdleHandler = handler
+        Looper.myQueue().addIdleHandler(handler)
+    }
+
+    private fun updateChildBottomInsetsFor(fragment: Fragment) {
+        val extraBottom = lastAppliedExtraBottomPx
+        if (extraBottom < 0) return
+        when (fragment) {
+            is HomeXmlFragment -> fragment.setBottomContentPaddingPx(extraBottom)
+            is FileBrowserXmlFragment -> fragment.setBottomContentPaddingPx(extraBottom)
+            is SettingsHostXmlFragment -> fragment.applyBottomInset(extraBottom)
+            is NetworkBrowserXmlFragment -> fragment.applyBottomInset(extraBottom)
+            is LibraryXmlFragment -> fragment.applyBottomInset(extraBottom)
+        }
+    }
+
+    private fun cancelFragmentPrewarm() {
+        mainHandler.removeCallbacks(prewarmRunnable)
+        prewarmIdleHandler?.let { Looper.myQueue().removeIdleHandler(it) }
+        prewarmIdleHandler = null
+        prewarmQueue.clear()
+        prewarmScheduled = false
     }
 
     private fun clearFocusAndDismissIme() {
