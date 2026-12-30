@@ -356,15 +356,17 @@ internal class LibraryCollectionAdapter(
 
     private fun bindLibraryArtwork(binding: ViewLibraryArtworkBinding, item: LibraryEntryUiItem) {
         val backdrop = binding.artworkBackdrop
-        val primary = MaterialColors.getColor(backdrop, androidx.appcompat.R.attr.colorPrimary)
-        val surface = MaterialColors.getColor(backdrop, com.google.android.material.R.attr.colorSurfaceContainerHighest)
-        backdrop.doOnLayout { view ->
-            view.background = GradientDrawable(
+        if (backdrop.background == null) {
+            val primary = MaterialColors.getColor(backdrop, androidx.appcompat.R.attr.colorPrimary)
+            val surface = MaterialColors.getColor(backdrop, com.google.android.material.R.attr.colorSurfaceContainerHighest)
+            val size = maxOf(backdrop.width, backdrop.height).takeIf { it > 0 }
+                ?: (64f * backdrop.resources.displayMetrics.density).toInt()
+            backdrop.background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(ColorUtils.compositeColors(ColorUtils.setAlphaComponent(primary, 46), surface), surface)
             ).apply {
                 gradientType = GradientDrawable.RADIAL_GRADIENT
-                gradientRadius = maxOf(view.width, view.height).coerceAtLeast(1) / 2f
+                gradientRadius = size / 2f
             }
         }
         binding.artworkIcon.setImageResource(item.iconRes)

@@ -214,6 +214,13 @@ internal class LibraryXmlFragment : Fragment() {
     private var artistTabCallback: androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback? = null
     private var detailLoadJob: Job? = null
     private var refreshJob: Job? = null
+    private var tabBuildJob: Job? = null
+    private var hasLoadedOnce: Boolean = false
+    private var lastScanUiRebuildMs: Long = 0L
+    private var tabDataRevision: Int = 0
+    private val cachedPrefs by lazy {
+        requireContext().applicationContext.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+    }
     private var coverDialog: AlertDialog? = null
     private var coverDialogBinding: DialogPlaylistCoverBinding? = null
     private var coverDialogPlaylist: StoredPlaylist? = null
@@ -225,7 +232,15 @@ internal class LibraryXmlFragment : Fragment() {
     private data class LoadedLibrary(
         val playlists: PlaylistLibraryState,
         val collections: LibraryCollections,
-        val hints: Map<String, DecoderArtworkHint>
+        val hints: Map<String, DecoderArtworkHint>,
+        val builtTabs: BuiltRootTabs? = null
+    )
+    private data class BuiltRootTabs(
+        val playlistRows: List<LibraryListRow>,
+        val albumRows: List<LibraryListRow>,
+        val artistRows: List<LibraryListRow>,
+        val trackRows: List<LibraryListRow>,
+        val albumsGridMode: Boolean
     )
     private var extensionArtworkHints: Map<String, DecoderArtworkHint> = emptyMap()
     private val interpolator = FastOutSlowInInterpolator()
@@ -242,7 +257,7 @@ internal class LibraryXmlFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         SiliconTypeface.applyToolbarWeights(binding.libraryCollapsingToolbar)
-        val prefs = requireContext().corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = cachedPrefs
         sortMode = PlaylistSortMode.fromStorage(prefs.getString(AppPreferenceKeys.LIBRARY_PLAYLIST_SORT_MODE, null))
         coverMode = readPlaylistCoverGenerationMode(prefs)
 
@@ -518,15 +533,22 @@ internal class LibraryXmlFragment : Fragment() {
             } else false
         }
 
+        var initialScanEmission = true
         viewLifecycleOwner.lifecycleScope.launch {
             LibraryRepository.scanState.collectLatest { state ->
                 if (_binding == null) return@collectLatest
+                val wasInitial = initialScanEmission
+                initialScanEmission = false
                 syncState = state
                 updateScanBanner()
                 if (state.isScanning) {
                     binding.tvScanStatus.text = "Scanning library… · ${state.scannedFiles} files checked · ${state.indexedTracks} tracks indexed"
-                    rebuildUi()
-                } else {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastScanUiRebuildMs >= 500L) {
+                        lastScanUiRebuildMs = now
+                        rebuildUi()
+                    }
+                } else if (!wasInitial) {
                     refreshData()
                 }
             }
@@ -726,29 +748,66 @@ internal class LibraryXmlFragment : Fragment() {
 
     fun onLibraryOpened() {
         val ctx = context ?: return
-        refreshData()
+        if (refreshJob?.isActive != true && hasLoadedOnce) {
+            refreshData()
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             LibraryRepository.maybeStartAutoScan(ctx)
         }
     }
 
     fun refreshData() {
-        val ctx = context ?: return
+        val ctx = context?.applicationContext ?: return
+        val prefs = cachedPrefs
+        val buildRootNow = !isSearchActive && activeDetail == null
+        val qSnap = searchQuery.lowercase(Locale.ROOT)
+        val folderSnap = selectedPlaylistFolderId
+        val gridSnap = albumsGridMode
+        val sortSnap = sortMode
+        val editSnap = playlistsEditMode
+        val dragSnap = draggingPlaylistId
+        val coverSnap = coverMode
+        val cb = callbacks
         refreshJob?.cancel()
         refreshJob = viewLifecycleOwner.lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                val prefs = ctx.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
                 val pState = runCatching { readPlaylistLibraryState(prefs) }.getOrDefault(PlaylistLibraryState())
                 val cols = runCatching { LibraryRepository.collections(ctx) }.getOrDefault(LibraryCollections.Empty)
                 val hints = runCatching { buildDecoderExtensionArtworkHintMap() }.getOrDefault(emptyMap())
-                LoadedLibrary(pState, cols, hints)
+                val built = if (buildRootNow) {
+                    BuiltRootTabs(
+                        playlistRows = buildPlaylistsRootRowsFrom(
+                            pState, qSnap, folderSnap, sortSnap, editSnap, dragSnap, coverSnap, cb
+                        ),
+                        albumRows = buildAlbumRowsFrom(cols.albums, qSnap, gridSnap, hints),
+                        artistRows = buildArtistRowsFrom(cols.artists, qSnap, hints),
+                        trackRows = buildTrackRowsFrom(cols.tracks, qSnap, hints, cb),
+                        albumsGridMode = gridSnap
+                    )
+                } else null
+                LoadedLibrary(pState, cols, hints, built)
             }
             if (!isAdded || _binding == null) return@launch
+            hasLoadedOnce = true
             playlistState = loaded.playlists
             collections = loaded.collections
             allTracks = loaded.collections.tracks
             extensionArtworkHints = loaded.hints
-            rebuildUi()
+            val built = loaded.builtTabs
+            if (built != null && !isSearchActive && activeDetail == null &&
+                qSnap == searchQuery.lowercase(Locale.ROOT) &&
+                folderSnap == selectedPlaylistFolderId &&
+                gridSnap == albumsGridMode
+            ) {
+                applyRootChrome()
+                tabDataRevision += 1
+                pagerAdapter?.updateData(
+                    built.playlistRows, built.albumRows, built.artistRows, built.trackRows,
+                    built.albumsGridMode, bottomInsetPx, syncState, tabDataRevision
+                )
+            } else {
+                rebuildUi()
+            }
             if (pendingPlaylistDetailId != null) openPendingPlaylistDetail()
         }
     }
@@ -957,11 +1016,26 @@ internal class LibraryXmlFragment : Fragment() {
         }
     }
 
+    private fun applyRootChrome() {
+        binding.libraryCollapsingToolbar.title = "Library"
+        binding.btnLibrarySearch.isVisible = true
+        binding.btnLibraryRefresh.isVisible = true
+        binding.btnLibrarySettings.isVisible = true
+        binding.libraryTabs.isVisible = true
+        binding.libraryTabsDivider.isVisible = true
+        binding.libraryViewPager.isVisible = true
+        binding.libraryDetailContainer.isVisible = false
+        binding.rvLibraryDetail.isVisible = true
+        binding.libraryArtistDetailContainer.isVisible = false
+        updateFabVisibility()
+    }
+
     private fun rebuildUi() {
         if (_binding == null) return
         updateScanBanner()
 
         if (isSearchActive) {
+            tabBuildJob?.cancel()
             binding.libraryCollapsingToolbar.title = "Library"
             binding.btnLibrarySearch.isVisible = false
             binding.btnLibraryRefresh.isVisible = true
@@ -984,6 +1058,7 @@ internal class LibraryXmlFragment : Fragment() {
 
         val detail = activeDetail
         if (detail != null) {
+            tabBuildJob?.cancel()
             val isPlaylistSurface = detail is DetailScreen.Favorites || detail is DetailScreen.Playlist
             val isArtist = detail is DetailScreen.Artist
             binding.libraryTabs.isVisible = false
@@ -1006,25 +1081,41 @@ internal class LibraryXmlFragment : Fragment() {
             return
         }
 
-        binding.libraryCollapsingToolbar.title = "Library"
-        binding.btnLibrarySearch.isVisible = true
-        binding.btnLibraryRefresh.isVisible = true
-        binding.btnLibrarySettings.isVisible = true
-        binding.libraryTabs.isVisible = true
-        binding.libraryTabsDivider.isVisible = true
-        binding.libraryViewPager.isVisible = true
-        binding.libraryDetailContainer.isVisible = false
-        binding.rvLibraryDetail.isVisible = true
-        binding.libraryArtistDetailContainer.isVisible = false
-        updateFabVisibility()
-
+        applyRootChrome()
+        val pState = playlistState
+        val cols = collections
+        val tracks = allTracks
+        val hints = extensionArtworkHints
         val q = searchQuery.lowercase(Locale.ROOT)
-        val playlistRows = buildPlaylistsRootRows(q, folderId = selectedPlaylistFolderId)
-        val albumRows = buildAlbumRows(collections.albums, q)
-        val artistRows = buildArtistRows(collections.artists, q)
-        val trackRows = buildTrackRows(allTracks, q)
-
-        pagerAdapter?.updateData(playlistRows, albumRows, artistRows, trackRows, albumsGridMode, bottomInsetPx, syncState)
+        val folderId = selectedPlaylistFolderId
+        val sortSnap = sortMode
+        val editSnap = playlistsEditMode
+        val dragSnap = draggingPlaylistId
+        val coverSnap = coverMode
+        val gridSnap = albumsGridMode
+        val insetSnap = bottomInsetPx
+        val syncSnap = syncState
+        val cb = callbacks
+        tabBuildJob?.cancel()
+        tabBuildJob = viewLifecycleOwner.lifecycleScope.launch {
+            val built = withContext(Dispatchers.Default) {
+                BuiltRootTabs(
+                    playlistRows = buildPlaylistsRootRowsFrom(
+                        pState, q, folderId, sortSnap, editSnap, dragSnap, coverSnap, cb
+                    ),
+                    albumRows = buildAlbumRowsFrom(cols.albums, q, gridSnap, hints),
+                    artistRows = buildArtistRowsFrom(cols.artists, q, hints),
+                    trackRows = buildTrackRowsFrom(tracks, q, hints, cb),
+                    albumsGridMode = gridSnap
+                )
+            }
+            if (!isAdded || _binding == null || isSearchActive || activeDetail != null) return@launch
+            tabDataRevision += 1
+            pagerAdapter?.updateData(
+                built.playlistRows, built.albumRows, built.artistRows, built.trackRows,
+                built.albumsGridMode, insetSnap, syncSnap, tabDataRevision
+            )
+        }
     }
 
     private fun buildSearchResults(query: String): List<LibraryListRow> = buildList {
@@ -1044,17 +1135,27 @@ internal class LibraryXmlFragment : Fragment() {
 
     private fun trackCountLabel(count: Int) = if (count == 0) "No tracks yet" else formatCount(count, "track", "tracks")
 
-    private fun buildPlaylistsRootRows(query: String, folderId: String? = null): List<LibraryListRow> {
+    private fun buildPlaylistsRootRowsFrom(
+        pState: PlaylistLibraryState,
+        query: String,
+        folderId: String?,
+        sortSnap: PlaylistSortMode,
+        editSnap: Boolean,
+        dragSnap: String?,
+        coverSnap: PlaylistCoverGenerationMode,
+        cb: Callbacks?
+    ): List<LibraryListRow> {
         val rows = mutableListOf<LibraryListRow>()
         if (folderId != null) {
             rows.add(
                 LibraryListRow.FolderBreadcrumb(
                     rowId = "breadcrumb:$folderId",
-                    segments = buildFolderBreadcrumbs(folderId)
+                    segments = listOf(BreadcrumbSegment(null, "All Playlists")) +
+                        resolveFolderPath(pState.folders, folderId).map { BreadcrumbSegment(it.id, it.title) }
                 )
             )
         } else if (query.isBlank() || "favorites".contains(query)) {
-            val favCount = playlistState.favorites.size
+            val favCount = pState.favorites.size
             rows.add(
                 LibraryListRow.Entry(
                     LibraryEntryUiItem(
@@ -1064,23 +1165,21 @@ internal class LibraryXmlFragment : Fragment() {
                         kind = LibraryEntryKind.Favorites,
                         presentation = LibraryRowPresentation.PlaylistRow,
                         iconRes = R.drawable.ic_star_filled,
-                        isPlaying = callbacks?.isActivePlaylist(FAVORITES_PLAYLIST_ID) == true,
-                        cover = LibraryPlaylistCover(playlistState.favorites, coverMode)
+                        isPlaying = cb?.isActivePlaylist(FAVORITES_PLAYLIST_ID) == true,
+                        cover = LibraryPlaylistCover(pState.favorites, coverSnap)
                     )
                 )
             )
         }
-
-        val childFolders = playlistState.folders
+        val childFolders = pState.folders
             .filter { it.parentFolderId == folderId }
             .filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) }
             .sortedWith(compareByDescending<PlaylistFolder> { it.isPinned }.thenBy { it.title.lowercase(Locale.ROOT) })
-        val scopedPlaylists = playlistState.playlists
+        val scopedPlaylists = pState.playlists
             .filter { it.folderId == folderId }
             .filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) }
-        val childPlaylists = sortStoredPlaylists(scopedPlaylists.filter { it.isPinned }, sortMode) +
-            sortStoredPlaylists(scopedPlaylists.filterNot { it.isPinned }, sortMode)
-
+        val childPlaylists = sortStoredPlaylists(scopedPlaylists.filter { it.isPinned }, sortSnap) +
+            sortStoredPlaylists(scopedPlaylists.filterNot { it.isPinned }, sortSnap)
         if (childFolders.isEmpty() && childPlaylists.isEmpty()) {
             rows.add(LibraryListRow.Empty(
                 "empty:playlists:${folderId ?: "root"}",
@@ -1090,7 +1189,6 @@ internal class LibraryXmlFragment : Fragment() {
             ))
             return rows
         }
-
         val summaryParts = mutableListOf<String>()
         if (childFolders.isNotEmpty()) {
             summaryParts.add(formatCount(childFolders.size, "folder", "folders"))
@@ -1098,8 +1196,7 @@ internal class LibraryXmlFragment : Fragment() {
         if (childPlaylists.isNotEmpty() || childFolders.isEmpty()) {
             summaryParts.add(formatCount(childPlaylists.size, "playlist", "playlists"))
         }
-        val showReorder = playlistsEditMode ||
-            (sortMode == PlaylistSortMode.Custom && childPlaylists.size > 1)
+        val showReorder = editSnap || (sortSnap == PlaylistSortMode.Custom && childPlaylists.size > 1)
         rows.add(
             LibraryListRow.SectionBar(
                 rowId = "section:playlists:${folderId ?: "root"}",
@@ -1107,20 +1204,19 @@ internal class LibraryXmlFragment : Fragment() {
                 sortLabel = "Sort",
                 showSort = true,
                 showReorder = showReorder,
-                reorderLabel = if (playlistsEditMode) "Done" else "Reorder",
-                reorderIsDone = playlistsEditMode
+                reorderLabel = if (editSnap) "Done" else "Reorder",
+                reorderIsDone = editSnap
             )
         )
-
         childFolders.forEach { folder ->
-            val pCount = playlistState.playlists.count { it.folderId == folder.id }
+            val pCount = pState.playlists.count { it.folderId == folder.id }
             rows.add(
                 LibraryListRow.Entry(
                     LibraryEntryUiItem(
                         id = folder.id,
                         title = folder.title,
                         subtitle = listOfNotNull(
-                            playlistState.folders.count { it.parentFolderId == folder.id }.takeIf { it > 0 }?.let { formatCount(it, "folder", "folders") },
+                            pState.folders.count { it.parentFolderId == folder.id }.takeIf { it > 0 }?.let { formatCount(it, "folder", "folders") },
                             formatCount(pCount, "playlist", "playlists")
                         ).joinToString(" • "),
                         isPinned = folder.isPinned,
@@ -1132,7 +1228,6 @@ internal class LibraryXmlFragment : Fragment() {
                 )
             )
         }
-
         childPlaylists.forEach { playlist ->
             rows.add(
                 LibraryListRow.Entry(
@@ -1141,57 +1236,45 @@ internal class LibraryXmlFragment : Fragment() {
                         title = playlist.title,
                         subtitle = trackCountLabel(playlist.entries.size),
                         isPinned = playlist.isPinned,
-                        isPlaying = callbacks?.isActivePlaylist(playlist.id) == true,
+                        isPlaying = cb?.isActivePlaylist(playlist.id) == true,
                         kind = LibraryEntryKind.Playlist,
                         presentation = LibraryRowPresentation.PlaylistRow,
                         iconRes = resolveCommonPlaylistFormatIconRes(playlist.entries),
                         artworkPath = playlist.customArtworkUri,
                         cover = LibraryPlaylistCover(
                             playlist.entries,
-                            coverMode,
+                            coverSnap,
                             playlist.autoGenerateCover,
                             playlist.iconTintArgb
                         ),
-                        showDragHandle = playlistsEditMode && sortMode == PlaylistSortMode.Custom,
-                        isDragged = draggingPlaylistId == playlist.id
+                        showDragHandle = editSnap && sortSnap == PlaylistSortMode.Custom,
+                        isDragged = dragSnap == playlist.id
                     )
                 )
             )
         }
-
         return rows
     }
 
-    private fun resolveCommonPlaylistFormatIconRes(entries: List<PlaylistTrackEntry>): Int {
-        val exts = entries.mapNotNull { entry ->
-            inferredPrimaryExtensionForName(File(entry.source).name)?.lowercase(Locale.ROOT)
-        }.distinct()
-        if (exts.size == 1) {
-            return placeholderArtworkDrawableResIdForFile(File("dummy.${exts.first()}"), decoderName = null)
-        }
-        return R.drawable.ic_library_music
-    }
-
-    private fun buildAlbumRows(albums: List<LibraryAlbum>, query: String, grid: Boolean = albumsGridMode, showHeader: Boolean = true, flat: Boolean = false): List<LibraryListRow> {
+    private fun buildAlbumRowsFrom(
+        albums: List<LibraryAlbum>,
+        query: String,
+        grid: Boolean,
+        hints: Map<String, DecoderArtworkHint>,
+        showHeader: Boolean = true,
+        flat: Boolean = false
+    ): List<LibraryListRow> {
         val filtered = albums.filter {
             query.isBlank() ||
                 it.name.lowercase(Locale.ROOT).contains(query) ||
                 it.artist.lowercase(Locale.ROOT).contains(query)
         }
         if (filtered.isEmpty()) return emptyList()
-        val rows = mutableListOf<LibraryListRow>()
-        if (showHeader) rows.add(
-            LibraryListRow.AlbumHeader(
-                rowId = "header:albums",
-                summaryText = "",
-                isGridMode = grid
-            )
-        )
-        val presentation = if (grid) {
-            LibraryRowPresentation.AlbumGridCard
-        } else {
-            LibraryRowPresentation.RoundedCard
+        val rows = ArrayList<LibraryListRow>(filtered.size + 1)
+        if (showHeader) {
+            rows.add(LibraryListRow.AlbumHeader(rowId = "header:albums", summaryText = "", isGridMode = grid))
         }
+        val presentation = if (grid) LibraryRowPresentation.AlbumGridCard else LibraryRowPresentation.RoundedCard
         filtered.forEach { album ->
             val sub = buildString {
                 if (album.artist.isNotBlank() && album.artist != LibraryContract.UNKNOWN_ARTIST) {
@@ -1207,7 +1290,7 @@ internal class LibraryXmlFragment : Fragment() {
                         subtitle = sub,
                         kind = LibraryEntryKind.Album,
                         presentation = presentation,
-                        iconRes = album.artworkPath?.let(::resolveLibraryTrackIcon) ?: R.drawable.ic_file_audio,
+                        iconRes = album.artworkPath?.let { resolveLibraryTrackIconFrom(it, hints) } ?: R.drawable.ic_file_audio,
                         artworkPath = album.artworkPath,
                         flat = flat,
                         showMoreButton = false
@@ -1218,7 +1301,12 @@ internal class LibraryXmlFragment : Fragment() {
         return rows
     }
 
-    private fun buildArtistRows(artists: List<LibraryArtist>, query: String, flat: Boolean = false): List<LibraryListRow> {
+    private fun buildArtistRowsFrom(
+        artists: List<LibraryArtist>,
+        query: String,
+        hints: Map<String, DecoderArtworkHint>,
+        flat: Boolean = false
+    ): List<LibraryListRow> {
         val filtered = artists.filter {
             query.isBlank() || it.name.lowercase(Locale.ROOT).contains(query)
         }
@@ -1232,7 +1320,7 @@ internal class LibraryXmlFragment : Fragment() {
                     subtitle = sub,
                     kind = LibraryEntryKind.Artist,
                     presentation = LibraryRowPresentation.RoundedCard,
-                    iconRes = artist.artworkPath?.let(::resolveLibraryTrackIcon) ?: R.drawable.ic_file_audio,
+                    iconRes = artist.artworkPath?.let { resolveLibraryTrackIconFrom(it, hints) } ?: R.drawable.ic_file_audio,
                     artworkPath = artist.artworkPath,
                     flat = flat,
                     showMoreButton = false
@@ -1241,15 +1329,16 @@ internal class LibraryXmlFragment : Fragment() {
         }
     }
 
-    private fun buildTrackRows(
+    private fun buildTrackRowsFrom(
         tracks: List<LibraryTrackEntity>,
         query: String,
+        hints: Map<String, DecoderArtworkHint>,
+        cb: Callbacks?,
         numbered: Boolean = false,
         showDividers: Boolean = false
     ): List<LibraryListRow> {
-        val filtered = tracks.filter {
-            query.isBlank() ||
-                it.title.lowercase(Locale.ROOT).contains(query) ||
+        val filtered = if (query.isBlank()) tracks else tracks.filter {
+            it.title.lowercase(Locale.ROOT).contains(query) ||
                 it.artist.lowercase(Locale.ROOT).contains(query) ||
                 it.album.lowercase(Locale.ROOT).contains(query)
         }
@@ -1270,11 +1359,11 @@ internal class LibraryXmlFragment : Fragment() {
                     subtitle = sub,
                     kind = LibraryEntryKind.Track,
                     presentation = LibraryRowPresentation.FlatTrackRow,
-                    iconRes = resolveLibraryTrackIcon(track.path),
+                    iconRes = resolveLibraryTrackIconFrom(track.path, hints),
                     sourcePath = track.path,
                     artworkPath = track.path.takeUnless { numbered },
                     trackNumber = position,
-                    isPlaying = callbacks?.isCurrentTrack(track.path) == true,
+                    isPlaying = cb?.isCurrentTrack(track.path) == true,
                     artistName = track.artist,
                     showMoreButton = false,
                     showDivider = showDividers && index < filtered.lastIndex
@@ -1283,19 +1372,46 @@ internal class LibraryXmlFragment : Fragment() {
         }
     }
 
-    private fun isKnownLibraryArtist(artist: String): Boolean =
-        artist.isNotBlank() &&
-            !artist.equals(LibraryContract.UNKNOWN_ARTIST, ignoreCase = true) &&
-            !artist.equals(LibraryContract.VARIOUS_ARTISTS, ignoreCase = true)
-
-    private fun resolveLibraryTrackIcon(path: String): Int {
-        val hint = resolveDecoderArtworkHintForFileName(File(path).name, extensionArtworkHints)
+    private fun resolveLibraryTrackIconFrom(path: String, hints: Map<String, DecoderArtworkHint>): Int {
+        val hint = resolveDecoderArtworkHintForFileName(path.substringAfterLast('/'), hints)
         return when (hint) {
             DecoderArtworkHint.TrackedFile -> R.drawable.ic_file_tracked
             DecoderArtworkHint.GameFile -> R.drawable.ic_file_game
             null -> R.drawable.ic_file_audio
         }
     }
+
+    private fun resolveCommonPlaylistFormatIconRes(entries: List<PlaylistTrackEntry>): Int {
+        val exts = entries.mapNotNull { entry ->
+            inferredPrimaryExtensionForName(File(entry.source).name)?.lowercase(Locale.ROOT)
+        }.distinct()
+        if (exts.size == 1) {
+            return placeholderArtworkDrawableResIdForFile(File("dummy.${exts.first()}"), decoderName = null)
+        }
+        return R.drawable.ic_library_music
+    }
+
+    private fun buildAlbumRows(albums: List<LibraryAlbum>, query: String, grid: Boolean = albumsGridMode, showHeader: Boolean = true, flat: Boolean = false): List<LibraryListRow> =
+        buildAlbumRowsFrom(albums, query, grid, extensionArtworkHints, showHeader, flat)
+
+    private fun buildArtistRows(artists: List<LibraryArtist>, query: String, flat: Boolean = false): List<LibraryListRow> =
+        buildArtistRowsFrom(artists, query, extensionArtworkHints, flat)
+
+    private fun buildTrackRows(
+        tracks: List<LibraryTrackEntity>,
+        query: String,
+        numbered: Boolean = false,
+        showDividers: Boolean = false
+    ): List<LibraryListRow> =
+        buildTrackRowsFrom(tracks, query, extensionArtworkHints, callbacks, numbered, showDividers)
+
+    private fun isKnownLibraryArtist(artist: String): Boolean =
+        artist.isNotBlank() &&
+            !artist.equals(LibraryContract.UNKNOWN_ARTIST, ignoreCase = true) &&
+            !artist.equals(LibraryContract.VARIOUS_ARTISTS, ignoreCase = true)
+
+    private fun resolveLibraryTrackIcon(path: String): Int =
+        resolveLibraryTrackIconFrom(path, extensionArtworkHints)
 
     private fun activePlaylistEntries(): List<PlaylistTrackEntry> {
         val raw = when (val detail = activeDetail) {
@@ -3057,6 +3173,7 @@ internal class LibraryXmlFragment : Fragment() {
         private var albumsGridMode: Boolean = true
         private var bottomPadPx: Int = 0
         private var syncState = LibrarySyncState()
+        private var revision: Int = -1
 
         class PageVH(
             val container: FrameLayout,
@@ -3163,14 +3280,15 @@ internal class LibraryXmlFragment : Fragment() {
             tracks: List<LibraryListRow>,
             albumsGridMode: Boolean,
             bottomInsetPx: Int,
-            syncState: LibrarySyncState
+            syncState: LibrarySyncState,
+            dataRevision: Int
         ) {
-            val changed = booleanArrayOf(
-                this.playlists != playlists || this.bottomPadPx != bottomInsetPx,
-                this.albums != albums || this.albumsGridMode != albumsGridMode || this.bottomPadPx != bottomInsetPx || this.syncState != syncState,
-                this.artists != artists || this.bottomPadPx != bottomInsetPx || this.syncState != syncState,
-                this.tracks != tracks || this.bottomPadPx != bottomInsetPx || this.syncState != syncState
-            )
+            val revChanged = this.revision != dataRevision
+            val insetChanged = this.bottomPadPx != bottomInsetPx
+            val gridChanged = this.albumsGridMode != albumsGridMode
+            val syncChanged = this.syncState != syncState
+            if (!revChanged && !insetChanged && !gridChanged && !syncChanged) return
+            this.revision = dataRevision
             this.syncState = syncState
             this.playlists = playlists
             this.albums = albums
@@ -3178,10 +3296,7 @@ internal class LibraryXmlFragment : Fragment() {
             this.tracks = tracks
             this.albumsGridMode = albumsGridMode
             this.bottomPadPx = bottomInsetPx
-            changed.forEachIndexed { position, needsUpdate ->
-                if (needsUpdate) notifyItemChanged(position)
-            }
-
+            notifyItemRangeChanged(0, 4)
         }
 
         fun updateBottomInset(bottomInsetPx: Int) {
