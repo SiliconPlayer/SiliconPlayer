@@ -1,6 +1,9 @@
 package com.flopster101.siliconplayer.ui.xml.settings
 
 import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -9,6 +12,7 @@ import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.view.animation.PathInterpolator
 import androidx.core.animation.doOnEnd
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.DiffUtil
@@ -26,16 +30,22 @@ import com.flopster101.siliconplayer.databinding.ItemSettingLibrarySourceBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingNavigationBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingSectionHeaderBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingSwitchBinding
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.shape.CornerFamily
-import com.google.android.material.shape.ShapeAppearanceModel
 
 internal class SettingsListAdapter(
     private val onStartDrag: ((RecyclerView.ViewHolder) -> Unit)? = null
 ) : ListAdapter<SettingsRowItem, RecyclerView.ViewHolder>(DiffCallback) {
 
     private enum class GroupPosition { SINGLE, TOP, MIDDLE, BOTTOM }
+
+    fun configureRecycledPool(pool: RecyclerView.RecycledViewPool) {
+        pool.setMaxRecycledViews(VIEW_TYPE_HEADER, 16)
+        pool.setMaxRecycledViews(VIEW_TYPE_HINT, 12)
+        pool.setMaxRecycledViews(VIEW_TYPE_NAV, 24)
+        pool.setMaxRecycledViews(VIEW_TYPE_SWITCH, 24)
+        pool.setMaxRecycledViews(VIEW_TYPE_LIBRARY_SOURCE, 12)
+        pool.setMaxRecycledViews(VIEW_TYPE_AUDIO_CORE, 20)
+    }
 
     override fun getItemViewType(position: Int): Int = when (getItem(position)) {
         is SettingsRowItem.SectionHeader -> VIEW_TYPE_HEADER
@@ -107,20 +117,42 @@ internal class SettingsListAdapter(
         }
     }
 
-    private fun applyGroupCardStyle(card: MaterialCardView, pos: GroupPosition) {
+    private var cachedBgColor: Int = 0
+    private var cachedRippleColor: Int = 0
+    private var cachedColorsResolved: Boolean = false
+
+    private fun ensureRowColors(view: View) {
+        if (cachedColorsResolved) return
+        cachedColorsResolved = true
+        cachedBgColor = MaterialColors.getColor(view, com.google.android.material.R.attr.colorSurfaceContainerLow)
+        val onSurface = MaterialColors.getColor(view, com.google.android.material.R.attr.colorOnSurface)
+        cachedRippleColor = ColorUtils.setAlphaComponent(onSurface, (255 * 0.12f).toInt())
+    }
+
+    private fun applyGroupCardStyle(card: View, pos: GroupPosition) {
         if (card.getTag(R.id.cardContainer) == pos) return
         card.setTag(R.id.cardContainer, pos)
+        ensureRowColors(card)
         val density = card.resources.displayMetrics.density
         val outer = 20f * density
         val inner = 4f * density
         val topRadius = if (pos == GroupPosition.SINGLE || pos == GroupPosition.TOP) outer else inner
         val bottomRadius = if (pos == GroupPosition.SINGLE || pos == GroupPosition.BOTTOM) outer else inner
-        card.shapeAppearanceModel = ShapeAppearanceModel.builder()
-            .setTopLeftCorner(CornerFamily.ROUNDED, topRadius)
-            .setTopRightCorner(CornerFamily.ROUNDED, topRadius)
-            .setBottomLeftCorner(CornerFamily.ROUNDED, bottomRadius)
-            .setBottomRightCorner(CornerFamily.ROUNDED, bottomRadius)
-            .build()
+        val radii = floatArrayOf(
+            topRadius, topRadius, topRadius, topRadius,
+            bottomRadius, bottomRadius, bottomRadius, bottomRadius
+        )
+        val content = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = radii
+            setColor(cachedBgColor)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = radii
+            setColor(Color.WHITE)
+        }
+        card.background = RippleDrawable(ColorStateList.valueOf(cachedRippleColor), content, mask)
         val lp = card.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val topMargin = if (pos == GroupPosition.MIDDLE || pos == GroupPosition.BOTTOM) (2f * density).toInt() else 0
         if (lp.topMargin != topMargin || lp.bottomMargin != 0) {
@@ -161,24 +193,30 @@ internal class SettingsListAdapter(
 
     private class HintHolder(private val binding: ItemSettingHintBinding) :
         RecyclerView.ViewHolder(binding.root) {
+        init {
+            SiliconTypeface.applyWeight(binding.hintText, 400)
+        }
+
         fun bind(item: SettingsRowItem.Hint) {
             binding.hintText.text = item.text
-            SiliconTypeface.applyWeight(binding.hintText, 400)
         }
     }
 
     private inner class NavigationHolder(private val binding: ItemSettingNavigationBinding) :
         RecyclerView.ViewHolder(binding.root) {
-        fun bind(item: SettingsRowItem.Navigation, pos: GroupPosition) {
-            applyGroupCardStyle(binding.cardContainer, pos)
-            binding.titleText.text = item.title
+        init {
             SiliconTypeface.applyWeight(binding.titleText, 500)
-            binding.statusText.text = item.statusText
             SiliconTypeface.applyWeight(binding.statusText, 600)
             SiliconTypeface.applyWeight(binding.valueText, 500)
+            SiliconTypeface.applyWeight(binding.descriptionText, 400)
+        }
+
+        fun bind(item: SettingsRowItem.Navigation, pos: GroupPosition) {
+            applyGroupCardStyle(binding.cardContainer, pos)
+            if (binding.titleText.text?.toString() != item.title) binding.titleText.text = item.title
+            binding.statusText.text = item.statusText
             binding.statusText.isVisible = !item.statusText.isNullOrBlank()
             binding.descriptionText.text = item.description
-            SiliconTypeface.applyWeight(binding.descriptionText, 400)
             binding.descriptionText.isVisible = !item.description.isNullOrBlank()
             binding.valueText.text = item.valueText
             binding.valueText.isVisible = !item.valueText.isNullOrBlank()

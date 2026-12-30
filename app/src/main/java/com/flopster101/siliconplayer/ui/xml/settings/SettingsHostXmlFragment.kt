@@ -685,6 +685,7 @@ class SettingsHostXmlFragment : Fragment() {
         )
         binding.settingsRecyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.settingsRecyclerView.adapter = adapter
+        adapter.configureRecycledPool(binding.settingsRecyclerView.recycledViewPool)
         (binding.settingsRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         itemTouchHelper.attachToRecyclerView(binding.settingsRecyclerView)
 
