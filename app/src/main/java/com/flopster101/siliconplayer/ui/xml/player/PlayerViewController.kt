@@ -748,24 +748,11 @@ class PlayerViewController(
         val placeholder = binding.playerArtworkPlaceholder
         val placeholderIcon = binding.playerArtworkPlaceholderIcon
 
-        val canCrossfade = animate && prevState != null &&
-            !prevState.visualizerActive && !state.visualizerActive
+        val canCrossfade = animate && prevState != null
         val token = artworkAnimToken.next()
         imageView.animate().cancel()
         blurView.animate().cancel()
         placeholder.animate().cancel()
-
-        if (state.visualizerActive) {
-            imageView.visibility = View.GONE
-            imageView.alpha = 1f
-            blurView.visibility = View.GONE
-            blurView.alpha = 1f
-            placeholder.visibility = View.GONE
-            placeholder.alpha = 1f
-            lastRenderedArtwork = null
-            lastRenderedBlurThumb = null
-            return
-        }
 
         val nextArtwork = state.artwork?.takeUnless { it.isRecycled }
         if (nextArtwork != null) {

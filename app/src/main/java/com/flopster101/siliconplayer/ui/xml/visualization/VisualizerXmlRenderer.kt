@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -52,6 +53,7 @@ import com.flopster101.siliconplayer.ui.visualization.gl.SiliconNativeGlFrame
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import com.flopster101.siliconplayer.ui.visualization.gl.XmlVisualizerNativeHost
 import com.flopster101.siliconplayer.ui.visualization.gl.toSiliconNativeGlFrame
+import com.flopster101.siliconplayer.ui.xml.common.PlayerAnimations
 import com.google.android.material.color.MaterialColors
 import java.util.Locale
 import kotlin.math.max
@@ -65,11 +67,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * XML-side visualizer slot renderer. Reuses the shared preference snapshot and
- * the native GL/Vulkan surface views from the Compose player so both shells
- * render the same scene.
- */
 internal class VisualizerXmlRenderer(
     private val context: Context,
     private val slot: FrameLayout,
@@ -108,6 +105,8 @@ internal class VisualizerXmlRenderer(
     private var barsGuideView: BarsFrequencyGridLabelView? = null
 
     private var fadeAnimator: ValueAnimator? = null
+    private var pendingOffTeardown = false
+    private var offTeardownGeneration = 0L
     private var currentVisualAlpha = 1f
     private var visualAlphaTarget = 1f
     private var starfieldPlaybackActive = true
@@ -164,9 +163,37 @@ internal class VisualizerXmlRenderer(
     fun update(input: Input) {
         val resolvedMode = resolveMode(input)
         if (resolvedMode == VisualizationMode.Off) {
-            teardown()
             lastInput = input
+            if (host?.view is TextureView) {
+                if (!pendingOffTeardown) {
+                    pendingOffTeardown = true
+                    val generation = ++offTeardownGeneration
+                    slot.animate().cancel()
+                    slot.animate()
+                        .alpha(0f)
+                        .setDuration(OFF_FADE_MS)
+                        .setInterpolator(PlayerAnimations.LINEAR_OUT_SLOW_IN)
+                        .withEndAction {
+                            if (!pendingOffTeardown || generation != offTeardownGeneration) {
+                                return@withEndAction
+                            }
+                            pendingOffTeardown = false
+                            slot.alpha = 1f
+                            teardown()
+                        }
+                        .start()
+                }
+            } else {
+                teardown()
+            }
             return
+        }
+        if (pendingOffTeardown) {
+            pendingOffTeardown = false
+            offTeardownGeneration += 1
+            slot.animate().cancel()
+            slot.alpha = 1f
+            teardown()
         }
         val density = context.resources.displayMetrics.density
         val lineDensity = density.coerceIn(
@@ -476,6 +503,10 @@ internal class VisualizerXmlRenderer(
     }
 
     private fun teardown(clearNames: Boolean = true) {
+        pendingOffTeardown = false
+        offTeardownGeneration += 1
+        slot.animate().cancel()
+        slot.alpha = 1f
         stopScopeCadencePolling()
         mainHandler.removeCallbacks(refreshDebugTextRunnable)
         mainHandler.removeCallbacks(starfieldPauseDelayRunnable)
@@ -701,6 +732,10 @@ internal class VisualizerXmlRenderer(
 
     private fun blend(from: Int, to: Int, fraction: Float): Int {
         return ColorUtils.blendARGB(from, to, fraction.coerceIn(0f, 1f))
+    }
+
+    companion object {
+        private const val OFF_FADE_MS = 300L
     }
 }
 
