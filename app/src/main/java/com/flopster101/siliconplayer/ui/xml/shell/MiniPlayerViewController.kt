@@ -67,9 +67,15 @@ class MiniPlayerViewController(
     private var lastShowMetadataLoading: Boolean? = null
     private var lastTitleTarget: String? = null
     private var lastArtistTarget: String? = null
+    private var lastMetaLine: String? = null
+    private var lastArtworkCornerRadiusDp: Int = Int.MIN_VALUE
     private var lastIsLoading: Boolean? = null
     private var lastPlayPauseIconRes: Int? = null
     private var lastPlayEnabled: Boolean? = null
+    private var lastIsPlaying: Boolean? = null
+    private var lastCanPrevious: Boolean? = null
+    private var lastCanNext: Boolean? = null
+    private var lastProgressInt: Int = Int.MIN_VALUE
     private var lastArtworkVisual: Pair<Bitmap?, Int>? = null
     private var lastRenderedArtwork: Bitmap? = null
     private val metadataToken = PlayerAnimations.Token()
@@ -90,6 +96,9 @@ class MiniPlayerViewController(
             cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, cardRadius, cardRadius, cardRadius, cardRadius)
         }
         SiliconTypeface.applyWeight(binding.miniTitle, 500, "title-small", 500)
+        binding.miniBtnPrev.contentDescription = "Previous track"
+        binding.miniBtnNext.contentDescription = "Next track"
+        binding.miniBtnStop.contentDescription = "Stop"
         binding.miniPlayerCard.setOnClickListener { callbacks.onExpand() }
         binding.miniBtnStop.setOnClickListener { callbacks.onStop() }
         binding.miniBtnPrev.setOnClickListener { callbacks.onPrevious(forceTrack = false) }
@@ -169,19 +178,25 @@ class MiniPlayerViewController(
         } else if (lastArtistTarget == null) {
             binding.miniArtist.text = state.artist
         }
-        binding.miniMeta.text = state.metaLine
+        if (lastMetaLine != state.metaLine) {
+            lastMetaLine = state.metaLine
+            binding.miniMeta.text = state.metaLine
+        }
 
         lastShowMetadataLoading = showSkeleton
         lastTitleTarget = state.title
         lastArtistTarget = state.artist
 
         renderArtwork(state, animate)
-        val cornerRatio = state.artworkCornerRadiusDp.coerceIn(0, 48) / 48f
-        val cornerRadiusPx = 23f * cornerRatio * density
-        binding.miniArtworkContainer.radius = cornerRadiusPx
-        binding.miniArtworkImage.shapeAppearanceModel = ShapeAppearanceModel.builder()
-            .setAllCorners(CornerFamily.ROUNDED, cornerRadiusPx)
-            .build()
+        val clampedCornerDp = state.artworkCornerRadiusDp.coerceIn(0, 48)
+        if (lastArtworkCornerRadiusDp != clampedCornerDp) {
+            lastArtworkCornerRadiusDp = clampedCornerDp
+            val cornerRadiusPx = 23f * (clampedCornerDp / 48f) * density
+            binding.miniArtworkContainer.radius = cornerRadiusPx
+            binding.miniArtworkImage.shapeAppearanceModel = ShapeAppearanceModel.builder()
+                .setAllCorners(CornerFamily.ROUNDED, cornerRadiusPx)
+                .build()
+        }
 
         val playEnabled = state.canPlayPause && !loading
         val iconRes = if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow
@@ -193,7 +208,9 @@ class MiniPlayerViewController(
         lastPlayPauseIconRes = iconRes
         lastPlayEnabled = playEnabled
         val targetPlayAlpha = if (playEnabled) 1f else 0.38f
-        binding.miniBtnPlayPause.isEnabled = playEnabled
+        if (binding.miniBtnPlayPause.isEnabled != playEnabled) {
+            binding.miniBtnPlayPause.isEnabled = playEnabled
+        }
         if (!animate || isFirstPlayState || loadingChanged || iconChanged) {
             PlayerAnimations.animatePlayPauseSwap(
                 iconView = binding.miniBtnPlayPause,
@@ -209,15 +226,25 @@ class MiniPlayerViewController(
         } else if (enabledChanged) {
             binding.miniBtnPlayPause.alpha = targetPlayAlpha
         }
-        binding.miniBtnPlayPause.contentDescription = if (state.isPlaying) "Pause" else "Play"
-        binding.miniBtnPrev.contentDescription = "Previous track"
-        binding.miniBtnNext.contentDescription = "Next track"
-        binding.miniBtnStop.contentDescription = "Stop"
-        binding.miniBtnPrev.isEnabled = state.canPrevious
-        binding.miniBtnPrev.alpha = if (state.canPrevious) 1f else 0.38f
-        binding.miniBtnNext.isEnabled = state.canNext
-        binding.miniBtnNext.alpha = if (state.canNext) 1f else 0.38f
-        binding.miniProgressBar.progress = (state.progressFraction.coerceIn(0f, 1f) * 1000f).toInt()
+        if (lastIsPlaying != state.isPlaying) {
+            lastIsPlaying = state.isPlaying
+            binding.miniBtnPlayPause.contentDescription = if (state.isPlaying) "Pause" else "Play"
+        }
+        if (lastCanPrevious != state.canPrevious) {
+            lastCanPrevious = state.canPrevious
+            binding.miniBtnPrev.isEnabled = state.canPrevious
+            binding.miniBtnPrev.alpha = if (state.canPrevious) 1f else 0.38f
+        }
+        if (lastCanNext != state.canNext) {
+            lastCanNext = state.canNext
+            binding.miniBtnNext.isEnabled = state.canNext
+            binding.miniBtnNext.alpha = if (state.canNext) 1f else 0.38f
+        }
+        val nextProgress = (state.progressFraction.coerceIn(0f, 1f) * 1000f).toInt()
+        if (lastProgressInt != nextProgress) {
+            lastProgressInt = nextProgress
+            binding.miniProgressBar.progress = nextProgress
+        }
     }
 
     private fun renderArtwork(state: UiState, animate: Boolean) {

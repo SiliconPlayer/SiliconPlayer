@@ -211,6 +211,31 @@ class PlayerViewController(
     private var lastTechTarget: String? = null
     private var lastIsLoading: Boolean? = null
     private var lastPlayPauseIconRes: Int? = null
+    private var lastIsFavorited: Boolean? = null
+    private var lastRouteLabel: String? = null
+    private var lastRouteIconRes: Int = 0
+    private var lastCanOpenPlaylist: Boolean? = null
+    private var lastArtworkCornerRadiusDp: Int = Int.MIN_VALUE
+    private var lastPlayEnabled: Boolean? = null
+    private var lastPlayIsPlaying: Boolean? = null
+    private var lastUseSubtuneTransport: Boolean? = null
+    private var lastCanPrevious: Boolean? = null
+    private var lastCanNext: Boolean? = null
+    private var lastRepeatMode: RepeatMode? = null
+    private var lastRepeatEnabled: Boolean? = null
+    private var lastSubtuneBadgeText: String? = null
+    private var lastSubtuneClickable: Boolean? = null
+    private var lastElapsedText: String? = null
+    private var lastTotalText: String? = null
+    private var lastRenderedRepeatBadge: RepeatMode? = null
+    private var lastSwipeRadiusDp: Int = Int.MIN_VALUE
+    private var lastSwipeCanPrev: Boolean? = null
+    private var lastSwipeCanNext: Boolean? = null
+    private var lastSwipePrevArt: Bitmap? = null
+    private var lastSwipeNextArt: Bitmap? = null
+    private var lastSwipePlaceholderRes: Int = 0
+    private var lastSwipeCardWidth: Int = 0
+    private var repeatBadgeBgDrawable: GradientDrawable? = null
     private var lastArtworkVisualState: ArtworkVisualState? = null
     private var lastRenderedArtwork: Bitmap? = null
     private var lastRenderedBlurThumb: Bitmap? = null
@@ -280,6 +305,7 @@ class PlayerViewController(
         binding.playerBtnFavorite.setOnClickListener { callbacks.onToggleFavorite() }
         binding.playerBtnCollapse.setOnClickListener { callbacks.onCollapse() }
         binding.playerOutputRoutePill.setOnClickListener { callbacks.onOutputRouteClick() }
+        binding.playerBtnPlaylist.contentDescription = "Open current playlist"
         binding.playerBtnPlaylist.setOnClickListener { callbacks.onOpenPlaylist() }
         binding.playerBtnOverflow.setOnClickListener { showOverflowMenu(it) }
         binding.playerTotalTime.setOnClickListener {
@@ -414,11 +440,18 @@ class PlayerViewController(
         lastFilenameTarget = filenameText
         lastTechTarget = techText
 
-        binding.playerSubtuneBadge.visibility = if (hasSubtuneBadge) View.VISIBLE else View.GONE
-        binding.playerSubtuneBadge.text = badge.orEmpty()
+        val badgeText = badge.orEmpty()
+        if (lastSubtuneBadgeText != badgeText) {
+            lastSubtuneBadgeText = badgeText
+            binding.playerSubtuneBadge.visibility = if (hasSubtuneBadge) View.VISIBLE else View.GONE
+            binding.playerSubtuneBadge.text = badgeText
+        }
         val subtuneClickable = state.subtuneTitleClickable && state.canOpenSubtunes
-        binding.playerTitleCluster.isClickable = subtuneClickable
-        binding.playerTitleCluster.isFocusable = subtuneClickable
+        if (lastSubtuneClickable != subtuneClickable) {
+            lastSubtuneClickable = subtuneClickable
+            binding.playerTitleCluster.isClickable = subtuneClickable
+            binding.playerTitleCluster.isFocusable = subtuneClickable
+        }
         val desiredEndPad = if (badge != null) (6f * density).roundToInt() else 0
         val desiredVertPad = if (badge != null) (3f * density).roundToInt() else 0
         if (binding.playerTitleCluster.paddingRight != desiredEndPad ||
@@ -441,15 +474,18 @@ class PlayerViewController(
         if (!state.hasTrack) {
             setFullscreenAffordance(false)
         }
-        binding.playerBtnFavorite.visibility = if (state.showFavorite) View.VISIBLE else View.GONE
-        binding.playerBtnFavorite.setImageResource(
-            if (state.isFavorited) R.drawable.ic_star_filled else R.drawable.ic_star_outline
-        )
-        binding.playerBtnFavorite.imageTintList = android.content.res.ColorStateList.valueOf(
-            if (state.isFavorited) primaryColor else onSurfaceVariantColor
-        )
-        binding.playerBtnFavorite.contentDescription =
-            if (state.isFavorited) "Remove from favorites" else "Add to favorites"
+        if (favoriteVisChanged || lastShowFavorite == null || lastIsFavorited != state.isFavorited) {
+            lastIsFavorited = state.isFavorited
+            binding.playerBtnFavorite.visibility = if (state.showFavorite) View.VISIBLE else View.GONE
+            binding.playerBtnFavorite.setImageResource(
+                if (state.isFavorited) R.drawable.ic_star_filled else R.drawable.ic_star_outline
+            )
+            binding.playerBtnFavorite.imageTintList = android.content.res.ColorStateList.valueOf(
+                if (state.isFavorited) primaryColor else onSurfaceVariantColor
+            )
+            binding.playerBtnFavorite.contentDescription =
+                if (state.isFavorited) "Remove from favorites" else "Add to favorites"
+        }
 
         val routeLabel = state.outputRouteLabel?.trim().orEmpty()
         val showPill = state.showOutputRoutePill && routeLabel.isNotEmpty()
@@ -464,59 +500,92 @@ class PlayerViewController(
                 token = routePillAnimToken
             )
         }
-        binding.playerOutputRouteLabel.text = routeLabel
-        binding.playerOutputRouteIcon.setImageResource(state.outputRouteIconRes)
+        if (lastRouteLabel != routeLabel) {
+            lastRouteLabel = routeLabel
+            binding.playerOutputRouteLabel.text = routeLabel
+        }
+        if (lastRouteIconRes != state.outputRouteIconRes) {
+            lastRouteIconRes = state.outputRouteIconRes
+            binding.playerOutputRouteIcon.setImageResource(state.outputRouteIconRes)
+        }
 
-        binding.playerBtnPlaylist.isEnabled = state.canOpenPlaylistSelector
-        binding.playerBtnPlaylist.alpha = if (state.canOpenPlaylistSelector) 1f else 0.38f
-        binding.playerBtnPlaylist.contentDescription = "Open current playlist"
+        if (lastCanOpenPlaylist != state.canOpenPlaylistSelector) {
+            lastCanOpenPlaylist = state.canOpenPlaylistSelector
+            binding.playerBtnPlaylist.isEnabled = state.canOpenPlaylistSelector
+            binding.playerBtnPlaylist.alpha = if (state.canOpenPlaylistSelector) 1f else 0.38f
+        }
 
         renderArtworkVisuals(state, animate)
-        binding.playerArtworkCard.radius = state.artworkCornerRadiusDp.coerceIn(0, 48) * density
+        val clampedCornerDp = state.artworkCornerRadiusDp.coerceIn(0, 48)
+        if (lastArtworkCornerRadiusDp != clampedCornerDp) {
+            lastArtworkCornerRadiusDp = clampedCornerDp
+            binding.playerArtworkCard.radius = clampedCornerDp * density
+        }
 
         val controlsBusy = state.seekInProgress || state.isLoading
         val playEnabled = state.canPlayPause && !controlsBusy
-        binding.playerBtnPlayPause.isEnabled = playEnabled
-        binding.playerBtnPlayPause.alpha = if (playEnabled) 1f else 0.38f
-        updatePlayPauseCornerRadius(state.isPlaying, animate = true)
-        binding.playerBtnPlayPause.contentDescription =
-            if (state.isPlaying) "Pause" else "Play"
+        if (lastPlayEnabled != playEnabled) {
+            lastPlayEnabled = playEnabled
+            binding.playerBtnPlayPause.isEnabled = playEnabled
+            binding.playerBtnPlayPause.alpha = if (playEnabled) 1f else 0.38f
+        }
+        if (lastPlayIsPlaying != state.isPlaying) {
+            lastPlayIsPlaying = state.isPlaying
+            updatePlayPauseCornerRadius(state.isPlaying, animate = true)
+            binding.playerBtnPlayPause.contentDescription =
+                if (state.isPlaying) "Pause" else "Play"
+        }
         renderPlayPauseVisuals(state.isPlaying, state.isLoading, animate)
-        binding.playerLoadingStatus.isVisible = showLoadingStatus
-        if (showLoadingStatus) {
+        if (binding.playerLoadingStatus.isVisible != showLoadingStatus) {
+            binding.playerLoadingStatus.isVisible = showLoadingStatus
+        }
+        if (showLoadingStatus && binding.playerLoadingStatus.text?.toString() != state.loadingStatusText) {
             binding.playerLoadingStatus.text = state.loadingStatusText
         }
 
-        val prevIcon = if (state.useSubtuneTransport) {
-            R.drawable.ic_keyboard_double_arrow_left
-        } else {
-            R.drawable.ic_skip_previous
+        if (lastUseSubtuneTransport != state.useSubtuneTransport) {
+            lastUseSubtuneTransport = state.useSubtuneTransport
+            val prevIcon = if (state.useSubtuneTransport) {
+                R.drawable.ic_keyboard_double_arrow_left
+            } else {
+                R.drawable.ic_skip_previous
+            }
+            val nextIcon = if (state.useSubtuneTransport) {
+                R.drawable.ic_keyboard_double_arrow_right
+            } else {
+                R.drawable.ic_skip_next
+            }
+            binding.playerBtnPrev.setIconResource(prevIcon)
+            binding.playerBtnPrev.contentDescription =
+                if (state.useSubtuneTransport) "Previous subtune" else "Previous track"
+            binding.playerBtnNext.setIconResource(nextIcon)
+            binding.playerBtnNext.contentDescription =
+                if (state.useSubtuneTransport) "Next subtune" else "Next track"
         }
-        val nextIcon = if (state.useSubtuneTransport) {
-            R.drawable.ic_keyboard_double_arrow_right
-        } else {
-            R.drawable.ic_skip_next
+        if (lastCanPrevious != state.canPrevious) {
+            lastCanPrevious = state.canPrevious
+            binding.playerBtnPrev.isEnabled = state.canPrevious
+            binding.playerBtnPrev.alpha = if (state.canPrevious) 1f else 0.38f
         }
-        binding.playerBtnPrev.setIconResource(prevIcon)
-        binding.playerBtnPrev.isEnabled = state.canPrevious
-        binding.playerBtnPrev.alpha = if (state.canPrevious) 1f else 0.38f
-        binding.playerBtnPrev.contentDescription =
-            if (state.useSubtuneTransport) "Previous subtune" else "Previous track"
-        binding.playerBtnNext.setIconResource(nextIcon)
-        binding.playerBtnNext.isEnabled = state.canNext
-        binding.playerBtnNext.alpha = if (state.canNext) 1f else 0.38f
-        binding.playerBtnNext.contentDescription =
-            if (state.useSubtuneTransport) "Next subtune" else "Next track"
+        if (lastCanNext != state.canNext) {
+            lastCanNext = state.canNext
+            binding.playerBtnNext.isEnabled = state.canNext
+            binding.playerBtnNext.alpha = if (state.canNext) 1f else 0.38f
+        }
 
         val repeatActive = state.repeatMode != RepeatMode.None
         val repeatEnabled = state.canCycleRepeatMode && !controlsBusy
-        binding.playerBtnRepeat.isEnabled = repeatEnabled
-        binding.playerBtnRepeat.contentDescription = "Repeat mode: ${state.repeatMode.label}"
-        binding.playerBtnRepeat.alpha = if (repeatEnabled) 1f else 0.38f
-        binding.playerBtnRepeat.imageTintList = android.content.res.ColorStateList.valueOf(
-            if (repeatActive) primaryColor else onSurfaceVariantColor
-        )
-        renderRepeatBadge(state.repeatMode)
+        if (lastRepeatMode != state.repeatMode || lastRepeatEnabled != repeatEnabled) {
+            lastRepeatMode = state.repeatMode
+            lastRepeatEnabled = repeatEnabled
+            binding.playerBtnRepeat.isEnabled = repeatEnabled
+            binding.playerBtnRepeat.contentDescription = "Repeat mode: ${state.repeatMode.label}"
+            binding.playerBtnRepeat.alpha = if (repeatEnabled) 1f else 0.38f
+            binding.playerBtnRepeat.imageTintList = android.content.res.ColorStateList.valueOf(
+                if (repeatActive) primaryColor else onSurfaceVariantColor
+            )
+            renderRepeatBadge(state.repeatMode)
+        }
 
         if (!isScrubbing) {
             val maxSec = state.durationSeconds.coerceAtLeast(0.0).toFloat()
@@ -1034,6 +1103,8 @@ class PlayerViewController(
     }
 
     private fun renderRepeatBadge(mode: RepeatMode) {
+        if (lastRenderedRepeatBadge == mode) return
+        lastRenderedRepeatBadge = mode
         val badge = binding.playerRepeatBadge
         bindRepeatBadge(mode, badge, binding.playerRepeatBadgeText, binding.playerRepeatBadgeIcon)
         if (mode == RepeatMode.None) return
@@ -1045,11 +1116,15 @@ class PlayerViewController(
         badge.translationX = buttonSizeDp * 0.22f * density
         badge.translationY = buttonSizeDp * -0.20f * density
         badge.setPadding(hPad, vPad, hPad, vPad)
-        badge.background = GradientDrawable().apply {
+        val bg = repeatBadgeBgDrawable ?: GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 999f * density
             setColor(primaryColor)
+        }.also {
+            repeatBadgeBgDrawable = it
+            badge.background = it
         }
+        bg.setColor(primaryColor)
         if (mode == RepeatMode.Playlist) {
             val lp = binding.playerRepeatBadgeIcon.layoutParams
             if (lp.width != iconSizePx || lp.height != iconSizePx) {
@@ -1407,8 +1482,14 @@ class PlayerViewController(
 
     private fun updateTimeLabels(elapsedSeconds: Double) {
         if (!seekingUiShown) {
-            binding.playerElapsedTime.text = formatTime(elapsedSeconds)
-            binding.playerElapsedTime.setTextColor(onSurfaceColor)
+            val elapsedText = formatTime(elapsedSeconds)
+            if (lastElapsedText != elapsedText) {
+                lastElapsedText = elapsedText
+                binding.playerElapsedTime.text = elapsedText
+            }
+            if (binding.playerElapsedTime.currentTextColor != onSurfaceColor) {
+                binding.playerElapsedTime.setTextColor(onSurfaceColor)
+            }
         }
         updateTotalTimeLabel(elapsedSeconds)
     }
@@ -1416,7 +1497,7 @@ class PlayerViewController(
     private fun updateTotalTimeLabel(elapsedSeconds: Double) {
         val total = currentState.durationSeconds.coerceAtLeast(0.0)
         val reliable = currentState.hasReliableDuration
-        binding.playerTotalTime.text = if (showRemainingTime) {
+        val nextText = if (showRemainingTime) {
             when {
                 total <= 0.0 || elapsedSeconds > total -> "-:--"
                 else -> {
@@ -1429,6 +1510,10 @@ class PlayerViewController(
                 total > 0.0 -> if (reliable) formatTime(total) else "${formatTime(total)}?"
                 else -> "-:--"
             }
+        }
+        if (lastTotalText != nextText) {
+            lastTotalText = nextText
+            binding.playerTotalTime.text = nextText
         }
     }
 
@@ -1575,19 +1660,31 @@ class PlayerViewController(
         val prevImage = binding.playerArtworkSwipePrevImage
         val nextImage = binding.playerArtworkSwipeNextImage
         if (prevCard == null || nextCard == null) return
-        val density = binding.root.resources.displayMetrics.density
-        val radiusPx = state.artworkCornerRadiusDp.coerceIn(0, 48) * density
-        prevCard.radius = radiusPx
-        nextCard.radius = radiusPx
-        if (swipeTrackKey != state.swipeTrackKey && !swipeAnimating) {
+        val clampedRadiusDp = state.artworkCornerRadiusDp.coerceIn(0, 48)
+        if (lastSwipeRadiusDp != clampedRadiusDp) {
+            lastSwipeRadiusDp = clampedRadiusDp
+            val radiusPx = clampedRadiusDp * density
+            prevCard.radius = radiusPx
+            nextCard.radius = radiusPx
+        }
+        val trackChanged = swipeTrackKey != state.swipeTrackKey
+        if (trackChanged && !swipeAnimating) {
             swipeTrackKey = state.swipeTrackKey
             swipeOffsetPx = 0f
             pendingSwipeOffsetPx = 0f
             binding.playerArtworkCard.translationX = 0f
         }
-        prevCard.isVisible = state.canSwipePrevious
-        nextCard.isVisible = state.canSwipeNext
-        if (state.canSwipePrevious) {
+        if (lastSwipeCanPrev != state.canSwipePrevious) {
+            lastSwipeCanPrev = state.canSwipePrevious
+            prevCard.isVisible = state.canSwipePrevious
+        }
+        if (lastSwipeCanNext != state.canSwipeNext) {
+            lastSwipeCanNext = state.canSwipeNext
+            nextCard.isVisible = state.canSwipeNext
+        }
+        val placeholderChanged = lastSwipePlaceholderRes != state.placeholderIconRes
+        if (state.canSwipePrevious && (lastSwipePrevArt !== state.swipePrevArtwork || placeholderChanged)) {
+            lastSwipePrevArt = state.swipePrevArtwork
             bindSwipePreviewSlot(
                 artwork = state.swipePrevArtwork,
                 placeholderIconRes = state.placeholderIconRes,
@@ -1596,7 +1693,8 @@ class PlayerViewController(
                 placeholderIconView = binding.playerArtworkSwipePrevPlaceholderIcon
             )
         }
-        if (state.canSwipeNext) {
+        if (state.canSwipeNext && (lastSwipeNextArt !== state.swipeNextArtwork || placeholderChanged)) {
+            lastSwipeNextArt = state.swipeNextArtwork
             bindSwipePreviewSlot(
                 artwork = state.swipeNextArtwork,
                 placeholderIconRes = state.placeholderIconRes,
@@ -1605,10 +1703,14 @@ class PlayerViewController(
                 placeholderIconView = binding.playerArtworkSwipeNextPlaceholderIcon
             )
         }
-        updatePlaceholderSizing()
+        if (placeholderChanged) {
+            lastSwipePlaceholderRes = state.placeholderIconRes
+            updatePlaceholderSizing()
+        }
         val cardWidth = binding.playerArtworkCard.width.takeIf { it > 0 }
             ?: binding.playerArtworkCard.layoutParams?.width ?: 0
-        if (cardWidth > 0) {
+        if (cardWidth > 0 && (trackChanged || lastSwipeCardWidth != cardWidth)) {
+            lastSwipeCardWidth = cardWidth
             val pageOffset = cardWidth.toFloat() * 1.32f
             prevCard.translationX = swipeOffsetPx - pageOffset
             nextCard.translationX = swipeOffsetPx + pageOffset
