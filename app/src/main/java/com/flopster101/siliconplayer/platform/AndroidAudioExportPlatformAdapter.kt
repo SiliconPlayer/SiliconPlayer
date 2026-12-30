@@ -462,7 +462,7 @@ internal fun rememberAndroidAudioExportPlatformAdapter(
     }
 }
 
-private fun findAndroidMediaStoreExport(context: Context, collection: Uri, displayName: String): String? {
+internal fun findAndroidMediaStoreExport(context: Context, collection: Uri, displayName: String): String? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
     val cursor = runCatching {
         context.contentResolver.query(
@@ -476,7 +476,7 @@ private fun findAndroidMediaStoreExport(context: Context, collection: Uri, displ
     return cursor.use { if (it.moveToFirst()) displayName else null }
 }
 
-private fun androidDocumentRenamable(context: Context, uri: Uri): Boolean {
+internal fun androidDocumentRenamable(context: Context, uri: Uri): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
     // getDocumentFlags hidden; FLAG_SUPPORTS_RENAME via cursor.
     val cursor = runCatching {
@@ -495,7 +495,7 @@ private fun androidDocumentRenamable(context: Context, uri: Uri): Boolean {
     }
 }
 
-private fun androidDocumentChildExists(
+internal fun androidDocumentChildExists(
     context: Context,
     documentUri: Uri,
     parentDocumentId: String,
@@ -517,7 +517,7 @@ private fun androidDocumentChildExists(
     }.getOrDefault(false)
 }
 
-private fun readAndroidDocumentName(context: Context, uri: Uri): String? {
+internal fun readAndroidDocumentName(context: Context, uri: Uri): String? {
     return runCatching {
         context.contentResolver.query(
             uri,
@@ -531,7 +531,7 @@ private fun readAndroidDocumentName(context: Context, uri: Uri): String? {
     }.getOrNull()?.takeIf { it.isNotBlank() }
 }
 
-private fun formatAndroidDocumentUri(context: Context, uri: Uri): String {
+internal fun formatAndroidDocumentUri(context: Context, uri: Uri): String {
     val documentId = runCatching {
         when {
             DocumentsContract.isDocumentUri(context, uri) -> DocumentsContract.getDocumentId(uri)
@@ -546,7 +546,7 @@ private fun formatAndroidDocumentUri(context: Context, uri: Uri): String {
         ?: "Selected document"
 }
 
-private suspend fun importAndroidFfmpegBinary(context: Context, uri: Uri): Pair<File, String> =
+internal suspend fun importAndroidFfmpegBinary(context: Context, uri: Uri): Pair<File, String> =
     withContext(Dispatchers.IO) {
         val displayName = context.contentResolver.query(
             uri,
@@ -579,7 +579,7 @@ private suspend fun importAndroidFfmpegBinary(context: Context, uri: Uri): Pair<
         }
     }
 
-private fun Bundle.toAudioExportCompletion(): AudioExportCompletion {
+internal fun Bundle.toAudioExportCompletion(): AudioExportCompletion {
     val title = getString("trackTitle") ?: "Exported audio"
     return AudioExportCompletion(
         outputName = getString("outputName") ?: title,
@@ -595,7 +595,7 @@ private fun Bundle.toAudioExportCompletion(): AudioExportCompletion {
     )
 }
 
-private suspend fun AudioExportCompletion.shareableUri(context: Context): Uri? =
+internal suspend fun AudioExportCompletion.shareableUri(context: Context): Uri? =
     withContext(Dispatchers.IO) {
         val parsed = Uri.parse(outputLocation)
         when (parsed.scheme) {
@@ -605,7 +605,7 @@ private suspend fun AudioExportCompletion.shareableUri(context: Context): Uri? =
         }
     }
 
-private fun File.toShareableUri(context: Context): Uri? {
+internal fun File.toShareableUri(context: Context): Uri? {
     if (!isFile) return null
     return runCatching {
         FileProvider.getUriForFile(
@@ -627,7 +627,7 @@ private fun File.toShareableUri(context: Context): Uri? {
     }
 }
 
-private suspend fun AudioExportCompletion.localPlayableFile(context: Context): File? =
+internal suspend fun AudioExportCompletion.localPlayableFile(context: Context): File? =
     withContext(Dispatchers.IO) {
         runCatching {
             val parsed = Uri.parse(outputLocation)

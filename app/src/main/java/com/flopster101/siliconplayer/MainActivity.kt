@@ -337,6 +337,12 @@ class MainActivity : AppCompatActivity() {
     private var initialFileToOpen: File? = null
     private var initialFileFromExternalIntent: Boolean = false
     private var xmlShellHost: MainXmlShellHost? = null
+    private val xmlAudioExportBinaryPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> xmlShellHost?.onXmlAudioExportBinaryPicked(uri) }
+    private val xmlAudioExportDestinationPicker = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*")
+    ) { uri -> xmlShellHost?.onXmlAudioExportDestinationPicked(uri) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val bootPrefs = corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
@@ -460,6 +466,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    fun launchXmlAudioExportBinaryPicker() {
+        xmlAudioExportBinaryPicker.launch(arrayOf("*/*"))
+    }
+
+    fun launchXmlAudioExportDestinationPicker(suggestedName: String) {
+        xmlAudioExportDestinationPicker.launch(suggestedName)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

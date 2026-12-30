@@ -239,22 +239,12 @@ import com.flopster101.siliconplayer.audio.writeEffectPresets
 import com.flopster101.siliconplayer.audio.writeGlobalEffectChain
 import com.flopster101.siliconplayer.audio.writePlaylistEffectChain
 import com.flopster101.siliconplayer.audio.writeSongEffectChain
-import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.AudioOutputDetailsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.PlayerSelectorsXmlDialogs
-import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialogHandle
-import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportRequest
-import com.flopster101.siliconplayer.export.AudioExportCodec
-import com.flopster101.siliconplayer.export.AudioExportContainer
 import com.flopster101.siliconplayer.export.AudioExportDialogSource
-import com.flopster101.siliconplayer.export.AudioExportEncoder
-import com.flopster101.siliconplayer.export.AudioExportFfmpegMode
-import com.flopster101.siliconplayer.export.AudioExportLoopType
-import com.flopster101.siliconplayer.export.AudioExportRenderOptions
-import com.flopster101.siliconplayer.export.AudioExportRepeatMode
-import com.flopster101.siliconplayer.export.AudioExportSampleFormat
-import com.flopster101.siliconplayer.export.AudioExportUiRequest
-import com.flopster101.siliconplayer.export.AndroidAudioExportService
+import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialogController
+import com.flopster101.siliconplayer.platform.AndroidAudioExportSession
+import com.flopster101.siliconplayer.GmeDefaults
 import com.flopster101.siliconplayer.ui.xml.dialogs.AddToPlaylistSheetHandle
 import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelControlsXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
@@ -1253,6 +1243,8 @@ class MainXmlShellHost(
         soundFontNoticeDialog = null
         soundFontDownloadController?.dismiss()
         soundFontDownloadController = null
+        audioExportDialogController?.forceClose()
+        audioExportDialogController = null
         updateChannelScopeCapture(null)
         visualizerRenderer?.release()
         visualizerRenderer = null
@@ -2182,131 +2174,96 @@ class MainXmlShellHost(
         )
     }
 
-    private fun showExportAudioDialog(path: String, title: String?, artist: String?) {
-        val file = File(path)
-        val displayTitle = title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(file.name)
-        val baseName = file.nameWithoutExtension.ifBlank { displayTitle }
-        AudioExportXmlDialog.show(
-            context = activity,
-            sourceTitle = displayTitle,
-            suggestedBaseName = baseName,
-            sourceMeta = artist ?: file.parentFile?.name.orEmpty(),
-            durationText = if (path == activeTrackPath && activeTrackDuration > 0.0) formatClock(activeTrackDuration) else ""
-        ) { request, handle ->
-            startXmlAudioExport(request, handle, path, displayTitle, artist)
-        }
+    fun onXmlAudioExportBinaryPicked(uri: android.net.Uri?) {
+        uri ?: return
+        audioExportSession?.onBinaryPicked(uri)
     }
 
-    private fun startXmlAudioExport(
-        request: AudioExportRequest,
-        handle: AudioExportXmlDialogHandle,
+    fun onXmlAudioExportDestinationPicked(uri: android.net.Uri?) {
+        uri ?: return
+        audioExportSession?.onDestinationPicked(uri)
+    }
+
+    private fun ensureAudioExportSession(): AndroidAudioExportSession {
+        audioExportSession?.let { return it }
+        return AndroidAudioExportSession(
+            context = activity.applicationContext,
+            prefs = shellAppPrefs,
+            onToast = { message ->
+                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+            },
+            onStateChanged = { audioExportDialogController?.onStateChanged() },
+            onPlayCompletion = { file ->
+                loadAndPlayTrack(file.absolutePath, title = null, artist = null, expandPlayer = true)
+            },
+            launchBinaryPicker = {
+                (activity as? MainActivity)?.launchXmlAudioExportBinaryPicker()
+            },
+            launchDestinationPicker = { suggestedName ->
+                (activity as? MainActivity)?.launchXmlAudioExportDestinationPicker(suggestedName)
+            }
+        ).also { audioExportSession = it }
+    }
+
+    private fun buildAudioExportSource(
         path: String,
-        title: String,
+        title: String?,
         artist: String?
-    ) {
+    ): AudioExportDialogSource {
         val file = File(path)
-        if (!file.isFile) {
-            handle.dismiss()
-            Toast.makeText(activity, "Audio export requires a local file", Toast.LENGTH_SHORT).show()
-            return
+        val displayTitle = title?.takeIf { it.isNotBlank() }
+            ?: inferredDisplayTitleForName(file.name)
+        val isCurrent = samePath(path, activeTrackSourceId) || samePath(path, activeTrackPath)
+        val reliableDuration = isCurrent &&
+            hasReliableDuration(activeTrackPlaybackCapabilities) &&
+            activeTrackDuration.isFinite() && activeTrackDuration > 0.0
+        val decoder = if (isCurrent) {
+            activeTrackDecoder?.takeIf { it.isNotBlank() }?.let { pluginNameForCoreName(it) ?: it }
+        } else null
+        return AudioExportDialogSource(
+            sourceId = path,
+            filePath = file.absolutePath,
+            title = displayTitle,
+            artist = artist.orEmpty(),
+            decoderName = decoder,
+            subtuneIndex = if (isCurrent && activeTrackSubtuneCount > 1) {
+                activeTrackCurrentSubtuneIndex
+            } else 0,
+            subtuneCount = if (isCurrent) activeTrackSubtuneCount.coerceAtLeast(1) else 1,
+            durationSeconds = if (isCurrent && activeTrackDuration.isFinite() && activeTrackDuration > 0.0) {
+                activeTrackDuration
+            } else {
+                GmeDefaults.unknownDurationSeconds.toDouble()
+            },
+            durationReliable = reliableDuration
+        )
+    }
+
+    private fun showExportAudioDialog(path: String, title: String?, artist: String?) {
+        showAudioExportDialog(buildAudioExportSource(path, title, artist))
+    }
+
+    private fun showAudioExportDialog(source: AudioExportDialogSource) {
+        val session = ensureAudioExportSession()
+        audioExportDialogController?.forceClose()
+        audioExportDialogController = null
+        val state = session.executionState
+        if (!state.running && state.completion != null) {
+            session.clearCompletion()
         }
-        val container = when (request.format) {
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.M4A -> AudioExportContainer.M4a
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.WAV -> AudioExportContainer.Wav
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.FLAC -> AudioExportContainer.Flac
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.MP3 -> AudioExportContainer.Mp3
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.OPUS -> AudioExportContainer.Ogg
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.MP4 -> AudioExportContainer.M4a
-        }
-        val codec = when (request.format) {
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.M4A,
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.MP4 -> AudioExportCodec.Aac
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.WAV -> AudioExportCodec.Pcm24
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.FLAC -> AudioExportCodec.Flac
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.MP3 -> AudioExportCodec.Mp3
-            com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportFormatOption.OPUS -> AudioExportCodec.Opus
-        }
-        val bitrate = request.quality.substringBefore(' ').toIntOrNull()?.let { it * 1000 }
-        val baseName = request.outputBaseName.ifBlank { file.nameWithoutExtension }
-        val isCurrent = samePath(path, activeTrackPath)
-        val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
-            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                val data = resultData ?: Bundle.EMPTY
-                when (resultCode) {
-                    AndroidAudioExportService.RESULT_PROGRESS -> {
-                        val rendered = data.getLong("renderedFrames")
-                        val total = data.getLong("totalFrames")
-                        val percent = if (total > 0L) ((rendered * 100L) / total).toInt() else 0
-                        handle.updateProgress(percent, "Encoding audio…")
-                    }
-                    AndroidAudioExportService.RESULT_COMPLETE -> {
-                        val outputName = data.getString("outputName") ?: baseName
-                        handle.updateProgress(100, "Done")
-                        handle.dismiss()
-                        Toast.makeText(activity, "Exported $outputName", Toast.LENGTH_SHORT).show()
-                    }
-                    AndroidAudioExportService.RESULT_CANCELLED -> {
-                        handle.dismiss()
-                        Toast.makeText(activity, "Audio export cancelled", Toast.LENGTH_SHORT).show()
-                    }
-                    AndroidAudioExportService.RESULT_ERROR -> {
-                        handle.dismiss()
-                        Toast.makeText(
-                            activity,
-                            data.getString("error") ?: "Audio export failed",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
+        var controllerRef: AudioExportXmlDialogController? = null
+        val controller = AudioExportXmlDialogController(
+            activity = activity,
+            source = source,
+            session = session
+        ) {
+            if (audioExportDialogController === controllerRef) {
+                audioExportDialogController = null
             }
         }
-        val exportRequest = AudioExportUiRequest(
-            source = AudioExportDialogSource(
-                sourceId = path,
-                filePath = file.absolutePath,
-                title = title,
-                artist = artist.orEmpty(),
-                decoderName = if (isCurrent) activeTrackDecoder else null,
-                subtuneIndex = 0,
-                subtuneCount = 1,
-                durationSeconds = if (isCurrent) activeTrackDuration else 0.0,
-                durationReliable = true
-            ),
-            encoder = AudioExportEncoder.MediaCodec,
-            container = container,
-            codec = codec,
-            bitrateBps = bitrate,
-            ffmpegMode = AudioExportFfmpegMode.Easy,
-            ffmpegArguments = "",
-            externalBinaryLocation = null,
-            destinationLocation = AndroidAudioExportService.DESTINATION_MUSIC,
-            overwriteExisting = false,
-            destinationName = "$baseName.${container.extension}",
-            includeMetadata = true,
-            loopType = AudioExportLoopType.Repeat,
-            repeatMode = AudioExportRepeatMode.Track,
-            repeatCount = 1,
-            loopDurationSeconds = null,
-            renderOptions = AudioExportRenderOptions(
-                sampleRateHz = request.sampleRateHz,
-                sampleFormat = AudioExportSampleFormat.Pcm24,
-                endFadeDurationMs = null,
-                endFadeCurve = null,
-                useActiveGain = true,
-                useActiveEffects = request.includeEffects
-            )
-        )
-        handle.updateProgress(0, "Starting export…")
-        try {
-            AndroidAudioExportService.start(activity.applicationContext, exportRequest, receiver)
-        } catch (error: Exception) {
-            handle.dismiss()
-            Toast.makeText(
-                activity,
-                error.message ?: "Could not start audio export",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+        controllerRef = controller
+        audioExportDialogController = controller
+        controller.show()
     }
 
     private fun toggleFavoriteSource(path: String, title: String?, artist: String?) {
@@ -2544,6 +2501,8 @@ class MainXmlShellHost(
     private var remoteOpenJob: Job? = null
     private var soundFontNoticeDialog: androidx.appcompat.app.AlertDialog? = null
     private var soundFontDownloadController: SoundFontDownloadXmlController? = null
+    private var audioExportSession: AndroidAudioExportSession? = null
+    private var audioExportDialogController: AudioExportXmlDialogController? = null
     private var lastRemoteStatusPostedMs = 0L
 
     private fun publishRemoteLoadStatus(status: RemoteLoadUiState) {
@@ -5380,21 +5339,8 @@ class MainXmlShellHost(
         }
 
         override fun onExportAudio() {
-            val path = activeTrackPath
-            if (path != null) {
-                showExportAudioDialog(path, activeTrackTitle, activeTrackArtist)
-            } else {
-                AudioExportXmlDialog.show(
-                    context = activity,
-                    sourceTitle = activeTrackTitle.ifBlank { "Track" },
-                    suggestedBaseName = activeTrackTitle.ifBlank { "export" },
-                    sourceMeta = activeTrackArtist,
-                    durationText = if (activeTrackDuration > 0.0) formatTime(activeTrackDuration) else ""
-                ) { _, handle ->
-                    handle.dismiss()
-                    Toast.makeText(activity, "Export queued", Toast.LENGTH_SHORT).show()
-                }
-            }
+            val path = activeTrackSourceId ?: activeTrackPath ?: return
+            showExportAudioDialog(path, activeTrackTitle, activeTrackArtist)
         }
 
         override fun onSeekToSeconds(seconds: Double) = seekToSeconds(seconds)

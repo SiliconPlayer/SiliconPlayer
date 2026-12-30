@@ -118,7 +118,11 @@ internal class FloatingXmlDialogHandle(
     val dialog: AlertDialog,
     val scrollView: MaxHeightScrollView,
     val bodyContainer: LinearLayout,
-    val confirmButton: MaterialButton? = null
+    val confirmButton: MaterialButton? = null,
+    val titleView: TextView? = null,
+    val dialogRoot: ViewGroup? = null,
+    val headerRow: ViewGroup? = null,
+    val footerRow: ViewGroup? = null
 )
 
 internal class DialogSelectableCardHandle(
@@ -606,6 +610,7 @@ internal fun createFloatingXmlDialog(
         .create()
 
     var createdConfirmBtn: MaterialButton? = null
+    var createdFooterRow: ViewGroup? = null
     val hasConfirm = confirmText != null && onConfirmClick != null
     if (hasConfirm || dismissText != null || leadingFooterAction != null) {
         val footerRow = LinearLayout(context).apply {
@@ -613,6 +618,7 @@ internal fun createFloatingXmlDialog(
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(palette.dp(footerHorizontalPaddingDp), palette.dp(8), palette.dp(footerHorizontalPaddingDp), palette.dp(18))
         }
+        createdFooterRow = footerRow
         if (leadingFooterAction != null) {
             footerRow.addView(leadingFooterAction)
             footerRow.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
@@ -695,7 +701,16 @@ internal fun createFloatingXmlDialog(
     if (onCancel != null) {
         dialog.setOnCancelListener { onCancel() }
     }
-    return FloatingXmlDialogHandle(dialog, scroll, body, createdConfirmBtn)
+    return FloatingXmlDialogHandle(
+        dialog = dialog,
+        scrollView = scroll,
+        bodyContainer = body,
+        confirmButton = createdConfirmBtn,
+        titleView = titleView,
+        dialogRoot = dialogRoot,
+        headerRow = headerRow,
+        footerRow = createdFooterRow
+    )
 }
 
 internal fun showFloatingConfirmDialog(
