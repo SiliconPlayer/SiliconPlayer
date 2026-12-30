@@ -323,6 +323,7 @@ class MainXmlShellHost(
     private var activeView: MainView = MainView.Home
     private var previousNonSettingsView: MainView = MainView.Home
     private var isPlayerExpanded: Boolean = false
+    private var collapseDragInProgress: Boolean = false
     private var lastBottomInsetPx: Int = 0
     private val prewarmQueue = ArrayDeque<MainView>()
     private var prewarmScheduled: Boolean = false
@@ -1386,7 +1387,7 @@ class MainXmlShellHost(
         if (!animated) {
             container.isVisible = expanded
             container.translationY = 0f
-            content.visibility = if (expanded) android.view.View.INVISIBLE else android.view.View.VISIBLE
+            updateMainContentVisibility()
             setMiniOverlayVisible(!expanded && isPlayerSurfaceVisible, animated = false)
             return
         }
@@ -1398,11 +1399,7 @@ class MainXmlShellHost(
                 .translationY(0f)
                 .setDuration(240L)
                 .setInterpolator(FastOutSlowInInterpolator())
-                .withEndAction {
-                    if (isPlayerExpanded) {
-                        content.visibility = android.view.View.INVISIBLE
-                    }
-                }
+                .withEndAction { updateMainContentVisibility() }
                 .start()
             setMiniOverlayVisible(false, animated = false)
         } else {
@@ -1422,6 +1419,16 @@ class MainXmlShellHost(
                         }
                     }
                 }.start()
+        }
+    }
+
+    private fun updateMainContentVisibility() {
+        binding.mainContentContainer.visibility = if (
+            shouldDrawXmlPlayerBackground(isPlayerExpanded, collapseDragInProgress)
+        ) {
+            android.view.View.VISIBLE
+        } else {
+            android.view.View.INVISIBLE
         }
     }
 
@@ -5266,6 +5273,10 @@ class MainXmlShellHost(
     private fun defaultPlayerCallbacks() = object : PlayerViewController.Callbacks {
         override fun onCollapse() = setPlayerExpanded(false)
         override fun onCollapseFromSwipe() = setPlayerExpanded(false, animated = false)
+        override fun onCollapseDragProgressChanged(inProgress: Boolean) {
+            collapseDragInProgress = inProgress
+            updateMainContentVisibility()
+        }
         override fun onOutputRouteClick() = showAudioOutputDetailsDialog()
         override fun onOpenPlaylist() = showActivePlaylistSelector()
         override fun onToggleFavorite() = toggleCurrentTrackFavorite()

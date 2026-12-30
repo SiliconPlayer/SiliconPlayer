@@ -47,6 +47,7 @@ class PlayerViewController(
     interface Callbacks {
         fun onCollapse()
         fun onCollapseFromSwipe()
+        fun onCollapseDragProgressChanged(inProgress: Boolean)
         fun onOutputRouteClick()
         fun onOpenPlaylist()
         fun onToggleFavorite()
@@ -161,6 +162,8 @@ class PlayerViewController(
     private var tapMoved = false
     private var draggingDown = false
     private var dragTranslation = 0f
+    private var collapseDragInProgress = false
+    private val collapseDragAnimToken = PlayerAnimations.Token()
     private var fullscreenAffordanceVisible = false
     private val hideFullscreenAffordanceRunnable = Runnable { setFullscreenAffordance(false) }
     private var swipeOffsetPx = 0f
@@ -617,6 +620,8 @@ class PlayerViewController(
         binding.playerRoot.translationY = 0f
         draggingDown = false
         dragTranslation = 0f
+        collapseDragAnimToken.invalidate()
+        setCollapseDragInProgress(false)
         setFullscreenAffordance(false)
     }
 
@@ -1553,7 +1558,10 @@ class PlayerViewController(
                         return@setOnTouchListener true
                     }
                     if (!draggingDown && dy > slop) {
+                        collapseDragAnimToken.invalidate()
+                        v.animate().cancel()
                         draggingDown = true
+                        setCollapseDragInProgress(true)
                     }
                     if (draggingDown) {
                         dragTranslation = dy.coerceAtLeast(0f)
@@ -1611,6 +1619,7 @@ class PlayerViewController(
                     }
                     tapCandidate = false
                     if (draggingDown) {
+                        val token = collapseDragAnimToken.next()
                         val rootHeight = v.height.coerceAtLeast(1)
                         if (dragTranslation >= decisionThreshold) {
                             val remaining = (rootHeight - dragTranslation).coerceAtLeast(0f)
@@ -1621,6 +1630,9 @@ class PlayerViewController(
                                 .withEndAction {
                                     callbacks.onCollapseFromSwipe()
                                     v.translationY = 0f
+                                    if (collapseDragAnimToken.matches(token)) {
+                                        setCollapseDragInProgress(false)
+                                    }
                                 }
                                 .start()
                         } else {
@@ -1629,6 +1641,11 @@ class PlayerViewController(
                             v.animate()
                                 .translationY(0f)
                                 .setDuration(duration)
+                                .withEndAction {
+                                    if (collapseDragAnimToken.matches(token)) {
+                                        setCollapseDragInProgress(false)
+                                    }
+                                }
                                 .start()
                         }
                     }
@@ -1639,6 +1656,12 @@ class PlayerViewController(
                 else -> true
             }
         }
+    }
+
+    private fun setCollapseDragInProgress(inProgress: Boolean) {
+        if (collapseDragInProgress == inProgress) return
+        collapseDragInProgress = inProgress
+        callbacks.onCollapseDragProgressChanged(inProgress)
     }
 
     private fun configureSwipePreview(state: UiState) {
