@@ -108,6 +108,7 @@ object SiliconPopupMenu {
             elevation = (if (materialDropdownStyle) 3f else 8f) * density
         }
 
+        val actionRows = ArrayList<View>()
         entries.forEach { entry ->
             when (entry) {
                 is Entry.SectionHeader -> {
@@ -227,6 +228,7 @@ object SiliconPopupMenu {
                         row.addView(trailing)
                     }
 
+                    actionRows.add(row)
                     column.addView(
                         row,
                         LinearLayout.LayoutParams(
@@ -270,6 +272,10 @@ object SiliconPopupMenu {
                 .coerceAtMost((visibleFrame.bottom - popupHeight - marginPx).coerceAtLeast(visibleFrame.top + marginPx))
         }
 
+        column.layoutParams = column.layoutParams.apply { width = ViewGroup.LayoutParams.MATCH_PARENT }
+        actionRows.forEach { row ->
+            row.layoutParams = row.layoutParams.apply { width = ViewGroup.LayoutParams.MATCH_PARENT }
+        }
         popup.width = desiredWidth
         popup.height = popupHeight
 
