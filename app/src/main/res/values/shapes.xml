@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ShapeAppearance.SiliconPlayer.Corner.ExtraSmall" parent="ShapeAppearance.Material3.Corner.ExtraSmall">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/radius_card</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.Corner.Small" parent="ShapeAppearance.Material3.Corner.Small">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/radius_card</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.Corner.Medium" parent="ShapeAppearance.Material3.Corner.Medium">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/radius_panel</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.Corner.Large" parent="ShapeAppearance.Material3.Corner.Large">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/radius_dialog</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.Corner.ExtraLarge" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/radius_sheet</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.Card" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/radius_card</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.Pill" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">50%</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.CardSegment.Single" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/radius_panel</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.CardSegment.First" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">@dimen/radius_panel</item>
+        <item name="cornerSizeTopRight">@dimen/radius_panel</item>
+        <item name="cornerSizeBottomLeft">@dimen/radius_inner</item>
+        <item name="cornerSizeBottomRight">@dimen/radius_inner</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.CardSegment.Middle" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/radius_inner</item>
+    </style>
+
+    <style name="ShapeAppearance.SiliconPlayer.CardSegment.Last" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">@dimen/radius_inner</item>
+        <item name="cornerSizeTopRight">@dimen/radius_inner</item>
+        <item name="cornerSizeBottomLeft">@dimen/radius_panel</item>
+        <item name="cornerSizeBottomRight">@dimen/radius_panel</item>
+    </style>
+</resources>

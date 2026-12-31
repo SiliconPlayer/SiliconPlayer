@@ -1,6 +1,73 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SiliconPlayer" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/launcher_icon_background</item>
+    <style name="Base.Theme.SiliconPlayer" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">?android:attr/colorBackground</item>
+        <item name="android:colorBackground">@color/md_theme_background</item>
+        <item name="colorOnBackground">@color/md_theme_onBackground</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+
+        <item name="colorPrimary">@color/md_theme_primary</item>
+        <item name="colorOnPrimary">@color/md_theme_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/md_theme_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/md_theme_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/md_theme_secondary</item>
+        <item name="colorOnSecondary">@color/md_theme_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/md_theme_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/md_theme_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/md_theme_tertiary</item>
+        <item name="colorOnTertiary">@color/md_theme_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/md_theme_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/md_theme_onTertiaryContainer</item>
+
+        <item name="colorSurface">@color/md_theme_surface</item>
+        <item name="colorOnSurface">@color/md_theme_onSurface</item>
+        <item name="colorSurfaceDim">@color/md_theme_surfaceDim</item>
+        <item name="colorSurfaceBright">@color/md_theme_surfaceBright</item>
+        <item name="colorSurfaceContainerLowest">@color/md_theme_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/md_theme_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/md_theme_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/md_theme_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/md_theme_surfaceContainerHighest</item>
+        <item name="colorSurfaceVariant">@color/md_theme_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/md_theme_onSurfaceVariant</item>
+        <item name="colorOutline">@color/md_theme_outline</item>
+        <item name="colorOutlineVariant">@color/md_theme_outlineVariant</item>
+
+        <item name="shapeAppearanceCornerExtraSmall">@style/ShapeAppearance.SiliconPlayer.Corner.ExtraSmall</item>
+        <item name="shapeAppearanceCornerSmall">@style/ShapeAppearance.SiliconPlayer.Corner.Small</item>
+        <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.SiliconPlayer.Corner.Medium</item>
+        <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.SiliconPlayer.Corner.Large</item>
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.SiliconPlayer.Corner.ExtraLarge</item>
+
+        <item name="textAppearanceDisplayLarge">@style/TextAppearance.SiliconPlayer.DisplayLarge</item>
+        <item name="textAppearanceDisplayMedium">@style/TextAppearance.SiliconPlayer.DisplayMedium</item>
+        <item name="textAppearanceDisplaySmall">@style/TextAppearance.SiliconPlayer.DisplaySmall</item>
+        <item name="textAppearanceHeadlineLarge">@style/TextAppearance.SiliconPlayer.HeadlineLarge</item>
+        <item name="textAppearanceHeadlineMedium">@style/TextAppearance.SiliconPlayer.HeadlineMedium</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.SiliconPlayer.HeadlineSmall</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.SiliconPlayer.TitleLarge</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.SiliconPlayer.TitleMedium</item>
+        <item name="textAppearanceTitleSmall">@style/TextAppearance.SiliconPlayer.TitleSmall</item>
+        <item name="textAppearanceBodyLarge">@style/TextAppearance.SiliconPlayer.BodyLarge</item>
+        <item name="textAppearanceBodyMedium">@style/TextAppearance.SiliconPlayer.BodyMedium</item>
+        <item name="textAppearanceBodySmall">@style/TextAppearance.SiliconPlayer.BodySmall</item>
+        <item name="textAppearanceLabelLarge">@style/TextAppearance.SiliconPlayer.LabelLarge</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance.SiliconPlayer.LabelMedium</item>
+        <item name="textAppearanceLabelSmall">@style/TextAppearance.SiliconPlayer.LabelSmall</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.SiliconPlayer.MaterialAlertDialog</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.SiliconPlayer.MaterialAlertDialog</item>
+    </style>
+
+    <style name="Theme.SiliconPlayer" parent="Base.Theme.SiliconPlayer" />
+
+    <style name="ThemeOverlay.SiliconPlayer.Amoled" parent="">
+        <item name="android:colorBackground">#000000</item>
+        <item name="colorSurface">#000000</item>
+        <item name="colorSurfaceContainerLowest">#000000</item>
+        <item name="colorSurfaceContainerLow">#0D0E14</item>
+        <item name="colorSurfaceContainer">#141620</item>
+        <item name="colorSurfaceContainerHigh">#1C1F2D</item>
+        <item name="colorSurfaceContainerHighest">#25293B</item>
     </style>
 </resources>

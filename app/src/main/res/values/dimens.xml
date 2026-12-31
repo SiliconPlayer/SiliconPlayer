@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="radius_none">0dp</dimen>
+    <dimen name="radius_inner">4dp</dimen>
+    <dimen name="radius_tiny">6dp</dimen>
+    <dimen name="radius_small">8dp</dimen>
+    <dimen name="radius_compact">10dp</dimen>
+    <dimen name="radius_chip">11dp</dimen>
+    <dimen name="radius_control_compact">12dp</dimen>
+    <dimen name="radius_control">14dp</dimen>
+    <dimen name="radius_card">16dp</dimen>
+    <dimen name="radius_control_roomy">18dp</dimen>
+    <dimen name="radius_panel">20dp</dimen>
+    <dimen name="radius_dialog">24dp</dimen>
+    <dimen name="radius_sheet">28dp</dimen>
+
+    <dimen name="connected_group_gap">2dp</dimen>
+    <dimen name="connected_group_height">40dp</dimen>
+    <dimen name="connected_group_padding_h">12dp</dimen>
+    <dimen name="connected_group_icon_size">18dp</dimen>
+    <dimen name="connected_group_icon_gap">6dp</dimen>
+    <dimen name="connected_btn_outer_corner">20dp</dimen>
+    <dimen name="connected_btn_inner_corner">8dp</dimen>
+    <dimen name="connected_btn_pressed_corner">6dp</dimen>
+
+    <dimen name="slider_track_height">12dp</dimen>
+    <dimen name="slider_inner_corner">2dp</dimen>
+    <dimen name="slider_gap">8dp</dimen>
+    <dimen name="slider_tick_radius">1.5dp</dimen>
+
+    <dimen name="progress_track_height">6dp</dimen>
+    <dimen name="progress_gap">4dp</dimen>
+
+    <dimen name="spacing_xxs">2dp</dimen>
+    <dimen name="spacing_xs">4dp</dimen>
+    <dimen name="spacing_sm">8dp</dimen>
+    <dimen name="spacing_md">12dp</dimen>
+    <dimen name="spacing_lg">16dp</dimen>
+    <dimen name="spacing_xl">20dp</dimen>
+    <dimen name="spacing_xxl">24dp</dimen>
+    <dimen name="card_segment_gap">2dp</dimen>
+</resources>
