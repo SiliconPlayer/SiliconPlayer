@@ -1,6 +1,7 @@
 package com.flopster101.siliconplayer.ui.visualization.gl
 
 import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigSink
+import kotlin.math.roundToInt
 
 internal object SiliconVisConfigSink : VisualizationConfigSink {
     override fun setMode(handle: Long, mode: Int) =
@@ -19,7 +20,9 @@ internal object SiliconVisConfigSink : VisualizationConfigSink {
         antialiasMethod: Int
     ) {
         SiliconVisNativeBridge.nativeSetContrastMode(handle, contrastMode)
-        SiliconVisNativeBridge.nativeSetContrastScrim(handle, contrastScrimArgb)
+        val scrimAlpha = ((contrastScrimArgb ushr 24) * visualAlpha.coerceIn(0f, 1f)).roundToInt()
+        val fadedScrimArgb = (contrastScrimArgb and 0x00FFFFFF) or (scrimAlpha shl 24)
+        SiliconVisNativeBridge.nativeSetContrastScrim(handle, fadedScrimArgb)
         SiliconVisNativeBridge.nativeSetShowArtworkBackground(handle, showArtworkBackground)
         SiliconVisNativeBridge.nativeSetBackdropMonochrome(handle, monochromeBackdrop)
         SiliconVisNativeBridge.nativeSetVisualAlpha(handle, visualAlpha)

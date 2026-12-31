@@ -344,6 +344,7 @@ internal class SiliconNativeVkRenderThread(
     private val localTextPusher = ChannelScopeTextPusher(localTextSetters)
     private var localLastTextPollNs = 0L
     private var pausedFrameRendered = false
+    private var pausedFrameVisualAlpha = 1f
     private var lastTickNs = 0L
     private val vulkanFrameLimit = FrameLimitState()
     @Volatile private var cachedFpsModeKey: String? = null
@@ -603,10 +604,13 @@ internal class SiliconNativeVkRenderThread(
             val fadeSettled = !isFadeMode || frame.visualAlpha <= 0.001f
             val transitionRendering =
                 System.nanoTime() < forceRenderUntilNs || transitionActive || transitionPending
-            if (pausedFrameRendered && !state.surfaceSizeChanged && fadeSettled && !transitionRendering) {
+            if (pausedFrameRendered && pausedFrameVisualAlpha == frame.visualAlpha &&
+                !state.surfaceSizeChanged && fadeSettled && !transitionRendering
+            ) {
                 return
             }
             pausedFrameRendered = true
+            pausedFrameVisualAlpha = frame.visualAlpha
         } else {
             if (pausedFrameRendered) {
                 drawFrameCount = 0L

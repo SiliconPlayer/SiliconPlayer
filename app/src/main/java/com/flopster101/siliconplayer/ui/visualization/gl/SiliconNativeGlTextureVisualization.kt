@@ -272,6 +272,7 @@ internal class SiliconNativeTextureRenderThread(
     private val localTextSetters = AndroidChannelScopeTextSetters()
     private val localTextPusher = ChannelScopeTextPusher(localTextSetters)
     private var pausedFrameRendered = false
+    private var pausedFrameVisualAlpha = 1f
     private var lastTickNs = 0L
     private var projectMAttached = false
     private var projectMSawStopped = false
@@ -598,10 +599,13 @@ internal class SiliconNativeTextureRenderThread(
             val fadeSettled = !isFadeMode || frame.visualAlpha <= 0.001f
             val transitionRendering =
                 System.nanoTime() < forceRenderUntilNs || transitionActive || transitionPending
-            if (pausedFrameRendered && !state.surfaceSizeChanged && fadeSettled && !transitionRendering) {
+            if (pausedFrameRendered && pausedFrameVisualAlpha == frame.visualAlpha &&
+                !state.surfaceSizeChanged && fadeSettled && !transitionRendering
+            ) {
                 return
             }
             pausedFrameRendered = true
+            pausedFrameVisualAlpha = frame.visualAlpha
         } else {
             if (pausedFrameRendered) {
                 drawFrameCount = 0L
