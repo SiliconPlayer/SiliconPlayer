@@ -1,0 +1,1221 @@
+package com.flopster101.siliconplayer.ui.xml.shell
+
+import android.content.Context
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import com.flopster101.siliconplayer.samePath
+import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.DecoderArtworkHint
+import com.flopster101.siliconplayer.DomainStoreDirs
+import com.flopster101.siliconplayer.HomePinnedEntry
+import com.flopster101.siliconplayer.MainActivity
+import com.flopster101.siliconplayer.MainView
+import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.PINNED_HOME_ENTRIES_LIMIT
+import com.flopster101.siliconplayer.PlaylistTrackEntry
+import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.RECENT_FILES_LIMIT_DEFAULT
+import com.flopster101.siliconplayer.RECENT_FOLDERS_LIMIT_DEFAULT
+import com.flopster101.siliconplayer.RecentPathEntry
+import com.flopster101.siliconplayer.StoredPlaylist
+import com.flopster101.siliconplayer.ThemeMode
+import com.flopster101.siliconplayer.VisualizationMode
+import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
+import com.flopster101.siliconplayer.databinding.ActivityMainShellBinding
+import com.flopster101.siliconplayer.ensureRecentArtworkThumbnailCached
+import com.flopster101.siliconplayer.formatByteCount
+import com.flopster101.siliconplayer.inferredDisplayTitleForName
+import com.flopster101.siliconplayer.inferredPrimaryExtensionForName
+import com.flopster101.siliconplayer.parseHttpSourceSpecFromInput
+import com.flopster101.siliconplayer.parseSmbSourceSpecFromInput
+import com.flopster101.siliconplayer.placeholderArtworkDrawableResIdForFile
+import com.flopster101.siliconplayer.platform.corePreferences
+import com.flopster101.siliconplayer.readPinnedHomeEntries
+import com.flopster101.siliconplayer.readPlaylistLibraryState
+import com.flopster101.siliconplayer.readRecentEntries
+import com.flopster101.siliconplayer.resolveDecoderArtworkHintForFileName
+import com.flopster101.siliconplayer.ui.screens.BrowserArchiveCapability
+import com.flopster101.siliconplayer.ui.screens.browserArchiveCapabilityForName
+import com.flopster101.siliconplayer.ui.xml.browser.BrowserEntryKind
+import com.flopster101.siliconplayer.ui.xml.browser.BrowserEntryUiItem
+import com.flopster101.siliconplayer.ui.xml.browser.BrowserTransitionDirection
+import com.flopster101.siliconplayer.ui.xml.browser.FileBrowserXmlFragment
+import com.flopster101.siliconplayer.ui.xml.browser.NetworkBrowserXmlFragment
+import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.AudioEffectsXmlState
+import com.flopster101.siliconplayer.ui.xml.dialogs.AudioExportXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelControlsXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.ChannelToggleState
+import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
+import com.flopster101.siliconplayer.ui.xml.dialogs.PlayWithCoreOption
+import com.flopster101.siliconplayer.ui.xml.dialogs.PlayWithXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.PlaylistChoiceItem
+import com.flopster101.siliconplayer.ui.xml.dialogs.PlaylistXmlDialogs
+import com.flopster101.siliconplayer.ui.xml.dialogs.TrackInfoXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.UrlOrPathXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.VisualizationPickerXmlDialogs
+import com.flopster101.siliconplayer.ui.xml.home.HomeXmlFragment
+import com.flopster101.siliconplayer.ui.xml.library.LibraryXmlFragment
+import com.flopster101.siliconplayer.ui.xml.player.PlayerViewController
+import com.flopster101.siliconplayer.ui.xml.settings.SettingsHostXmlFragment
+import com.flopster101.siliconplayer.ui.xml.theme.SiliconXmlThemeManager
+import com.flopster101.siliconplayer.writePinnedHomeEntries
+import com.flopster101.siliconplayer.writePlaylistLibraryState
+import com.flopster101.siliconplayer.writeRecentEntries
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+class MainXmlShellHost(
+    private val activity: AppCompatActivity,
+    private val playerCallbacks: PlayerViewController.Callbacks? = null,
+    private val miniPlayerCallbacks: MiniPlayerViewController.Callbacks? = null
+) {
+    private val binding: ActivityMainShellBinding =
+        ActivityMainShellBinding.inflate(activity.layoutInflater)
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var activeView: MainView = MainView.Home
+    private var previousNonSettingsView: MainView = MainView.Home
+    private var isPlayerExpanded: Boolean = false
+    private var lastBottomInsetPx: Int = 0
+
+    private var currentBrowserDir: File = Environment.getExternalStorageDirectory()
+    private var currentBrowserSearch: String = ""
+    private var activeTrackPath: String? = null
+    private var activeTrackTitle: String = ""
+    private var activeTrackArtist: String = ""
+    private var activeTrackDecoder: String? = null
+    private var activeTrackDuration: Double = 0.0
+    private var activeTrackPosition: Double = 0.0
+    private var hasTrackLoaded: Boolean = false
+
+    private val decoderExtensionHints: Map<String, DecoderArtworkHint> by lazy {
+        runCatching { buildDecoderExtensionArtworkHintMap() }.getOrDefault(emptyMap())
+    }
+
+    lateinit var miniPlayerController: MiniPlayerViewController
+        private set
+    lateinit var playerController: PlayerViewController
+        private set
+
+    private val playbackTicker = object : Runnable {
+        override fun run() {
+            syncLivePlaybackUi()
+            mainHandler.postDelayed(this, 250L)
+        }
+    }
+
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (isPlayerExpanded) {
+                setPlayerExpanded(false)
+                return
+            }
+            val currentFragment = activity.supportFragmentManager.findFragmentByTag(tagFor(activeView))
+            if (currentFragment is SettingsHostXmlFragment && currentFragment.popRoute()) {
+                return
+            }
+            if (currentFragment is NetworkBrowserXmlFragment && currentFragment.handleBack()) {
+                return
+            }
+            if (currentFragment is LibraryXmlFragment && currentFragment.handleBack()) {
+                return
+            }
+            if (activeView == MainView.Browser && navigateBrowserUp()) {
+                return
+            }
+            if (activeView != MainView.Home) {
+                selectDestination(MainView.Home)
+                return
+            }
+            isEnabled = false
+            activity.onBackPressedDispatcher.onBackPressed()
+            isEnabled = true
+        }
+    }
+
+    fun attach(savedInstanceState: Bundle?) {
+        activity.setContentView(binding.root)
+        activeView = savedInstanceState?.getString(STATE_ACTIVE_VIEW)
+            ?.let { runCatching { MainView.valueOf(it) }.getOrNull() }
+            ?: MainView.Home
+        isPlayerExpanded = savedInstanceState?.getBoolean(STATE_PLAYER_EXPANDED, false) ?: false
+
+        miniPlayerController = MiniPlayerViewController(
+            binding = binding.miniPlayer,
+            callbacks = miniPlayerCallbacks ?: defaultMiniCallbacks()
+        )
+        playerController = PlayerViewController(
+            binding = binding.expandedPlayer,
+            callbacks = playerCallbacks ?: defaultPlayerCallbacks()
+        )
+
+        setupInsets()
+        activity.onBackPressedDispatcher.addCallback(activity, backCallback)
+
+        restoreSessionPreview()
+        selectDestination(activeView, animated = false)
+        setPlayerExpanded(isPlayerExpanded, animated = false)
+        mainHandler.post(playbackTicker)
+    }
+
+    fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_ACTIVE_VIEW, activeView.name)
+        outState.putBoolean(STATE_PLAYER_EXPANDED, isPlayerExpanded)
+    }
+
+    fun onDestroy() {
+        mainHandler.removeCallbacks(playbackTicker)
+        ioExecutor.shutdownNow()
+        backCallback.remove()
+    }
+
+    fun renderMiniPlayer(state: MiniPlayerViewController.UiState) {
+        miniPlayerController.render(state)
+        binding.miniPlayerOverlayContainer.isVisible = state.visible && !isPlayerExpanded
+        updateChildBottomInsets()
+    }
+
+    fun renderExpandedPlayer(state: PlayerViewController.UiState) {
+        playerController.render(state)
+    }
+
+    fun setPlayerExpanded(expanded: Boolean, animated: Boolean = true) {
+        isPlayerExpanded = expanded
+        val container = binding.expandedPlayerOverlayContainer
+        if (!animated) {
+            container.isVisible = expanded
+            container.translationY = 0f
+            binding.miniPlayerOverlayContainer.isVisible = !expanded && hasTrackLoaded
+            updateChildBottomInsets()
+            return
+        }
+        if (expanded) {
+            container.isVisible = true
+            container.translationY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
+            container.animate().translationY(0f).setDuration(240L).start()
+            binding.miniPlayerOverlayContainer.isVisible = false
+        } else {
+            val targetY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
+            container.animate().translationY(targetY).setDuration(200L).withEndAction {
+                container.isVisible = false
+                container.translationY = 0f
+                binding.miniPlayerOverlayContainer.isVisible = hasTrackLoaded
+                updateChildBottomInsets()
+            }.start()
+        }
+    }
+
+    internal fun selectDestination(view: MainView, animated: Boolean = true) {
+        val previousView = activeView
+        if (view == MainView.Settings && previousView != MainView.Settings) {
+            previousNonSettingsView = previousView
+        }
+        activeView = view
+
+        val fm = activity.supportFragmentManager
+        val tx = fm.beginTransaction()
+        if (animated && previousView != view) {
+            val isBack = view == MainView.Home ||
+                (previousView == MainView.Settings && view == previousNonSettingsView)
+            if (isBack) {
+                tx.setCustomAnimations(
+                    R.anim.slide_in_left_quarter,
+                    R.anim.slide_out_right_quarter
+                )
+            } else {
+                tx.setCustomAnimations(
+                    R.anim.slide_in_right_full,
+                    R.anim.slide_out_left_quarter
+                )
+            }
+        }
+        MainView.entries.forEach { dest ->
+            val tag = tagFor(dest)
+            val existing = fm.findFragmentByTag(tag)
+            if (dest == view) {
+                if (existing == null) {
+                    val created = createFragmentFor(dest)
+                    tx.add(R.id.main_content_container, created, tag)
+                } else {
+                    wireFragmentHost(existing)
+                    tx.show(existing)
+                }
+            } else if (existing != null && !existing.isHidden) {
+                tx.hide(existing)
+            }
+        }
+        val postNavigate: () -> Unit = {
+            when (activeView) {
+                MainView.Home -> refreshHomeFragment()
+                MainView.Browser -> loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = false)
+                MainView.Network -> (fm.findFragmentByTag(tagFor(MainView.Network)) as? NetworkBrowserXmlFragment)?.refreshNodes()
+                MainView.Playlists -> (fm.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshData()
+                MainView.Settings -> Unit
+            }
+            updateChildBottomInsets()
+        }
+        if (animated && previousView != view) {
+            tx.commitAllowingStateLoss()
+            mainHandler.post(postNavigate)
+        } else {
+            tx.commitNowAllowingStateLoss()
+            postNavigate()
+        }
+    }
+
+    fun openLibraryOverlay() {
+        val fm = activity.supportFragmentManager
+        val existing = fm.findFragmentByTag(TAG_LIBRARY) ?: LibraryXmlFragment()
+        fm.beginTransaction()
+            .replace(R.id.main_content_container, existing, TAG_LIBRARY)
+            .addToBackStack(TAG_LIBRARY)
+            .commit()
+    }
+
+    private fun createFragmentFor(view: MainView): Fragment = when (view) {
+        MainView.Home -> HomeXmlFragment().also { wireFragmentHost(it) }
+        MainView.Playlists -> LibraryXmlFragment().also { wireFragmentHost(it) }
+        MainView.Network -> NetworkBrowserXmlFragment().also { wireFragmentHost(it) }
+        MainView.Browser -> FileBrowserXmlFragment().also { wireFragmentHost(it) }
+        MainView.Settings -> SettingsHostXmlFragment().also { wireFragmentHost(it) }
+    }
+
+    private fun wireFragmentHost(fragment: Fragment) {
+        when (fragment) {
+            is HomeXmlFragment -> {
+                fragment.host = object : HomeXmlFragment.Host {
+                    override fun isCurrentTrack(path: String, subtuneIndex: Int?) =
+                        this@MainXmlShellHost.isCurrentTrack(path, subtuneIndex)
+
+                    override fun onOpenUrlOrPath() {
+                        UrlOrPathXmlDialog.show(activity) { input -> openPathOrUrl(input) }
+                    }
+
+                    override fun onOpenSettings() = selectDestination(MainView.Settings)
+                    override fun onOpenFiles() {
+                        currentBrowserDir = Environment.getExternalStorageDirectory()
+                        selectDestination(MainView.Browser)
+                    }
+
+                    override fun onOpenLibrary() = selectDestination(MainView.Playlists)
+                    override fun onOpenNetwork() = selectDestination(MainView.Network)
+                    override fun onOpenFolder(path: String) = openFolderPath(path)
+                    override fun onPlayFile(path: String, title: String?, artist: String?) {
+                        loadAndPlayTrack(path, title, artist)
+                    }
+
+                    override fun onPlayWithFile(path: String, title: String?) {
+                        showPlayWithDialog(path, title)
+                    }
+
+                    override fun onAddFileToPlaylist(path: String, title: String?) {
+                        showAddToPlaylistDialog(path, title, artist = null)
+                    }
+
+                    override fun onExportAudioFile(path: String, title: String?) {
+                        showExportAudioDialog(path, title, artist = null)
+                    }
+
+                    override fun onToggleFavoriteFile(path: String, title: String?) {
+                        toggleFavoriteSource(path, title, artist = null)
+                    }
+
+                    override fun onOpenFileLocation(path: String) {
+                        val parent = File(path).parentFile
+                        if (parent != null && parent.isDirectory) {
+                            openFolderPath(parent.absolutePath)
+                        }
+                    }
+                }
+            }
+
+            is FileBrowserXmlFragment -> {
+                fragment.host = object : FileBrowserXmlFragment.Host {
+                    override fun onNavigateUp() {
+                        if (!navigateBrowserUp()) selectDestination(MainView.Home)
+                    }
+
+                    override fun onDirectoryTreeClick() {
+                        DirectoryTreeXmlSheet.show(activity, currentBrowserDir, "Browse Folders") { dir ->
+                            val direction = if (dir.absolutePath.length < currentBrowserDir.absolutePath.length) {
+                                BrowserTransitionDirection.BACKWARD
+                            } else {
+                                BrowserTransitionDirection.FORWARD
+                            }
+                            currentBrowserDir = dir
+                            currentBrowserSearch = ""
+                            loadDirectoryIntoBrowser(dir, restoreScroll = false, transition = direction)
+                        }
+                    }
+
+                    override fun onOpenStorageRoot(dir: File) {
+                        currentBrowserDir = dir
+                        currentBrowserSearch = ""
+                        loadDirectoryIntoBrowser(
+                            dir,
+                            restoreScroll = false,
+                            transition = BrowserTransitionDirection.FORWARD
+                        )
+                    }
+
+                    override fun onRefresh() {
+                        loadDirectoryIntoBrowser(
+                            currentBrowserDir,
+                            restoreScroll = true,
+                            transition = BrowserTransitionDirection.NONE,
+                            forceAppearAnimation = true
+                        )
+                    }
+
+                    override fun onSearchQueryChanged(query: String) {
+                        currentBrowserSearch = query
+                        loadDirectoryIntoBrowser(
+                            currentBrowserDir,
+                            restoreScroll = false,
+                            transition = BrowserTransitionDirection.NONE
+                        )
+                    }
+
+                    override fun onGoHome() = selectDestination(MainView.Home)
+                    override fun onOpenUrlOrPath() {
+                        UrlOrPathXmlDialog.show(activity) { input -> openPathOrUrl(input) }
+                    }
+                    override fun onOpenSettings() = selectDestination(MainView.Settings)
+                    override fun onBreadcrumbClick(path: String) {
+                        val target = File(path)
+                        if (target.isDirectory) {
+                            val direction = if (target.absolutePath.length < currentBrowserDir.absolutePath.length) {
+                                BrowserTransitionDirection.BACKWARD
+                            } else {
+                                BrowserTransitionDirection.FORWARD
+                            }
+                            currentBrowserDir = target
+                            loadDirectoryIntoBrowser(target, restoreScroll = false, transition = direction)
+                        }
+                    }
+
+                    override fun onOpenOrPlay(item: BrowserEntryUiItem) {
+                        val file = File(item.key)
+                        if (file.isDirectory) {
+                            val isUp = item.kind == BrowserEntryKind.PARENT_DIRECTORY
+                            currentBrowserDir = file
+                            currentBrowserSearch = ""
+                            loadDirectoryIntoBrowser(
+                                file,
+                                restoreScroll = isUp,
+                                transition = if (isUp) {
+                                    BrowserTransitionDirection.BACKWARD
+                                } else {
+                                    BrowserTransitionDirection.FORWARD
+                                }
+                            )
+                        } else {
+                            loadAndPlayTrack(file.absolutePath, item.title, null)
+                        }
+                    }
+
+                    override fun onPlayWith(item: BrowserEntryUiItem) {
+                        showPlayWithDialog(item.key, item.title)
+                    }
+
+                    override fun onAddToPlaylist(item: BrowserEntryUiItem) {
+                        showAddToPlaylistDialog(item.key, item.title, artist = null)
+                    }
+
+                    override fun onExportAudio(item: BrowserEntryUiItem) {
+                        showExportAudioDialog(item.key, item.title, artist = null)
+                    }
+
+                    override fun onToggleFavorite(item: BrowserEntryUiItem) {
+                        toggleFavoriteSource(item.key, item.title, artist = null)
+                    }
+
+                    override fun onPinHome(item: BrowserEntryUiItem) {
+                        togglePinnedHomeEntry(item.key, isFolder = item.kind == BrowserEntryKind.DIRECTORY, title = item.title)
+                    }
+
+                    override fun onDetails(item: BrowserEntryUiItem) {
+                        showFileDetailsDialog(item.key, item.title)
+                    }
+
+                    override fun onSelect(item: BrowserEntryUiItem) {
+                        Toast.makeText(activity, "Selected ${item.title}", Toast.LENGTH_SHORT).show()
+                    }
+
+                    override fun onDelete(item: BrowserEntryUiItem) {
+                        val file = File(item.key)
+                        PlaylistXmlDialogs.showDeleteConfirm(
+                            context = activity,
+                            title = if (file.isDirectory) "Delete folder?" else "Delete file?",
+                            message = "Permanently delete \"${item.title}\"?"
+                        ) {
+                            val deleted = runCatching {
+                                if (file.isDirectory) file.deleteRecursively() else file.delete()
+                            }.getOrDefault(false)
+                            if (deleted) {
+                                Toast.makeText(activity, "Deleted ${item.title}", Toast.LENGTH_SHORT).show()
+                                loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = true)
+                            } else {
+                                Toast.makeText(activity, "Unable to delete ${item.title}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            }
+
+            is NetworkBrowserXmlFragment -> {
+                fragment.host = object : NetworkBrowserXmlFragment.Host {
+                    override fun onNavigateBack() = selectDestination(MainView.Home)
+                    override fun onOpenRemoteInput(input: String) = openPathOrUrl(input)
+                }
+            }
+
+            is LibraryXmlFragment -> {
+                fragment.callbacks = object : LibraryXmlFragment.Callbacks {
+                    override fun isCurrentTrack(path: String, subtuneIndex: Int?) =
+                        this@MainXmlShellHost.isCurrentTrack(path, subtuneIndex)
+
+                    override fun onAddToPlaylist(path: String, title: String?, artist: String?) =
+                        showAddToPlaylistDialog(path, title, artist)
+
+                    override fun onToggleFavorite(path: String, title: String?, artist: String?) =
+                        toggleFavoriteSource(path, title, artist)
+
+                    override fun onToggleTrackPin(path: String, title: String?, isFolder: Boolean) =
+                        togglePinnedHomeEntry(path, isFolder, title)
+
+                    override fun onNavigateBack() = selectDestination(MainView.Home)
+                    override fun onSettingsRequested() = selectDestination(MainView.Settings)
+                    override fun onPlayTrack(path: String, title: String?, artist: String?) {
+                        loadAndPlayTrack(path, title, artist)
+                    }
+
+                    override fun onPlayWithTrack(path: String, title: String?) {
+                        showPlayWithDialog(path, title)
+                    }
+
+                    override fun onExportTrack(path: String, title: String?) {
+                        showExportAudioDialog(path, title, artist = null)
+                    }
+
+                    override fun onOpenLocation(path: String) {
+                        val parent = File(path).parentFile
+                        if (parent != null && parent.isDirectory) {
+                            openFolderPath(parent.absolutePath)
+                        }
+                    }
+                }
+            }
+
+            is SettingsHostXmlFragment -> {
+                fragment.hostBridge = object : SettingsHostXmlFragment.HostBridge {
+                    override fun onExitSettings() {
+                        val target = if (previousNonSettingsView == MainView.Settings) {
+                            MainView.Home
+                        } else {
+                            previousNonSettingsView
+                        }
+                        selectDestination(target)
+                    }
+
+                    override fun onOpenAudioEffects() {
+                        AudioEffectsXmlDialog.show(activity, AudioEffectsXmlState(), onStateChanged = {})
+                    }
+
+                    override fun onThemePreferencesChanged(
+                        mode: ThemeMode,
+                        useMonet: Boolean,
+                        amoledDark: Boolean
+                    ) {
+                        val hostActivity = this@MainXmlShellHost.activity
+                        SiliconXmlThemeManager.applyBeforeSuperOnCreate(hostActivity, mode, useMonet, amoledDark)
+                        SiliconXmlThemeManager.persistResolvedPaletteForExport(hostActivity)
+                        hostActivity.recreate()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showPlayWithDialog(path: String, title: String?) {
+        val fileName = File(path).name.ifBlank { title ?: path }
+        val claimants = runCatching { NativeBridge.getDecoderClaimantsForFile(path).toList() }.getOrDefault(emptyList())
+        val supporters = runCatching { NativeBridge.getDecoderExtensionSupportersForFile(path).toList() }.getOrDefault(emptyList())
+        val registered = runCatching { NativeBridge.getRegisteredDecoderNames().toList() }.getOrDefault(emptyList())
+        val ordered = (claimants + supporters + registered).distinct()
+        val defaultCore = claimants.firstOrNull() ?: supporters.firstOrNull()
+        val options = ordered.map { core ->
+            val desc = when {
+                core in claimants -> if (core == defaultCore) "Recommended • Default" else "Claims file"
+                core in supporters -> "Supports extension"
+                else -> "Installed core"
+            }
+            PlayWithCoreOption(
+                coreName = core,
+                description = desc,
+                isDefault = core == defaultCore
+            )
+        }
+        if (options.isEmpty()) {
+            loadAndPlayTrack(path, title, null)
+            return
+        }
+        PlayWithXmlDialog.show(activity, fileName, options) { selectedCore ->
+            loadAndPlayTrack(path, title, null, forcedDecoderName = selectedCore)
+        }
+    }
+
+    private fun showAddToPlaylistDialog(path: String, title: String?, artist: String?) {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val state = readPlaylistLibraryState(prefs)
+        val effectiveTitle = title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(File(path).name)
+        val choices = state.playlists.map { pl ->
+            PlaylistChoiceItem(
+                id = pl.id,
+                name = pl.title,
+                subtitle = if (pl.entries.size == 1) "1 track" else "${pl.entries.size} tracks"
+            )
+        }
+        val entry = PlaylistTrackEntry(
+            source = path,
+            title = effectiveTitle,
+            artist = artist
+        )
+        PlaylistXmlDialogs.showAddToPlaylistSheet(
+            context = activity,
+            trackTitle = effectiveTitle,
+            playlists = choices,
+            onSelectPlaylist = { playlistId ->
+                val latest = readPlaylistLibraryState(prefs)
+                val updated = latest.copy(
+                    playlists = latest.playlists.map { pl ->
+                        if (pl.id == playlistId) {
+                            pl.copy(
+                                entries = pl.entries + entry,
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                        } else {
+                            pl
+                        }
+                    }
+                )
+                writePlaylistLibraryState(prefs, updated)
+                refreshLibraryFragment()
+                Toast.makeText(activity, "Added to playlist", Toast.LENGTH_SHORT).show()
+            },
+            onCreateNewPlaylist = {
+                PlaylistXmlDialogs.showNameInput(
+                    context = activity,
+                    title = "New playlist",
+                    hint = "Playlist name",
+                    positiveLabel = "Create"
+                ) { name ->
+                    val latest = readPlaylistLibraryState(prefs)
+                    val created = StoredPlaylist(
+                        title = name,
+                        entries = listOf(entry),
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                    writePlaylistLibraryState(prefs, latest.copy(playlists = latest.playlists + created))
+                    refreshLibraryFragment()
+                    Toast.makeText(activity, "Added to \"$name\"", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    private fun showExportAudioDialog(path: String, title: String?, artist: String?) {
+        val file = File(path)
+        val displayTitle = title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(file.name)
+        val baseName = file.nameWithoutExtension.ifBlank { displayTitle }
+        AudioExportXmlDialog.show(
+            context = activity,
+            sourceTitle = displayTitle,
+            suggestedBaseName = baseName,
+            sourceMeta = artist ?: file.parentFile?.name.orEmpty(),
+            durationText = if (path == activeTrackPath && activeTrackDuration > 0.0) formatClock(activeTrackDuration) else ""
+        ) { _, handle ->
+            handle.dismiss()
+            Toast.makeText(activity, "Export queued for $displayTitle", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun toggleFavoriteSource(path: String, title: String?, artist: String?) {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val state = readPlaylistLibraryState(prefs)
+        val exists = state.favorites.any { it.source == path }
+        val updatedFavorites = if (exists) {
+            state.favorites.filterNot { it.source == path }
+        } else {
+            val effectiveTitle = title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(File(path).name)
+            state.favorites + PlaylistTrackEntry(source = path, title = effectiveTitle, artist = artist)
+        }
+        writePlaylistLibraryState(prefs, state.copy(favorites = updatedFavorites))
+        refreshHomeFragment()
+        refreshLibraryFragment()
+        Toast.makeText(
+            activity,
+            if (exists) "Removed from favorites" else "Added to favorites",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun togglePinnedHomeEntry(path: String, isFolder: Boolean, title: String?) {
+        val configDir = DomainStoreDirs.configDir ?: activity.filesDir
+        val existing = readPinnedHomeEntries(configDir, maxItems = PINNED_HOME_ENTRIES_LIMIT)
+        val alreadyPinned = existing.any { it.path == path && it.isFolder == isFolder }
+        val updated = if (alreadyPinned) {
+            existing.filterNot { it.path == path && it.isFolder == isFolder }
+        } else {
+            val entry = HomePinnedEntry(
+                path = path,
+                isFolder = isFolder,
+                locationId = null,
+                title = title?.takeIf { it.isNotBlank() } ?: File(path).name
+            )
+            (listOf(entry) + existing).take(PINNED_HOME_ENTRIES_LIMIT)
+        }
+        writePinnedHomeEntries(configDir, updated, maxItems = PINNED_HOME_ENTRIES_LIMIT)
+        refreshHomeFragment()
+        Toast.makeText(
+            activity,
+            if (alreadyPinned) "Unpinned from Home" else "Pinned to Home",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun showFileDetailsDialog(path: String, title: String?) {
+        val file = File(path)
+        val ext = inferredPrimaryExtensionForName(file.name)?.uppercase(Locale.ROOT) ?: "Unknown"
+        val modified = if (file.exists() && file.lastModified() > 0L) {
+            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(file.lastModified()))
+        } else {
+            "Unknown"
+        }
+        val rows = mutableListOf(
+            "Name" to (file.name.ifBlank { title ?: path }),
+            "Path" to file.absolutePath,
+            "Type" to if (file.isDirectory) "Folder" else ext
+        )
+        if (file.isFile) {
+            rows.add("Size" to formatByteCount(file.length()))
+            val claimants = runCatching { NativeBridge.getDecoderClaimantsForFile(path).toList() }.getOrDefault(emptyList())
+            if (claimants.isNotEmpty()) {
+                rows.add("Decoder" to claimants.joinToString(", "))
+            }
+        } else if (file.isDirectory) {
+            val count = runCatching { file.listFiles()?.size ?: 0 }.getOrDefault(0)
+            rows.add("Items" to "$count")
+        }
+        rows.add("Modified" to modified)
+        TrackInfoXmlDialog.show(
+            activity,
+            listOf(TrackInfoXmlDialog.InfoSection("Details", rows))
+        )
+    }
+
+    private fun recordRecentFolder(dir: File) {
+        val rootPath = Environment.getExternalStorageDirectory().absolutePath
+        if (dir.absolutePath == rootPath) return
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val limit = prefs.getInt(AppPreferenceKeys.RECENT_FOLDERS_LIMIT, RECENT_FOLDERS_LIMIT_DEFAULT).coerceAtLeast(1)
+        val configDir = DomainStoreDirs.configDir ?: activity.filesDir
+        val existing = readRecentEntries(configDir, AppPreferenceKeys.RECENT_FOLDERS, maxItems = limit)
+        val entry = RecentPathEntry(
+            path = dir.absolutePath,
+            locationId = null,
+            title = dir.name.ifBlank { dir.absolutePath }
+        )
+        val updated = (listOf(entry) + existing.filterNot { it.path == dir.absolutePath }).take(limit)
+        writeRecentEntries(configDir, AppPreferenceKeys.RECENT_FOLDERS, updated, maxItems = limit)
+    }
+
+    private fun recordRecentPlayedFile(
+        path: String,
+        title: String?,
+        artist: String?,
+        decoderName: String?
+    ) {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val limit = prefs.getInt(AppPreferenceKeys.RECENT_PLAYED_FILES_LIMIT, RECENT_FILES_LIMIT_DEFAULT).coerceAtLeast(1)
+        val configDir = DomainStoreDirs.configDir ?: activity.filesDir
+        val existing = readRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, maxItems = limit)
+        val existingThumb = existing.firstOrNull { it.path == path }?.artworkThumbnailCacheKey
+        val entry = RecentPathEntry(
+            path = path,
+            locationId = null,
+            title = title?.takeIf { it.isNotBlank() },
+            artist = artist?.takeIf { it.isNotBlank() && it != "Unknown Artist" },
+            decoderName = decoderName?.takeIf { it.isNotBlank() },
+            artworkThumbnailCacheKey = existingThumb
+        )
+        val updated = (listOf(entry) + existing.filterNot { it.path == path }).take(limit)
+        writeRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, updated, maxItems = limit)
+        refreshHomeFragment()
+
+        val appCtx = activity.applicationContext
+        ioExecutor.execute {
+            val cacheKey = runCatching {
+                ensureRecentArtworkThumbnailCached(appCtx, path)
+            }.getOrNull()
+            if (!cacheKey.isNullOrBlank() && cacheKey != existingThumb) {
+                val latest = readRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, maxItems = limit)
+                val patched = latest.map { item ->
+                    if (item.path == path) item.copy(artworkThumbnailCacheKey = cacheKey) else item
+                }
+                writeRecentEntries(configDir, AppPreferenceKeys.RECENT_PLAYED_FILES, patched, maxItems = limit)
+                mainHandler.post { refreshHomeFragment() }
+            }
+        }
+    }
+
+    private fun isCurrentTrack(path: String, subtuneIndex: Int?): Boolean {
+        if (!samePath(activeTrackPath, path)) return false
+        return subtuneIndex == null || subtuneIndex == NativeBridge.getCurrentSubtuneIndex().coerceAtLeast(0)
+    }
+
+    private fun refreshHomeFragment() {
+        val home = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Home)) as? HomeXmlFragment
+        if (home != null && home.isAdded && home.view != null) {
+            home.reloadFromStorage()
+        }
+    }
+
+    private fun refreshLibraryFragment() {
+        val lib = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment
+        if (lib != null && lib.isAdded && lib.view != null) {
+            lib.refreshData()
+        }
+    }
+
+    private fun openPathOrUrl(input: String) {
+        val trimmed = input.trim()
+        if (parseSmbSourceSpecFromInput(trimmed) != null || parseHttpSourceSpecFromInput(trimmed) != null) {
+            selectDestination(MainView.Network)
+            return
+        }
+        val file = File(trimmed)
+        when {
+            file.isDirectory -> openFolderPath(file.absolutePath)
+            file.isFile -> loadAndPlayTrack(file.absolutePath, null, null)
+            else -> Toast.makeText(activity, "Path not found: $trimmed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openFolderPath(path: String) {
+        if (parseSmbSourceSpecFromInput(path) != null || parseHttpSourceSpecFromInput(path) != null) {
+            selectDestination(MainView.Network)
+            return
+        }
+        if (path.startsWith("playlist://")) {
+            selectDestination(MainView.Playlists)
+            return
+        }
+        val dir = File(path)
+        if (dir.isDirectory) {
+            currentBrowserDir = dir
+            currentBrowserSearch = ""
+            selectDestination(MainView.Browser)
+        } else {
+            Toast.makeText(activity, "Folder unavailable: $path", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun navigateBrowserUp(): Boolean {
+        val root = Environment.getExternalStorageDirectory()
+        val parent = currentBrowserDir.parentFile ?: return false
+        if (currentBrowserDir.absolutePath == root.absolutePath) return false
+        currentBrowserDir = parent
+        currentBrowserSearch = ""
+        loadDirectoryIntoBrowser(parent, restoreScroll = true, transition = BrowserTransitionDirection.BACKWARD)
+        return true
+    }
+
+    private fun loadDirectoryIntoBrowser(
+        dir: File,
+        restoreScroll: Boolean,
+        transition: BrowserTransitionDirection = BrowserTransitionDirection.NONE,
+        forceAppearAnimation: Boolean = false
+    ) {
+        val fragment = activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Browser))
+            as? FileBrowserXmlFragment ?: return
+        if (!fragment.isAdded || fragment.view == null) return
+
+        recordRecentFolder(dir)
+
+        val files = runCatching { dir.listFiles()?.toList().orEmpty() }.getOrElse { emptyList() }
+        val query = currentBrowserSearch.trim().lowercase(Locale.ROOT)
+        val filtered = files
+            .filter { !it.name.startsWith(".") }
+            .filter { query.isEmpty() || it.name.lowercase(Locale.ROOT).contains(query) }
+            .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
+
+        val supportedExts = runCatching {
+            (activity as? MainActivity)?.getSupportedExtensions()?.map { it.lowercase(Locale.ROOT) }?.toSet().orEmpty()
+        }.getOrDefault(emptySet())
+
+        val items = buildList {
+            val storageRoot = Environment.getExternalStorageDirectory()
+            val parent = dir.parentFile
+            if (parent != null && dir.absolutePath != storageRoot.absolutePath && query.isEmpty()) {
+                add(
+                    BrowserEntryUiItem(
+                        key = parent.absolutePath,
+                        title = "..",
+                        subtitle = "Parent directory",
+                        kind = BrowserEntryKind.PARENT_DIRECTORY
+                    )
+                )
+            }
+            filtered.forEach { f ->
+                val ext = inferredPrimaryExtensionForName(f.name)?.lowercase(Locale.ROOT).orEmpty()
+                val archiveCap = browserArchiveCapabilityForName(f.name)
+                val hint = resolveDecoderArtworkHintForFileName(f.name, decoderExtensionHints)
+                val kind = when {
+                    f.isDirectory -> BrowserEntryKind.DIRECTORY
+                    archiveCap != BrowserArchiveCapability.None -> BrowserEntryKind.ARCHIVE
+                    hint == DecoderArtworkHint.TrackedFile -> BrowserEntryKind.TRACKED
+                    hint == DecoderArtworkHint.GameFile -> BrowserEntryKind.GAME
+                    hint != null || (ext.isNotEmpty() && ext in supportedExts) -> BrowserEntryKind.AUDIO
+                    ext in setOf("mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "mid", "midi", "aiff", "wma") ->
+                        BrowserEntryKind.AUDIO
+                    else -> BrowserEntryKind.UNSUPPORTED
+                }
+                val subtitle = if (f.isDirectory) {
+                    "Folder"
+                } else {
+                    val sizeText = formatByteCount(f.length())
+                    val extUpper = ext.uppercase(Locale.ROOT)
+                    if (extUpper.isNotBlank()) "$extUpper • $sizeText" else sizeText
+                }
+                add(
+                    BrowserEntryUiItem(
+                        key = f.absolutePath,
+                        title = f.name,
+                        subtitle = subtitle,
+                        kind = kind,
+                        isPlaying = activeTrackPath == f.absolutePath
+                    )
+                )
+            }
+        }
+
+        val crumbs = buildBreadcrumbs(dir)
+        fragment.submitDirectory(
+            pathKey = dir.absolutePath,
+            title = dir.name.ifBlank { "Storage" },
+            breadcrumbs = crumbs,
+            entries = items,
+            restoreScroll = restoreScroll,
+            transition = transition,
+            forceAppearAnimation = forceAppearAnimation
+        )
+    }
+
+    private fun buildBreadcrumbs(dir: File): List<Pair<String, String>> {
+        val rootPath = Environment.getExternalStorageDirectory().absolutePath
+        val result = mutableListOf<Pair<String, String>>()
+        var cursor: File? = dir
+        while (cursor != null) {
+            val label = if (cursor.absolutePath == rootPath) "Internal" else cursor.name.ifBlank { "/" }
+            result.add(0, label to cursor.absolutePath)
+            if (cursor.absolutePath == rootPath) break
+            cursor = cursor.parentFile
+        }
+        return result
+    }
+
+    private fun restoreSessionPreview() {
+        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val sourceId = prefs.getString(AppPreferenceKeys.SESSION_RESUME_SOURCE_ID, null)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+
+        activeTrackPath = sourceId
+        val fallbackTitle = inferredDisplayTitleForName(File(sourceId).name)
+        activeTrackTitle = prefs.getString(AppPreferenceKeys.SESSION_RESUME_TITLE, null)
+            ?.takeIf { it.isNotBlank() } ?: fallbackTitle
+        activeTrackArtist = prefs.getString(AppPreferenceKeys.SESSION_RESUME_ARTIST, null)
+            ?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+        activeTrackDecoder = runCatching { NativeBridge.getCurrentDecoderName().takeIf { it.isNotBlank() } }.getOrNull()
+        activeTrackPosition = prefs.getFloat(AppPreferenceKeys.SESSION_RESUME_POSITION_SECONDS, 0f).toDouble()
+        activeTrackDuration = prefs.getFloat(AppPreferenceKeys.SESSION_RESUME_DURATION_SECONDS, 0f).toDouble()
+        hasTrackLoaded = true
+        pushPlaybackUiState(isPlaying = false)
+    }
+
+    private fun loadAndPlayTrack(
+        path: String,
+        title: String?,
+        artist: String?,
+        forcedDecoderName: String? = null
+    ) {
+        val main = activity as? MainActivity ?: return
+        runCatching {
+            if (!forcedDecoderName.isNullOrBlank()) {
+                NativeBridge.loadAudioWithDecoder(path, forcedDecoderName)
+            } else {
+                main.loadAudio(path)
+            }
+            main.startEngine()
+            activeTrackPath = path
+            activeTrackTitle = main.getTrackTitle().ifBlank {
+                title?.takeIf { it.isNotBlank() } ?: inferredDisplayTitleForName(File(path).name)
+            }
+            activeTrackArtist = main.getTrackArtist().ifBlank {
+                artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+            }
+            activeTrackDecoder = forcedDecoderName?.takeIf { it.isNotBlank() }
+                ?: runCatching { NativeBridge.getCurrentDecoderName().takeIf { it.isNotBlank() } }.getOrNull()
+            activeTrackDuration = main.getDuration().coerceAtLeast(0.0)
+            activeTrackPosition = 0.0
+            hasTrackLoaded = true
+            pushPlaybackUiState(isPlaying = true)
+            recordRecentPlayedFile(path, activeTrackTitle, activeTrackArtist, activeTrackDecoder)
+            (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+        }.onFailure { err ->
+            Toast.makeText(activity, "Playback failed: ${err.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun syncLivePlaybackUi() {
+        if (!hasTrackLoaded) return
+        val main = activity as? MainActivity ?: return
+        val playing = runCatching { main.isEnginePlaying() }.getOrDefault(false)
+        if (playing) {
+            activeTrackPosition = runCatching { main.getPosition() }.getOrDefault(activeTrackPosition)
+            val dur = runCatching { main.getDuration() }.getOrDefault(activeTrackDuration)
+            if (dur > 0.0) activeTrackDuration = dur
+        }
+        pushPlaybackUiState(isPlaying = playing)
+    }
+
+    private fun pushPlaybackUiState(isPlaying: Boolean) {
+        val ext = activeTrackPath?.let { inferredPrimaryExtensionForName(File(it).name) }
+            ?.uppercase(Locale.ROOT)
+            ?: "AUDIO"
+        val posText = formatClock(activeTrackPosition)
+        val durText = if (activeTrackDuration > 0.0) formatClock(activeTrackDuration) else "--:--"
+        val progress = if (activeTrackDuration > 0.0) {
+            (activeTrackPosition / activeTrackDuration).toFloat().coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val placeholderIcon = placeholderArtworkDrawableResIdForFile(
+            file = activeTrackPath?.let(::File),
+            decoderName = activeTrackDecoder
+        )
+
+        renderMiniPlayer(
+            MiniPlayerViewController.UiState(
+                visible = hasTrackLoaded,
+                title = activeTrackTitle,
+                artist = activeTrackArtist,
+                metaLine = "$ext • $posText / $durText",
+                isPlaying = isPlaying,
+                progressFraction = progress,
+                placeholderIconRes = placeholderIcon
+            )
+        )
+        renderExpandedPlayer(
+            PlayerViewController.UiState(
+                title = activeTrackTitle,
+                artistAlbum = activeTrackArtist,
+                techSummary = activeTrackDecoder?.takeIf { it.isNotBlank() }?.let { "$it • $ext" } ?: ext,
+                positionSeconds = activeTrackPosition,
+                durationSeconds = activeTrackDuration,
+                isPlaying = isPlaying,
+                placeholderIconRes = placeholderIcon
+            )
+        )
+    }
+
+    private fun setupInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mainShellRoot) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            lastBottomInsetPx = sysBars.bottom
+            (binding.miniPlayerOverlayContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.bottomMargin = sysBars.bottom
+                binding.miniPlayerOverlayContainer.layoutParams = lp
+            }
+            updateChildBottomInsets()
+            insets
+        }
+    }
+
+    private fun updateChildBottomInsets() {
+        val miniHeight = if (binding.miniPlayerOverlayContainer.isVisible) {
+            (84 * activity.resources.displayMetrics.density).toInt()
+        } else {
+            0
+        }
+        val extraBottom = lastBottomInsetPx + miniHeight
+        activity.supportFragmentManager.fragments.forEach { fragment ->
+            when (fragment) {
+                is HomeXmlFragment -> fragment.setBottomContentPaddingPx(extraBottom)
+                is FileBrowserXmlFragment -> fragment.setBottomContentPaddingPx(extraBottom)
+                is SettingsHostXmlFragment -> fragment.applyBottomInset(extraBottom)
+                is NetworkBrowserXmlFragment -> fragment.applyBottomInset(extraBottom)
+                is LibraryXmlFragment -> fragment.applyBottomInset(extraBottom)
+            }
+        }
+    }
+
+    private fun defaultMiniCallbacks() = object : MiniPlayerViewController.Callbacks {
+        override fun onExpand() = setPlayerExpanded(true)
+        override fun onPlayPause() {
+            val main = activity as? MainActivity ?: return
+            val playing = runCatching { main.isEnginePlaying() }.getOrDefault(false)
+            if (playing) {
+                main.stopEngine()
+            } else {
+                activeTrackPath?.let { path ->
+                    runCatching {
+                        if (main.getDuration() <= 0.0) main.loadAudio(path)
+                        main.startEngine()
+                    }
+                }
+            }
+            syncLivePlaybackUi()
+        }
+
+        override fun onStop() {
+            (activity as? MainActivity)?.stopEngine()
+            hasTrackLoaded = false
+            activeTrackPath = null
+            refreshHomeFragment()
+            (activity.supportFragmentManager.findFragmentByTag(tagFor(MainView.Playlists)) as? LibraryXmlFragment)?.refreshPlayingRows()
+            binding.miniPlayerOverlayContainer.isVisible = false
+            updateChildBottomInsets()
+        }
+
+        override fun onPrevious() = Unit
+        override fun onNext() = Unit
+        override fun onDismissWhenPaused() = onStop()
+    }
+
+    private fun defaultPlayerCallbacks() = object : PlayerViewController.Callbacks {
+        override fun onCollapse() = setPlayerExpanded(false)
+        override fun onOutputRouteClick() = Unit
+        override fun onOpenPlaylist() {
+            setPlayerExpanded(false)
+            selectDestination(MainView.Playlists)
+        }
+
+        override fun onAddToPlaylist() {
+            val path = activeTrackPath ?: return
+            showAddToPlaylistDialog(path, activeTrackTitle, activeTrackArtist)
+        }
+
+        override fun onAudioEffects() {
+            AudioEffectsXmlDialog.show(activity, AudioEffectsXmlState(), onStateChanged = {})
+        }
+
+        override fun onChannelControls() {
+            val chCount = (activity as? MainActivity)?.let { runCatching { it.getTrackChannelCount() }.getOrDefault(2) } ?: 2
+            val coreCh = (1..chCount.coerceAtLeast(1)).map { ChannelToggleState("ch_$it", "Channel $it") }
+            ChannelControlsXmlDialog.show(activity, coreChannels = coreCh, onToggleMaster = { _, _ -> }, onToggleCore = { _, _ -> }, onUnmuteAll = {})
+        }
+
+        override fun onVisualizations() {
+            VisualizationPickerXmlDialogs.showOptionsSheet(
+                context = activity,
+                currentMode = VisualizationMode.Bars,
+                onOpenSettings = {
+                    setPlayerExpanded(false)
+                    selectDestination(MainView.Settings)
+                }
+            )
+        }
+
+        override fun onTrackInfo() {
+            val main = activity as? MainActivity
+            val sr = main?.let { runCatching { it.getTrackSampleRate() }.getOrDefault(0) } ?: 0
+            val ch = main?.let { runCatching { it.getTrackChannelCount() }.getOrDefault(0) } ?: 0
+            val rows = listOf(
+                "Filename" to (activeTrackPath?.let { File(it).name } ?: "Unknown"),
+                "Title" to activeTrackTitle,
+                "Artist" to activeTrackArtist,
+                "Decoder" to (activeTrackDecoder ?: "Unknown"),
+                "Sample rate" to if (sr > 0) "$sr Hz" else "Unknown",
+                "Channels" to if (ch > 0) "$ch ch" else "Unknown",
+                "Length" to if (activeTrackDuration > 0.0) formatClock(activeTrackDuration) else "Unknown"
+            )
+            TrackInfoXmlDialog.show(activity, listOf(TrackInfoXmlDialog.InfoSection("Track and decoder info", rows)))
+        }
+
+        override fun onDecoderSettings() {
+            setPlayerExpanded(false)
+            selectDestination(MainView.Settings)
+        }
+
+        override fun onExportAudio() {
+            val path = activeTrackPath
+            if (path != null) {
+                showExportAudioDialog(path, activeTrackTitle, activeTrackArtist)
+            } else {
+                AudioExportXmlDialog.show(
+                    context = activity,
+                    sourceTitle = activeTrackTitle.ifBlank { "Track" },
+                    suggestedBaseName = activeTrackTitle.ifBlank { "export" },
+                    sourceMeta = activeTrackArtist,
+                    durationText = if (activeTrackDuration > 0.0) formatClock(activeTrackDuration) else ""
+                ) { _, handle ->
+                    handle.dismiss()
+                    Toast.makeText(activity, "Export queued", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        override fun onSubtuneClick() = Unit
+        override fun onSeekToSeconds(seconds: Double) {
+            (activity as? MainActivity)?.seekTo(seconds)
+            activeTrackPosition = seconds
+            syncLivePlaybackUi()
+        }
+
+        override fun onStop() {
+            setPlayerExpanded(false)
+            defaultMiniCallbacks().onStop()
+        }
+
+        override fun onPrevious(forceTrack: Boolean) = Unit
+        override fun onPlayPause() = defaultMiniCallbacks().onPlayPause()
+        override fun onNext(forceTrack: Boolean) = Unit
+        override fun onCycleRepeat() = Unit
+    }
+
+    private fun tagFor(view: MainView): String = "xml_shell_${view.name.lowercase()}"
+
+    private fun formatClock(seconds: Double): String {
+        val total = seconds.toLong().coerceAtLeast(0L)
+        return String.format(Locale.US, "%02d:%02d", total / 60L, total % 60L)
+    }
+
+    companion object {
+        private const val STATE_ACTIVE_VIEW = "xml_shell_active_view"
+        private const val STATE_PLAYER_EXPANDED = "xml_shell_player_expanded"
+        private const val TAG_LIBRARY = "xml_shell_library"
+
+        fun isXmlUiEnabled(context: Context): Boolean {
+            return context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("ui_use_xml_views", true)
+        }
+    }
+}

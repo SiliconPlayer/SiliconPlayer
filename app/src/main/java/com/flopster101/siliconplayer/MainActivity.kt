@@ -14,7 +14,9 @@ import android.net.Uri
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
+import com.flopster101.siliconplayer.ui.xml.shell.MainXmlShellHost
+import com.flopster101.siliconplayer.ui.xml.theme.SiliconXmlThemeManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
@@ -330,12 +332,30 @@ private fun formatBytes(bytes: Long): String {
     return String.format(java.util.Locale.US, "%.2f GB", gb)
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     private var initialFileToOpen: File? = null
     private var initialFileFromExternalIntent: Boolean = false
+    private var xmlShellHost: MainXmlShellHost? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val bootPrefs = corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val bootThemeMode = ThemeMode.fromStorage(
+            bootPrefs.getString(AppPreferenceKeys.THEME_MODE, ThemeMode.Auto.storageValue)
+        )
+        val bootUseMonet = supportsMonetTheming() && bootPrefs.getBoolean(
+            AppPreferenceKeys.THEME_USE_MONET,
+            defaultUseMonetForCurrentApi()
+        )
+        val bootAmoled = bootPrefs.getBoolean("theme_amoled_dark", false)
+        SiliconXmlThemeManager.applyBeforeSuperOnCreate(
+            activity = this,
+            themeMode = bootThemeMode,
+            useMonet = bootUseMonet,
+            amoledDark = bootAmoled
+        )
         super.onCreate(savedInstanceState)
+        SiliconXmlThemeManager.applySystemBars(this)
+        SiliconXmlThemeManager.persistResolvedPaletteForExport(this)
         // Warm the process-cached GPU capability probes off the main thread
         // so the first visualization switch never enumerates devices on it.
         Thread {
@@ -367,6 +387,10 @@ class MainActivity : ComponentActivity() {
         resolveInitialFileToOpen(this, intent)?.let { file ->
             initialFileToOpen = file
             initialFileFromExternalIntent = true
+        }
+        if (MainXmlShellHost.isXmlUiEnabled(this)) {
+            xmlShellHost = MainXmlShellHost(this).also { it.attach(savedInstanceState) }
+            return
         }
         setContent {
             val prefs = remember {
@@ -429,6 +453,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        xmlShellHost?.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        xmlShellHost?.onDestroy()
+        xmlShellHost = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
