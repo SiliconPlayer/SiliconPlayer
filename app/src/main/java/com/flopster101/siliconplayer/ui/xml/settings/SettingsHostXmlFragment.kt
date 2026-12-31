@@ -147,8 +147,9 @@ class SettingsHostXmlFragment : Fragment() {
         renderCurrentRoute(restoreScroll = false, animateDirection = 0)
     }
 
-    private val prefs: CorePreferences
-        get() = requireContext().corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs: CorePreferences by lazy {
+        requireContext().applicationContext.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     private val libraryCallbacks = object : SettingsRoutesBuilder.LibraryCallbacks {
         override fun onSetSourceEnabled(sourceId: String, enabled: Boolean) {
@@ -637,7 +638,18 @@ class SettingsHostXmlFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         fileActions.restoreState(savedInstanceState)
         SiliconTypeface.applyToolbarWeights(binding.collapsingToolbar)
-        loadOrderedPluginNames()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val names = withContext(Dispatchers.IO) {
+                val registered = runCatching { NativeBridge.getRegisteredDecoderNames().toList() }.getOrDefault(emptyList())
+                registered.sortedBy { name -> runCatching { NativeBridge.getDecoderPriority(name) }.getOrDefault(0) }
+            }
+            if (!isAdded || _binding == null) return@launch
+            orderedPluginNames.clear()
+            orderedPluginNames.addAll(names)
+            if (backStack.lastOrNull()?.route == SettingsRoute.AudioPlugins) {
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            }
+        }
 
         itemTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
             ItemTouchHelper.UP or ItemTouchHelper.DOWN,
