@@ -860,11 +860,13 @@ internal fun readPlaylistLibraryState(
         clearLegacyDomainKey(legacyPrefs, legacyKey)
         return migrated
     }
-    val empty = emptyPlaylistLibraryState()
+    val state = PlaylistLibraryState(
+        favorites = readPlaylistFavoritesJson(configDir)?.let(::decodePlaylistTrackEntries).orEmpty()
+    )
     synchronized(playlistLibraryWriteCache) {
-        playlistLibraryWriteCache[dir.absolutePath] = empty
+        playlistLibraryWriteCache[dir.absolutePath] = state
     }
-    return empty
+    return state
 }
 
 internal fun writePlaylistLibraryState(
@@ -901,11 +903,13 @@ internal fun writePlaylistLibraryState(
                 }
             }
         }
-        if (previous.playlists.map { it.id } != state.playlists.map { it.id } ||
+        val indexFile = File(dir, PLAYLIST_INDEX_FILE_NAME)
+        if (!indexFile.isFile ||
+            previous.playlists.map { it.id } != state.playlists.map { it.id } ||
             previous.folders != state.folders
         ) {
             allWritesSucceeded = writeTextAtomic(
-                File(dir, PLAYLIST_INDEX_FILE_NAME),
+                indexFile,
                 encodePlaylistLibraryIndex(state)
             ) && allWritesSucceeded
         }
@@ -964,6 +968,9 @@ private fun buildPlaylistLibraryIndex(playlists: JSONArray, folders: JSONArray):
     return index.toString()
 }
 
+private fun readPlaylistFavoritesJson(configDir: File): String? =
+    firstParsableJson(readCandidateTexts(playlistFavoritesFile(configDir)), isObject = false)
+
 private fun decodeIndexedPlaylistLibraryState(
     dir: File,
     configDir: File,
@@ -989,13 +996,9 @@ private fun decodeIndexedPlaylistLibraryState(
                 )
             }
         }
-        val favoritesRaw = firstParsableJson(
-            readCandidateTexts(File(configDir, PLAYLIST_FAVORITES_FILE_NAME)),
-            isObject = false
-        )
         val canonical = SiliconCoreBridge.playlistParseIndex(
             indexRaw = raw,
-            favoritesRaw = favoritesRaw,
+            favoritesRaw = readPlaylistFavoritesJson(configDir),
             fileNamesJson = fileNames.toString(),
             fileTextsJson = fileTexts.toString()
         )

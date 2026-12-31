@@ -7,10 +7,46 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 
 class PlaylistStoreTest {
+
+    @Test
+    fun `first favorite survives a read and can be removed`() {
+        val dir = Files.createTempDirectory("first-favorite").toFile()
+        try {
+            val favorite = PlaylistTrackEntry(source = "/music/track.mod", title = "Track")
+            val initial = readPlaylistLibraryState(dir)
+            writePlaylistLibraryState(dir, upsertFavoriteTrack(initial, favorite))
+
+            assertTrue(File(playlistLibraryDir(dir), "index.json").isFile)
+            val saved = readPlaylistLibraryState(dir)
+            assertEquals(listOf(favorite), saved.favorites)
+            writePlaylistLibraryState(dir, removeFavoriteTrack(saved, favorite.id))
+            assertTrue(readPlaylistLibraryState(dir).favorites.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `favorites are recovered when the playlist index was never written`() {
+        val dir = Files.createTempDirectory("favorites-without-index").toFile()
+        try {
+            val favorite = PlaylistTrackEntry(source = "/music/track.nsf", title = "Track", subtuneIndex = 1)
+            assertTrue(writeTextAtomic(playlistFavoritesFile(dir), encodePlaylistTrackEntries(listOf(favorite))))
+
+            val recovered = readPlaylistLibraryState(dir)
+            assertEquals(listOf(favorite), recovered.favorites)
+            writePlaylistLibraryState(dir, removeFavoriteTrack(recovered, favorite.id))
+            assertTrue(File(playlistLibraryDir(dir), "index.json").isFile)
+            assertTrue(readPlaylistLibraryState(dir).favorites.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 
     private fun samplePlaylist(id: String, title: String): StoredPlaylist {
         return StoredPlaylist(
