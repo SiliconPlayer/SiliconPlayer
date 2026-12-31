@@ -1784,7 +1784,7 @@ internal object VisualizationSettingsXmlBuilder {
                     callbacks.onCancelDownload()
                 }
                 isDownloaded -> SettingsRowItem.TrailingAction(R.drawable.ic_delete, "Remove") {
-                    confirmRemoveDownloadedPack(context, pack, callbacks)
+                    confirmRemoveDownloadedPack(context, pack, callbacks::onRemovePack)
                 }
                 else -> null
             }
@@ -1808,7 +1808,7 @@ internal object VisualizationSettingsXmlBuilder {
                             dismissText = "Cancel",
                             confirmAsTextButton = true
                         ) { callbacks.onStartDownload(pack) }
-                        else -> confirmRemoveDownloadedPack(context, pack, callbacks)
+                        else -> confirmRemoveDownloadedPack(context, pack, callbacks::onRemovePack)
                     }
                 }
             ))
@@ -1970,7 +1970,7 @@ internal object VisualizationSettingsXmlBuilder {
     private fun confirmRemoveDownloadedPack(
         context: Context,
         pack: ProjectMPack,
-        callbacks: ProjectMCallbacks
+        onRemove: (ProjectMPack) -> Unit
     ) {
         showFloatingConfirmDialog(
             context = context,
@@ -1979,12 +1979,13 @@ internal object VisualizationSettingsXmlBuilder {
             confirmText = "Remove",
             dismissText = "Cancel",
             confirmAsTextButton = true
-        ) { callbacks.onRemovePack(pack) }
+        ) { onRemove(pack) }
     }
 
     fun buildProjectMPacks(
         context: Context,
         prefs: CorePreferences,
+        onRemoveDownloadedPack: (ProjectMPack) -> Unit,
         onChanged: () -> Unit
     ): List<SettingsRowItem> = buildList {
         val sets = ProjectMPresetSets.allSets(context, prefs)
@@ -1993,8 +1994,16 @@ internal object VisualizationSettingsXmlBuilder {
         sets.forEach { set: ProjectMPresetSet ->
             val enabled = set.id in enabledIds
             val isLastEnabled = enabled && enabledIds.size <= 1
-            val trailing = if (!set.isInternal) {
-                SettingsRowItem.TrailingAction(R.drawable.ic_delete, "Remove preset folder") {
+            val downloadedPack = ProjectMPresetDownloader.PACKS.firstOrNull { it.id == set.id }
+            val trailing = when {
+                set.isInternal -> null
+                downloadedPack != null -> SettingsRowItem.TrailingAction(
+                    R.drawable.ic_delete,
+                    "Remove downloaded pack"
+                ) {
+                    confirmRemoveDownloadedPack(context, downloadedPack, onRemoveDownloadedPack)
+                }
+                else -> SettingsRowItem.TrailingAction(R.drawable.ic_delete, "Remove preset folder") {
                     showFloatingConfirmDialog(
                         context = context,
                         title = "Remove preset folder?",
@@ -2003,11 +2012,11 @@ internal object VisualizationSettingsXmlBuilder {
                         dismissText = "Cancel",
                         confirmAsTextButton = true
                     ) {
-                        ProjectMPresetSets.removeUserSet(prefs, set.id)
+                        ProjectMPresetSets.removeSet(prefs, set.id)
                         onChanged()
                     }
                 }
-            } else null
+            }
             add(SettingsRowItem.Switch(
                 id = "pack:${set.id}",
                 title = set.label,
@@ -2102,8 +2111,32 @@ internal object VisualizationSettingsXmlBuilder {
                 SettingsRoute.VisualizationBasicVuMeters -> resetVisualizationVuSettings(appPrefs)
                 SettingsRoute.VisualizationAdvancedChannelScope ->
                     resetVisualizationChannelScopeSettings(appPrefs, defaultChannelScopeTextSizeSp(context))
-                SettingsRoute.VisualizationAdvancedProjectM ->
-                    resetVisualizationProjectMSettings(appPrefs, setOf(ProjectMPresetSets.INTERNAL_TEST_ID))
+                SettingsRoute.VisualizationAdvancedProjectM -> {
+                    resetVisualizationProjectMSettings(
+                        appPrefs,
+                        setOf(ProjectMPresetSets.INTERNAL_TEST_ID),
+                        AppDefaults.Visualization.ProjectM.defaultMeshSize(context)
+                    )
+                    val defaults = AppDefaults.Visualization.ProjectM
+                    runCatching { SiliconVisNativeBridge.nativeClearProjectMLastPreset() }
+                    runCatching { SiliconVisNativeBridge.nativeProjectMSetPresetDuration(defaults.presetDurationSeconds) }
+                    runCatching { SiliconVisNativeBridge.nativeProjectMSetHardCutEnabled(defaults.hardCutEnabled) }
+                    runCatching { SiliconVisNativeBridge.nativeProjectMSetHardCutSensitivity(defaults.hardCutSensitivity) }
+                    runCatching { SiliconVisNativeBridge.nativeProjectMSetRotationRandom(defaults.rotationRandom) }
+                    runCatching {
+                        SiliconVisNativeBridge.nativeProjectMSetMeshSize(defaults.defaultMeshSize(context))
+                    }
+                    runCatching { SiliconVisNativeBridge.nativeProjectMSetAspectCorrection(defaults.aspectCorrection) }
+                    runCatching { SiliconVisNativeBridge.nativeProjectMSetMaxResolution(defaults.renderResolution.maxLongEdgePx) }
+                    runCatching {
+                        val fps = when (defaults.fpsMode) {
+                            VisualizationOscFpsMode.Default -> 30
+                            VisualizationOscFpsMode.Fps60 -> 60
+                            VisualizationOscFpsMode.NativeRefresh -> 0
+                        }
+                        SiliconVisNativeBridge.nativeProjectMSetFps(fps)
+                    }
+                }
                 else -> Unit
             }
             onResetDone(messageAfter)

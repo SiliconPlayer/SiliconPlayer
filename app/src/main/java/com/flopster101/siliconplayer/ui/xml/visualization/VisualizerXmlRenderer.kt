@@ -224,7 +224,7 @@ internal class VisualizerXmlRenderer(
         }.getOrNull() ?: return
 
         val backend = resolveBackend(resolvedMode).let { chosen ->
-            if (useTextureBackends) when (chosen) {
+            if (useTextureBackends && resolvedMode != VisualizationMode.ProjectM) when (chosen) {
                 VisualizationRenderBackend.VulkanSurface -> VisualizationRenderBackend.VulkanTexture
                 VisualizationRenderBackend.OpenGlSurface -> VisualizationRenderBackend.OpenGlTexture
                 else -> chosen

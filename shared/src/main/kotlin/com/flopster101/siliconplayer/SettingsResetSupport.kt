@@ -403,14 +403,50 @@ internal fun clearAllAudioParameterPrefs(prefs: AppPreferences) {
 
 internal fun resetVisualizationProjectMSettings(
     prefs: AppPreferences,
-    defaultEnabledSetIds: Set<String>
+    defaultEnabledSetIds: Set<String>,
+    defaultMeshSize: Int = AppDefaults.Visualization.ProjectM.meshSize
 ) {
+    val defaults = AppDefaults.Visualization.ProjectM
     prefs.edit()
         .remove(AppPreferenceKeys.VISUALIZATION_PROJECTM_PRESET)
         .remove(AppPreferenceKeys.VISUALIZATION_PROJECTM_USER_PRESET_PATHS)
         .putStringSet(
             AppPreferenceKeys.VISUALIZATION_PROJECTM_ENABLED_SET_IDS,
             defaultEnabledSetIds
+        )
+        .putBoolean(AppPreferenceKeys.VISUALIZATION_PROJECTM_RANDOM_START, true)
+        .putString(
+            AppPreferenceKeys.VISUALIZATION_PROJECTM_PRESET_DURATION_SECONDS,
+            defaults.presetDurationSeconds.toString()
+        )
+        .putBoolean(
+            AppPreferenceKeys.VISUALIZATION_PROJECTM_HARD_CUT_ENABLED,
+            defaults.hardCutEnabled
+        )
+        .putFloat(
+            AppPreferenceKeys.VISUALIZATION_PROJECTM_HARD_CUT_SENSITIVITY,
+            defaults.hardCutSensitivity
+        )
+        .putBoolean(
+            AppPreferenceKeys.VISUALIZATION_PROJECTM_ROTATION_RANDOM,
+            defaults.rotationRandom
+        )
+        .putInt(AppPreferenceKeys.VISUALIZATION_PROJECTM_MESH_SIZE, defaultMeshSize)
+        .putBoolean(
+            AppPreferenceKeys.VISUALIZATION_PROJECTM_ASPECT_CORRECTION,
+            defaults.aspectCorrection
+        )
+        .putString(
+            AppPreferenceKeys.VISUALIZATION_PROJECTM_FPS_MODE,
+            defaults.fpsMode.storageValue
+        )
+        .putString(
+            AppPreferenceKeys.VISUALIZATION_PROJECTM_RENDER_RESOLUTION,
+            defaults.renderResolution.storageValue
+        )
+        .putString(
+            AppPreferenceKeys.VISUALIZATION_PROJECTM_RENDER_BACKEND,
+            defaults.renderBackend.storageValue
         )
         .apply()
 }

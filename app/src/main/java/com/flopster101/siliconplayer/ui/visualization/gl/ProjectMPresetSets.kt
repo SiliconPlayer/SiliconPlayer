@@ -131,15 +131,20 @@ object ProjectMPresetSets {
 
     /** Removes a user preset folder path. */
     fun removeUserSet(prefs: CorePreferences, setId: String) {
-        val path = userSets(prefs).firstOrNull { it.id == setId }?.dir ?: return
-        val paths = userSets(prefs).map { it.dir }.filter { it != path }
-        prefs.edit()
-            .putString(AppPreferenceKeys.VISUALIZATION_PROJECTM_USER_PRESET_PATHS, paths.joinToString("\n"))
-            .apply()
+        if (userSets(prefs).none { it.id == setId }) return
+        removeSet(prefs, setId)
+    }
+
+    /** Removes an enabled set without touching its files. */
+    fun removeSet(prefs: CorePreferences, setId: String) {
+        val paths = userSets(prefs).filter { it.id != setId }.map { it.dir }
         val enabled = enabledSetIds(prefs).toMutableSet()
         enabled.remove(setId)
         if (enabled.isEmpty()) enabled.add(INTERNAL_TEST_ID)
-        prefs.edit().putStringSet(AppPreferenceKeys.VISUALIZATION_PROJECTM_ENABLED_SET_IDS, enabled).apply()
+        prefs.edit()
+            .putString(AppPreferenceKeys.VISUALIZATION_PROJECTM_USER_PRESET_PATHS, paths.joinToString("\n"))
+            .putStringSet(AppPreferenceKeys.VISUALIZATION_PROJECTM_ENABLED_SET_IDS, enabled)
+            .apply()
     }
 
     private const val INDEX_FILE_NAME = "projectm_index.json"

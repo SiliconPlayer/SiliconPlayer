@@ -1,6 +1,7 @@
 package com.flopster101.siliconplayer
 
 import android.content.Context
+import com.flopster101.siliconplayer.platform.AndroidAppPreferences
 import com.flopster101.siliconplayer.platform.CorePreferences
 import android.widget.Toast
 import com.flopster101.siliconplayer.data.ARCHIVE_CACHE_MAX_AGE_DAYS_DEFAULT
@@ -763,14 +764,10 @@ internal fun resetVisualizationChannelScopeSettingsAction(
 internal fun resetVisualizationProjectMSettingsAction(
     prefs: CorePreferences
 ) {
-    prefs.edit()
-        .remove(AppPreferenceKeys.VISUALIZATION_PROJECTM_PRESET)
-        .remove(AppPreferenceKeys.VISUALIZATION_PROJECTM_USER_PRESET_PATHS)
-        .putStringSet(
-            AppPreferenceKeys.VISUALIZATION_PROJECTM_ENABLED_SET_IDS,
-            setOf(ProjectMPresetSets.INTERNAL_TEST_ID)
-        )
-        .apply()
+    resetVisualizationProjectMSettings(
+        prefs = AndroidAppPreferences(prefs),
+        defaultEnabledSetIds = setOf(ProjectMPresetSets.INTERNAL_TEST_ID)
+    )
 }
 
 internal fun clearAllSettingsAction(

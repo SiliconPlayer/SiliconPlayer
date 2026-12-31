@@ -89,6 +89,7 @@ import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingDownloadProgress
 import com.flopster101.siliconplayer.downloads.formatByteSize
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPack
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetDownloader
+import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.button.MaterialButton
@@ -895,12 +896,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         }
 
         override fun onRemovePack(pack: ProjectMPack) {
-            val ctx = context ?: return
-            ProjectMPresetDownloader.remove(ctx, pack.id)
-            ProjectMPresetSets.setEnabled(prefs, pack.id, false)
-            runCatching { ProjectMPresetSets.reindex(ctx, prefs) }
-            scanProjectMCounts()
-            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            removeProjectMPack(pack)
         }
 
         override fun onReindex() {
@@ -979,7 +975,11 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         projectMPromptShownForVisit = true
         val dismissed = prefs.getBoolean(ProjectMPresetDownloader.PREF_DOWNLOAD_PROMPT_DISMISSED, false)
         if (!dismissed && !ProjectMPresetDownloader.isAnyDownloaded(ctx)) {
-            showFloatingConfirmDialog(
+            fun markDismissed() {
+                prefs.edit().putBoolean(ProjectMPresetDownloader.PREF_DOWNLOAD_PROMPT_DISMISSED, true).apply()
+            }
+            lateinit var prompt: androidx.appcompat.app.AlertDialog
+            prompt = showFloatingConfirmDialog(
                 context = ctx,
                 title = "Download MilkDrop presets?",
                 message = "projectM ships with 37 test presets.\n\nDownload the original MilkDrop " +
@@ -989,12 +989,14 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 dismissText = "Not now",
                 confirmAsTextButton = true,
                 onDismissClick = {
-                    prefs.edit().putBoolean(ProjectMPresetDownloader.PREF_DOWNLOAD_PROMPT_DISMISSED, true).apply()
+                    markDismissed()
+                    prompt.dismiss()
                 }
             ) {
                 val pack = ProjectMPresetDownloader.PACKS.firstOrNull { it.id == "downloaded_milkdrop_original" }
                 if (pack != null) startProjectMDownload(pack, fromPrompt = true)
             }
+            prompt.setOnCancelListener { markDismissed() }
         }
     }
 
@@ -1215,6 +1217,20 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                     SoundFontStore.downloadDirectory(appContext.filesDir)
                 )
             }
+        }
+    }
+
+    private fun removeProjectMPack(pack: ProjectMPack) {
+        val ctx = context ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                ProjectMPresetDownloader.remove(ctx, pack.id)
+                ProjectMPresetSets.removeSet(prefs, pack.id)
+                runCatching { ProjectMPresetSets.reindex(ctx, prefs) }
+            }
+            if (!isAdded || _binding == null) return@launch
+            scanProjectMCounts()
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         }
     }
 
@@ -1655,6 +1671,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 VisualizationSettingsXmlBuilder.confirmReset(requireContext(), current, prefs) { message ->
                     routeCallbacks.onShowMessage(message)
                     if (current == SettingsRoute.VisualizationAdvancedProjectM) {
+                        runCatching { SiliconVisNativeBridge.nativeClearProjectMLastPreset() }
                         scanProjectMCounts()
                     }
                     renderCurrentRoute(restoreScroll = false, animateDirection = 0)
@@ -2013,6 +2030,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         SettingsRoute.VisualizationAdvancedProjectMPacks -> VisualizationSettingsXmlBuilder.buildProjectMPacks(
             context = requireContext(),
             prefs = prefs,
+            onRemoveDownloadedPack = { pack -> removeProjectMPack(pack) },
             onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
         )
         SettingsRoute.VisualizationTrackTicker -> VisualizationSettingsXmlBuilder.buildTrackTicker(
