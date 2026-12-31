@@ -283,7 +283,7 @@ internal class SettingsListAdapter(
     private inner class NavigationHolder(private val binding: ItemSettingNavigationBinding) :
         RecyclerView.ViewHolder(binding.root) {
         init {
-            SiliconTypeface.applyWeight(binding.titleText, 500)
+            SiliconTypeface.applyWeight(binding.titleText, 600)
             SiliconTypeface.applyWeight(binding.statusText, 600)
             SiliconTypeface.applyWeight(binding.valueText, 500)
             SiliconTypeface.applyWeight(binding.descriptionText, 400)
@@ -343,7 +343,7 @@ internal class SettingsListAdapter(
         private var suppressSwitchCallback = false
 
         init {
-            SiliconTypeface.applyWeight(binding.titleText, 500)
+            SiliconTypeface.applyWeight(binding.titleText, 600)
             SiliconTypeface.applyWeight(binding.descriptionText, 400)
             SiliconTypeface.applyWeight(binding.badgeText, 600)
             SiliconTypeface.applyWeight(binding.errorText, 500)
@@ -411,7 +411,7 @@ internal class SettingsListAdapter(
         private var suppressSwitchCallback = false
 
         init {
-            SiliconTypeface.applyWeight(binding.titleText, 500)
+            SiliconTypeface.applyWeight(binding.titleText, 600)
             SiliconTypeface.applyWeight(binding.descriptionText, 400)
             SiliconTypeface.applyWeight(binding.badgeText, 600)
             binding.switchWidget.setOnCheckedChangeListener { view, isChecked ->
