@@ -30,6 +30,7 @@ import com.flopster101.siliconplayer.AboutCatalog
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.audio.EffectChain
 import com.flopster101.siliconplayer.audio.EffectChainScopeTarget
+import com.flopster101.siliconplayer.audio.EffectChainSection
 import com.flopster101.siliconplayer.audio.EffectDescriptor
 import com.flopster101.siliconplayer.audio.EffectNode
 import com.flopster101.siliconplayer.audio.EffectNodeIds
@@ -40,7 +41,7 @@ import com.flopster101.siliconplayer.audio.SpatializerBackend
 import com.flopster101.siliconplayer.audio.SpatializerConfig
 import com.flopster101.siliconplayer.audio.createDefaultEffectNode
 import com.flopster101.siliconplayer.audio.findEffectDescriptor
-import com.flopster101.siliconplayer.audio.resolveInitialDialogScope
+import com.flopster101.siliconplayer.audio.resolveEnabledEffectSections
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
 import com.google.android.material.button.MaterialButton
@@ -100,7 +101,6 @@ private val reverbPresetNames = listOf(
 
 internal data class AudioEffectsXmlSession(
     val hasActiveCore: Boolean = false,
-    val hasActivePlaylist: Boolean = false,
     val hasActiveSong: Boolean = false,
     val currentCoreName: String? = null,
     val currentPlaylistName: String? = null,
@@ -110,10 +110,7 @@ internal data class AudioEffectsXmlSession(
     val pluginVolumeDb: Float = 0f,
     val songVolumeDb: Float = 0f,
     val ignoreCoreVolumeForSong: Boolean = false,
-    val globalChain: EffectChain = EffectChain.Empty,
-    val coreChain: EffectChain? = null,
-    val playlistChain: EffectChain? = null,
-    val songChain: EffectChain? = null,
+    val sections: Map<EffectChainScopeTarget, EffectChainSection>,
     val availableEffects: List<EffectDescriptor> = emptyList(),
     val bypassAllEffects: Boolean = false,
     val presets: List<EffectPreset> = emptyList(),
@@ -185,6 +182,7 @@ private class Controller(
     private val selectedPresetIds = HashMap<EffectChainScopeTarget, String>()
     private val expandedNodeUids = HashSet<Long>()
     private val exitingNodeUids = HashSet<Long>()
+    private var activeSectionsExpanded = false
     private var inputAnchorExpanded = false
     private var masterAnchorExpanded = false
     private var showAddEffectMenu = false
@@ -198,6 +196,7 @@ private class Controller(
     private var presetDropdownLabelView: TextView? = null
     private var deletePresetButtonView: FrameLayout? = null
     private var deletePresetIconView: ImageView? = null
+    private lateinit var activeSectionsView: XmlCollapsibleSection
     private var pipelineView: LinearLayout? = null
     private var nodesContainerView: LinearLayout? = null
     private val liveNodesList = ArrayList<EffectNode>()
@@ -224,57 +223,37 @@ private class Controller(
     )
 
     init {
-        customSavedChains[EffectChainScopeTarget.Global] = initial.globalChain
-        customSavedChains[EffectChainScopeTarget.Core] = initial.coreChain ?: EffectChain.Empty
-        customSavedChains[EffectChainScopeTarget.Playlist] = initial.playlistChain ?: EffectChain.Empty
-        customSavedChains[EffectChainScopeTarget.Song] = initial.songChain ?: EffectChain.Empty
-        selectedPresetIds[EffectChainScopeTarget.Global] = inferPresetId(initial.globalChain)
-        selectedPresetIds[EffectChainScopeTarget.Core] = inferPresetId(initial.coreChain)
-        selectedPresetIds[EffectChainScopeTarget.Playlist] = inferPresetId(initial.playlistChain)
-        selectedPresetIds[EffectChainScopeTarget.Song] = inferPresetId(initial.songChain)
-        selectedScope = resolveInitialDialogScope(
-            savedScope = initial.selectedScope,
-            hasActiveCore = initial.hasActiveCore,
-            hasActivePlaylist = initial.hasActivePlaylist,
-            hasActiveSong = initial.hasActiveSong,
-            coreChain = initial.coreChain,
-            playlistChain = initial.playlistChain,
-            songChain = initial.songChain
-        )
+        initial.sections.forEach { (target, section) ->
+            customSavedChains[target] = section.chain
+            selectedPresetIds[target] = inferPresetId(section.chain)
+        }
+        selectedScope = initial.selectedScope.takeIf { it in initial.sections } ?: EffectChainScopeTarget.Global
         temp = temp.copy(selectedScope = selectedScope)
     }
 
-    private fun inferPresetId(chain: EffectChain?): String {
-        val effective = chain ?: EffectChain.Empty
-        if (effective == EffectChain.Empty) return PRESET_EMPTY_ID
-        val matched = temp.presets.firstOrNull { it.chain == effective }
+    private fun inferPresetId(chain: EffectChain): String {
+        if (chain == EffectChain.Empty) return PRESET_EMPTY_ID
+        val matched = temp.presets.firstOrNull { it.chain == chain }
         return matched?.id ?: PRESET_CUSTOM_ID
     }
 
     private fun scopeDisplayLabel(target: EffectChainScopeTarget): String = when (target) {
         EffectChainScopeTarget.Global -> "Global"
         EffectChainScopeTarget.Core ->
-            if (!temp.currentCoreName.isNullOrBlank()) "Current core (${temp.currentCoreName})" else "Current core"
+            if (!temp.currentCoreName.isNullOrBlank()) "Decoder (${temp.currentCoreName})" else "Decoder"
         EffectChainScopeTarget.Playlist ->
             if (!temp.currentPlaylistName.isNullOrBlank()) "Playlist (${temp.currentPlaylistName})" else "Playlist"
         EffectChainScopeTarget.Song ->
             if (!temp.currentSongName.isNullOrBlank()) "Song (${temp.currentSongName})" else "Song"
     }
 
-    private fun scopeChainOrNull(target: EffectChainScopeTarget): EffectChain? = when (target) {
-        EffectChainScopeTarget.Global -> temp.globalChain
-        EffectChainScopeTarget.Core -> temp.coreChain
-        EffectChainScopeTarget.Playlist -> temp.playlistChain
-        EffectChainScopeTarget.Song -> temp.songChain
-    }
-
     private fun chainForScope(target: EffectChainScopeTarget): EffectChain =
-        scopeChainOrNull(target) ?: EffectChain.Empty
+        temp.sections.getValue(target).chain
 
     private fun currentChain(): EffectChain = chainForScope(selectedScope)
 
     private fun currentPresetId(): String =
-        selectedPresetIds[selectedScope] ?: inferPresetId(scopeChainOrNull(selectedScope))
+        selectedPresetIds[selectedScope] ?: inferPresetId(currentChain())
 
     private fun currentPresetLabel(): String {
         val id = currentPresetId()
@@ -294,16 +273,16 @@ private class Controller(
 
     private fun applyTemp(next: AudioEffectsXmlSession) {
         temp = next
+        activeSectionsView.updateSummary(activeSectionsLabel())
         onPreviewChanged(temp)
     }
 
-    private fun commitScopeChain(next: EffectChain?) {
-        when (selectedScope) {
-            EffectChainScopeTarget.Global -> temp = temp.copy(globalChain = next ?: EffectChain.Empty)
-            EffectChainScopeTarget.Core -> if (temp.hasActiveCore) temp = temp.copy(coreChain = next)
-            EffectChainScopeTarget.Playlist -> if (temp.hasActivePlaylist) temp = temp.copy(playlistChain = next)
-            EffectChainScopeTarget.Song -> if (temp.hasActiveSong) temp = temp.copy(songChain = next)
-        }
+    private fun updateScopeSection(section: EffectChainSection) {
+        temp = temp.copy(sections = temp.sections + (selectedScope to section))
+    }
+
+    private fun commitScopeChain(next: EffectChain) {
+        updateScopeSection(temp.sections.getValue(selectedScope).copy(chain = next))
     }
 
     private fun mutateCurrentChain(next: EffectChain) {
@@ -426,51 +405,19 @@ private class Controller(
         root.addView(buildPresetRow())
         root.addView(spacer(dp(12)))
 
-        val isGlobal = selectedScope == EffectChainScopeTarget.Global
+        root.addView(buildActiveSections())
+        root.addView(spacer(dp(8)))
         root.addView(buildSwitchCard(
             title = "Bypass all effects",
             checked = temp.bypassAllEffects,
             enabled = true,
             isFirst = true,
-            isLast = isGlobal
+            isLast = true
         ) { checked ->
-            temp = temp.copy(bypassAllEffects = checked)
-            applyTemp(temp)
-            pipelineView?.animate()
-                ?.alpha(if (checked) 0.45f else 1f)
-                ?.setDuration(180L)
-                ?.setInterpolator(fastOutSlowIn)
-                ?.start()
+            applyTemp(temp.copy(bypassAllEffects = checked))
+            pipelineView?.animate()?.alpha(if (checked) 0.45f else 1f)
+                ?.setDuration(180L)?.setInterpolator(fastOutSlowIn)?.start()
         })
-        if (!isGlobal) {
-            val overrideLabel = when (selectedScope) {
-                EffectChainScopeTarget.Core -> "Use custom chain for this core"
-                EffectChainScopeTarget.Playlist -> "Use custom chain for this playlist"
-                EffectChainScopeTarget.Song -> "Use custom chain for this song"
-                else -> ""
-            }
-            val overridden = scopeChainOrNull(selectedScope) != null
-            root.addView(spacer(gapPx))
-            root.addView(buildSwitchCard(
-                title = overrideLabel,
-                checked = overridden,
-                enabled = true,
-                isFirst = false,
-                isLast = true
-            ) { enabled ->
-                val custom = customSavedChains[selectedScope] ?: EffectChain.Empty
-                commitScopeChain(if (enabled) custom.withFreshNodeUids() else null)
-                selectedPresetIds[selectedScope] = if (enabled) {
-                    inferPresetId(chainForScope(selectedScope))
-                } else {
-                    PRESET_EMPTY_ID
-                }
-                presetDropdownLabelView?.text = currentPresetLabel()
-                updateDeletePresetButtonState()
-                applyTemp(temp)
-                refreshNodesContainerAnimated()
-            })
-        }
 
         root.addView(spacer(dp(10)))
         val pipeline = LinearLayout(context).apply {
@@ -653,31 +600,6 @@ private class Controller(
         ))
     }
 
-    private fun refreshNodesContainerAnimated() {
-        val nodesContainer = nodesContainerView ?: return
-        val nextNodes = currentChain().nodes
-        nodesContainer.removeAllViews()
-        liveNodesList.clear()
-        liveNodeCards.clear()
-        liveNodesList.addAll(nextNodes)
-        liveNodesList.forEachIndexed { index, node ->
-            val handle = buildNodeCardHandle(node, nodesContainer)
-            handle.card.layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                if (index > 0) topMargin = gapPx
-            }
-            liveNodeCards.add(handle)
-            nodesContainer.addView(handle.card)
-        }
-        (nodesContainer.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.topMargin = if (liveNodeCards.isNotEmpty()) gapPx else 0
-            nodesContainer.layoutParams = lp
-        }
-        updateAllNodeHandleStates()
-    }
-
     private fun updateAllNodeHandleStates() {
         val count = liveNodeCards.size
         liveNodeCards.forEach { it.updateHandleState(count) }
@@ -756,6 +678,62 @@ private class Controller(
         }
     }
 
+    private fun activeSectionsLabel(): String {
+        if (temp.bypassAllEffects) return "All effects bypassed"
+        val enabled = resolveEnabledEffectSections(temp.sections)
+        val labels = EffectChainScopeTarget.entries.asReversed().mapNotNull { target ->
+            target.label.takeIf { target in enabled && chainForScope(target) != EffectChain.Empty }
+        }
+        return labels.joinToString(" → ").ifEmpty { "No sections with effects" }
+    }
+
+    private fun buildActiveSections(): View {
+        val section = XmlCollapsibleSection(context, palette, "Active sections") { title, summary ->
+            TextViewCompat.setTextAppearance(title, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            SiliconTypeface.applyWeight(title, 600, "title-small", 500)
+            TextViewCompat.setTextAppearance(summary, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall)
+            summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            summary.setTextColor(onSurfaceVariant)
+            summary.ellipsize = TextUtils.TruncateAt.END
+        }
+        activeSectionsView = section
+        section.updateSummary(activeSectionsLabel())
+        section.onToggle = { activeSectionsExpanded = it }
+
+        val enabled = resolveEnabledEffectSections(temp.sections, through = selectedScope)
+        val reset = createDialogResetButton(
+            context, palette, text = if (selectedScope == EffectChainScopeTarget.Global) "Reset" else "Inherit"
+        ) {
+            updateScopeSection(temp.sections.getValue(selectedScope).copy(enabledSections = emptyMap()))
+            applyTemp(temp)
+            rebuild()
+        }
+        fun updateResetState() {
+            reset.isEnabled = temp.sections.getValue(selectedScope).enabledSections.isNotEmpty()
+            reset.alpha = if (reset.isEnabled) 1f else 0.38f
+        }
+        EffectChainScopeTarget.entries.asReversed().filter { it in temp.sections }.forEach { target ->
+            section.content.addView(buildSwitchRow(
+                title = target.label,
+                checked = target in enabled,
+                horizontalPaddingDp = 8,
+                verticalPaddingDp = 8
+            ) { checked ->
+                val current = temp.sections.getValue(selectedScope)
+                updateScopeSection(current.copy(enabledSections = current.enabledSections + (target to checked)))
+                applyTemp(temp)
+                updateResetState()
+            }.first)
+        }
+        updateResetState()
+        section.content.addView(
+            reset,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        section.setExpanded(activeSectionsExpanded, animate = false)
+        return section.view
+    }
+
     private fun buildScopeRow(): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -767,16 +745,10 @@ private class Controller(
         }
         fieldColumn.addView(sectionLabel("Scope"))
         fieldColumn.addView(buildCompactDropdownField(scopeDisplayLabel(selectedScope)) {
-            val available = buildList {
-                add(EffectChainScopeTarget.Global)
-                if (temp.hasActiveCore) add(EffectChainScopeTarget.Core)
-                if (temp.hasActivePlaylist) add(EffectChainScopeTarget.Playlist)
-                if (temp.hasActiveSong) add(EffectChainScopeTarget.Song)
-            }
+            val available = EffectChainScopeTarget.entries.filter { it in temp.sections }
             showMenu(available.map { scopeDisplayLabel(it) }) { which ->
                 selectedScope = available[which]
                 temp = temp.copy(selectedScope = selectedScope)
-                applyTemp(temp)
                 rebuild()
             }
         })
@@ -1783,16 +1755,7 @@ private class Controller(
     private fun selectPreset(presetId: String) {
         selectedPresetIds[selectedScope] = presetId
         when (presetId) {
-            PRESET_EMPTY_ID -> {
-                val hasOverride = scopeChainOrNull(selectedScope) != null
-                commitScopeChain(
-                    if (selectedScope == EffectChainScopeTarget.Global || hasOverride) {
-                        EffectChain.Empty
-                    } else {
-                        null
-                    }
-                )
-            }
+            PRESET_EMPTY_ID -> commitScopeChain(EffectChain.Empty)
             PRESET_CUSTOM_ID -> {
                 val restored = (customSavedChains[selectedScope] ?: EffectChain.Empty).withFreshNodeUids()
                 commitScopeChain(restored)
@@ -1807,12 +1770,7 @@ private class Controller(
     }
 
     private fun showCopyFromScopeDialog() {
-        val otherScopes = buildList {
-            if (selectedScope != EffectChainScopeTarget.Global) add(EffectChainScopeTarget.Global)
-            if (temp.hasActiveCore && selectedScope != EffectChainScopeTarget.Core) add(EffectChainScopeTarget.Core)
-            if (temp.hasActivePlaylist && selectedScope != EffectChainScopeTarget.Playlist) add(EffectChainScopeTarget.Playlist)
-            if (temp.hasActiveSong && selectedScope != EffectChainScopeTarget.Song) add(EffectChainScopeTarget.Song)
-        }
+        val otherScopes = EffectChainScopeTarget.entries.filter { it in temp.sections && it != selectedScope }
         if (otherScopes.isEmpty()) return
         val list = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -1967,12 +1925,10 @@ private class Controller(
                 if (isCustom) {
                     customSavedChains[selectedScope] = EffectChain.Empty
                     selectedPresetIds[selectedScope] = PRESET_EMPTY_ID
-                    commitScopeChain(
-                        if (selectedScope == EffectChainScopeTarget.Global) EffectChain.Empty else null
-                    )
+                    commitScopeChain(EffectChain.Empty)
                 } else if (activePreset != null) {
                     temp = temp.copy(presets = temp.presets.filterNot { it.id == activePreset.id })
-                    EffectChainScopeTarget.entries.forEach { target ->
+                    temp.sections.keys.forEach { target ->
                         if (selectedPresetIds[target] == activePreset.id) {
                             val activeTargetChain = chainForScope(target)
                             customSavedChains[target] = activeTargetChain
@@ -2002,11 +1958,12 @@ private class Controller(
             .setMessage("Reset $label?")
             .setPositiveButton("Reset") { _, _ ->
                 when (scopeKey) {
-                    "scope_core" -> temp = temp.copy(pluginVolumeDb = 0f, coreChain = null)
-                    "scope_playlist" -> temp = temp.copy(playlistChain = null)
-                    "scope_song" -> temp = temp.copy(songVolumeDb = 0f, ignoreCoreVolumeForSong = false, songChain = null)
-                    else -> temp = temp.copy(masterVolumeDb = 0f, globalChain = EffectChain.Empty)
+                    "scope_core" -> temp = temp.copy(pluginVolumeDb = 0f)
+                    "scope_playlist" -> Unit
+                    "scope_song" -> temp = temp.copy(songVolumeDb = 0f, ignoreCoreVolumeForSong = false)
+                    else -> temp = temp.copy(masterVolumeDb = 0f)
                 }
+                updateScopeSection(EffectChainSection())
                 customSavedChains[selectedScope] = EffectChain.Empty
                 selectedPresetIds[selectedScope] = PRESET_EMPTY_ID
                 applyTemp(temp)
@@ -2095,6 +2052,7 @@ private class Controller(
         })
         val switch = MaterialSwitch(context).apply {
             tag = "switch"
+            contentDescription = title
             this.isEnabled = enabled
             isChecked = checked
             setOnCheckedChangeListener { _, value -> onChange(value) }

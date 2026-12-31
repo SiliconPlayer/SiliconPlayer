@@ -224,16 +224,12 @@ import com.flopster101.siliconplayer.platform.AndroidAppPreferences
 import com.flopster101.siliconplayer.readPluginVolumeForDecoder
 import com.flopster101.siliconplayer.writePluginVolumeForDecoder
 import com.flopster101.siliconplayer.audio.EffectChainScopeTarget
-import com.flopster101.siliconplayer.audio.activeDialogPreviewChainProvider
 import com.flopster101.siliconplayer.audio.applyEffectChainToNative
 import com.flopster101.siliconplayer.audio.applySpatializerConfigToNative
 import com.flopster101.siliconplayer.audio.queryEffectDescriptors
 import com.flopster101.siliconplayer.audio.readBypassAllEffects
-import com.flopster101.siliconplayer.audio.readCoreEffectChain
+import com.flopster101.siliconplayer.audio.readEffectChainSections
 import com.flopster101.siliconplayer.audio.readEffectPresets
-import com.flopster101.siliconplayer.audio.readGlobalEffectChain
-import com.flopster101.siliconplayer.audio.readPlaylistEffectChain
-import com.flopster101.siliconplayer.audio.readSongEffectChain
 import com.flopster101.siliconplayer.audio.readSpatializerConfig
 import com.flopster101.siliconplayer.audio.resolveEffectiveEffectChain
 import com.flopster101.siliconplayer.audio.resolveEffectiveEffectChainForPrefs
@@ -513,6 +509,15 @@ class MainXmlShellHost(
     private var filenameDisplayMode: FilenameDisplayMode = AppDefaults.Player.filenameDisplayMode
     private var filenameOnlyWhenTitleMissing: Boolean = false
     private var playbackSession: CorePlaybackSession? = null
+    private var audioEffectsDialog: androidx.appcompat.app.AlertDialog? = null
+    @Volatile
+    private var audioEffectsPreview: AudioEffectsPreview? = null
+
+    private data class AudioEffectsPreview(
+        val session: AudioEffectsXmlSession,
+        val songPath: String?,
+        val playlistId: String?
+    )
     private var masterVolumeDb: Float = 0f
     private var pluginVolumeDb: Float = 0f
     private var songVolumeDb: Float = 0f
@@ -1264,6 +1269,7 @@ class MainXmlShellHost(
         cancelFragmentPrewarm()
         mainHandler.removeCallbacks(playbackTicker)
         playWithDialog?.dismiss()
+        audioEffectsDialog?.dismiss()
         soundFontNoticeDialog?.dismiss()
         soundFontNoticeDialog = null
         soundFontDownloadController?.dismiss()
@@ -5073,7 +5079,7 @@ class MainXmlShellHost(
             NativeBridge.setMasterGain(masterVolumeDb)
             NativeBridge.setPluginGain(0f)
             applyAudioPipelineSettingsToNative(prefs)
-            applyEffectChainToNative(readGlobalEffectChain(appPrefs))
+            applyEffectChainToNative(resolveEffectiveEffectChainForPrefs(appPrefs))
             applySpatializerConfigToNative(readSpatializerConfig(appPrefs))
             pushStoredCorePreferencesToNative(appPrefs)
             activity.lifecycleScope.launch(Dispatchers.IO) {
@@ -5101,10 +5107,10 @@ class MainXmlShellHost(
     }
 
     private fun applyAudioEffectsForCurrentTrack() {
+        if (applyAudioEffectsPreview()) return
         runCatching {
             loadAudioEffectsFields()
             val appPrefs = audioPrefs()
-            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
             val playlistState = readPlaylistLibraryState(appPrefs)
             NativeBridge.setMasterGain(masterVolumeDb)
             NativeBridge.setPluginGain(if (ignoreCoreVolumeForSong) 0f else pluginVolumeDb)
@@ -5122,6 +5128,15 @@ class MainXmlShellHost(
         }
     }
 
+    private fun applyAudioEffectsPreview(): Boolean {
+        val preview = audioEffectsPreview ?: return false
+        if (preview.session.currentCoreName != activeTrackDecoder?.takeIf { it.isNotBlank() } ||
+            preview.songPath != activeTrackPath || preview.playlistId != activePlaylist?.id
+        ) return false
+        applyAudioEffectsSessionToNative(preview.session)
+        return true
+    }
+
     private fun applyAudioEffectsSessionToNative(session: AudioEffectsXmlSession) {
         runCatching {
             NativeBridge.setMasterGain(session.masterVolumeDb)
@@ -5131,87 +5146,95 @@ class MainXmlShellHost(
             NativeBridge.setSongGain(session.songVolumeDb)
             applyEffectChainToNative(
                 resolveEffectiveEffectChain(
-                    global = session.globalChain,
-                    core = if (session.hasActiveCore) session.coreChain else null,
-                    playlist = if (session.hasActivePlaylist) session.playlistChain else null,
-                    song = if (session.hasActiveSong) session.songChain else null,
+                    sections = session.sections,
                     bypassAll = session.bypassAllEffects
                 )
             )
         }
     }
 
-    private fun persistAudioEffectsSession(session: AudioEffectsXmlSession) {
+    private fun persistAudioEffectsSession(
+        session: AudioEffectsXmlSession,
+        initial: AudioEffectsXmlSession,
+        playlistId: String?,
+        songPath: String?
+    ) {
         runCatching {
             val appPrefs = audioPrefs()
             val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-            val coreName = activeTrackDecoder?.takeIf { it.isNotBlank() }
-            masterVolumeDb = session.masterVolumeDb
-            pluginVolumeDb = session.pluginVolumeDb
-            songVolumeDb = session.songVolumeDb
-            ignoreCoreVolumeForSong = session.ignoreCoreVolumeForSong
+            val coreName = session.currentCoreName
             appPrefs.edit().apply {
                 putFloat(AppPreferenceKeys.AUDIO_MASTER_VOLUME_DB, session.masterVolumeDb)
                 putString(AppPreferenceKeys.AUDIO_DSP_EDITOR_NAMESPACE, session.selectedScope.storageKey)
                 writeBypassAllEffects(this, session.bypassAllEffects)
                 writeEffectPresets(this, session.presets)
-                writeGlobalEffectChain(this, session.globalChain)
-                if (session.hasActiveCore && coreName != null) {
-                    writeCoreEffectChain(this, coreName, session.coreChain)
+                session.sections[EffectChainScopeTarget.Global]?.let { writeGlobalEffectChain(this, it) }
+                val core = session.sections[EffectChainScopeTarget.Core]
+                if (coreName != null && core != null && core != initial.sections[EffectChainScopeTarget.Core]) {
+                    writeCoreEffectChain(this, coreName, core)
                 }
             }.apply()
-            writePluginVolumeForDecoder(appPrefs, coreName, session.pluginVolumeDb)
-            val playlist = activePlaylist
-            if (playlist != null) {
+            if (session.pluginVolumeDb != initial.pluginVolumeDb) {
+                writePluginVolumeForDecoder(appPrefs, coreName, session.pluginVolumeDb)
+            }
+            val playlistSection = session.sections[EffectChainScopeTarget.Playlist]
+            if (playlistId != null && playlistSection != null &&
+                playlistSection != initial.sections[EffectChainScopeTarget.Playlist]
+            ) {
                 val state = readPlaylistLibraryState(appPrefs)
-                val updated = writePlaylistEffectChain(state, playlist.id, session.playlistChain)
+                val updated = writePlaylistEffectChain(state, playlistId, playlistSection)
                 if (updated != state) writePlaylistLibraryState(prefs, updated)
-                val normalizedJson = session.playlistChain?.toJson()
-                if (playlist.effectChain != normalizedJson) {
-                    activePlaylist = playlist.copy(effectChain = normalizedJson)
+                activePlaylist?.takeIf { it.id == playlistId }?.let { playlist ->
+                    activePlaylist = playlist.copy(effectChain = playlistSection.toJson())
                 }
             }
-            activeTrackPath?.let { path ->
-                volumeDatabase.setSongVolume(path, session.songVolumeDb)
-                volumeDatabase.setSongIgnoreCoreVolume(path, session.ignoreCoreVolumeForSong)
-                writeSongEffectChain(volumeDatabase, path, session.songChain)
+            if (songPath != null) {
+                if (session.songVolumeDb != initial.songVolumeDb) {
+                    volumeDatabase.setSongVolume(songPath, session.songVolumeDb)
+                }
+                if (session.ignoreCoreVolumeForSong != initial.ignoreCoreVolumeForSong) {
+                    volumeDatabase.setSongIgnoreCoreVolume(songPath, session.ignoreCoreVolumeForSong)
+                }
+                val song = session.sections[EffectChainScopeTarget.Song]
+                if (song != null && song != initial.sections[EffectChainScopeTarget.Song]) {
+                    writeSongEffectChain(volumeDatabase, songPath, song)
+                }
             }
-            applyAudioEffectsSessionToNative(session)
         }
+        applyAudioEffectsForCurrentTrack()
     }
 
     private fun showAudioEffectsDialog() {
+        if (audioEffectsDialog?.isShowing == true) return
         val appPrefs = audioPrefs()
-        val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
         val coreName = activeTrackDecoder?.takeIf { it.isNotBlank() }
         val songPath = activeTrackPath
+        val playlist = activePlaylist
         val spatializerConfig = runCatching { readSpatializerConfig(appPrefs) }
             .getOrDefault(com.flopster101.siliconplayer.audio.SpatializerConfig())
         val playlistState = runCatching { readPlaylistLibraryState(appPrefs) }
             .getOrDefault(PlaylistLibraryState())
-        val playlistChain = runCatching {
-            readPlaylistEffectChain(playlistState, activePlaylist?.id)
-                ?: readPlaylistEffectChain(activePlaylist)
-        }.getOrNull()
         val session = AudioEffectsXmlSession(
             hasActiveCore = coreName != null,
-            hasActivePlaylist = activePlaylist != null,
             hasActiveSong = songPath != null,
             currentCoreName = coreName,
-            currentPlaylistName = activePlaylist?.title,
+            currentPlaylistName = playlist?.title,
             currentSongName = songPath?.let { File(it).name },
             selectedScope = EffectChainScopeTarget.fromStorageKey(
-                prefs.getString(AppPreferenceKeys.AUDIO_DSP_EDITOR_NAMESPACE, "global")
+                appPrefs.getString(AppPreferenceKeys.AUDIO_DSP_EDITOR_NAMESPACE, null)
             ),
             masterVolumeDb = masterVolumeDb,
             pluginVolumeDb = pluginVolumeDb,
             songVolumeDb = songVolumeDb,
             ignoreCoreVolumeForSong = ignoreCoreVolumeForSong,
-            globalChain = runCatching { readGlobalEffectChain(appPrefs) }
-                .getOrDefault(com.flopster101.siliconplayer.audio.EffectChain.Empty),
-            coreChain = runCatching { readCoreEffectChain(appPrefs, coreName) }.getOrNull(),
-            playlistChain = playlistChain,
-            songChain = runCatching { readSongEffectChain(volumeDatabase, songPath) }.getOrNull(),
+            sections = readEffectChainSections(
+                prefs = appPrefs,
+                coreName = coreName,
+                playlist = playlist,
+                playlistState = playlistState,
+                songVolumeStore = volumeDatabase,
+                songPath = songPath
+            ),
             availableEffects = runCatching { queryEffectDescriptors() }.getOrDefault(emptyList()),
             bypassAllEffects = runCatching { readBypassAllEffects(appPrefs) }.getOrDefault(false),
             presets = runCatching { readEffectPresets(appPrefs) }.getOrDefault(emptyList()),
@@ -5220,29 +5243,21 @@ class MainXmlShellHost(
             }.getOrDefault(false),
             spatializerConfig = spatializerConfig
         )
-        var previewSession = session
-        activeDialogPreviewChainProvider = {
-            resolveEffectiveEffectChain(
-                global = previewSession.globalChain,
-                core = if (previewSession.hasActiveCore) previewSession.coreChain else null,
-                playlist = if (previewSession.hasActivePlaylist) previewSession.playlistChain else null,
-                song = if (previewSession.hasActiveSong) previewSession.songChain else null,
-                bypassAll = previewSession.bypassAllEffects
-            )
-        }
-        AudioEffectsXmlDialog.show(
+        audioEffectsDialog = AudioEffectsXmlDialog.show(
             context = activity,
             initial = session,
             onPreviewChanged = { temp ->
-                previewSession = temp
-                applyAudioEffectsSessionToNative(temp)
+                audioEffectsPreview = AudioEffectsPreview(temp, songPath, playlist?.id)
+                applyAudioEffectsPreview()
             },
             onConfirm = { temp ->
-                activeDialogPreviewChainProvider = null
-                persistAudioEffectsSession(temp)
+                audioEffectsDialog = null
+                audioEffectsPreview = null
+                persistAudioEffectsSession(temp, session, playlist?.id, songPath)
             },
             onCancel = {
-                activeDialogPreviewChainProvider = null
+                audioEffectsDialog = null
+                audioEffectsPreview = null
                 applyAudioEffectsForCurrentTrack()
             }
         )

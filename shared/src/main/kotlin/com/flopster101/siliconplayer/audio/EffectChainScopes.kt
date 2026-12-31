@@ -8,13 +8,6 @@ import com.flopster101.siliconplayer.updateStoredPlaylistEffectChain
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal sealed interface ScopeKey {
-    data object Global : ScopeKey
-    data class Core(val name: String) : ScopeKey
-    data class Playlist(val id: String) : ScopeKey
-    data class Song(val path: String) : ScopeKey
-}
-
 internal data class EffectPreset(
     val id: String,
     val name: String,
@@ -76,16 +69,85 @@ internal fun writeBypassAllEffects(editor: AppPreferences.Editor, bypassAll: Boo
     editor.putBoolean(AppPreferenceKeys.AUDIO_EFFECTS_BYPASS_ALL, bypassAll)
 }
 
+internal data class EffectChainSection(
+    val chain: EffectChain = EffectChain.Empty,
+    val enabledSections: Map<EffectChainScopeTarget, Boolean> = emptyMap()
+) {
+    fun toJson(): String? {
+        if (chain == EffectChain.Empty && enabledSections.isEmpty()) return null
+        val sections = JSONObject()
+        enabledSections.forEach { (target, enabled) -> sections.put(target.storageKey, enabled) }
+        return JSONObject(chain.toJson()).put("sections", sections).toString()
+    }
+
+    companion object {
+        fun fromJson(raw: String?, target: EffectChainScopeTarget): EffectChainSection {
+            if (raw.isNullOrBlank()) return EffectChainSection()
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: return EffectChainSection()
+            val chain = EffectChain.fromJson(raw)
+            val sections = root.optJSONObject("sections")
+            if (sections == null) return fromLegacyChain(chain, target)
+            val enabled = EffectChainScopeTarget.entries.asSequence()
+                .mapNotNull { section ->
+                    (sections.opt(section.storageKey) as? Boolean)?.let { section to it }
+                }.toMap()
+            return EffectChainSection(chain, enabled)
+        }
+
+        fun fromLegacyChain(chain: EffectChain, target: EffectChainScopeTarget): EffectChainSection =
+            EffectChainSection(
+                chain,
+                if (target == EffectChainScopeTarget.Global) emptyMap()
+                else EffectChainScopeTarget.entries.filter { it <= target }.associateWith { it == target }
+            )
+    }
+}
+
+internal fun resolveEnabledEffectSections(
+    sections: Map<EffectChainScopeTarget, EffectChainSection>,
+    through: EffectChainScopeTarget = EffectChainScopeTarget.Song
+): Set<EffectChainScopeTarget> {
+    val enabled = sections.keys.toMutableSet()
+    for (target in EffectChainScopeTarget.entries) {
+        if (target > through) break
+        val section = sections[target] ?: continue
+        section.enabledSections.forEach { (affected, useSection) ->
+            if (affected in sections) {
+                if (useSection) enabled.add(affected) else enabled.remove(affected)
+            }
+        }
+    }
+    return enabled
+}
+
 internal fun resolveEffectiveEffectChain(
-    global: EffectChain,
-    core: EffectChain? = null,
-    playlist: EffectChain? = null,
-    song: EffectChain? = null,
+    sections: Map<EffectChainScopeTarget, EffectChainSection>,
     bypassAll: Boolean = false
 ): EffectChain {
     if (bypassAll) return EffectChain.Empty
-    return song ?: playlist ?: core ?: global
+    val enabled = resolveEnabledEffectSections(sections)
+    val chains = EffectChainScopeTarget.entries.asReversed()
+        .filter { it in enabled }
+        .mapNotNull { sections[it]?.chain?.takeUnless { chain -> chain == EffectChain.Empty } }
+    if (chains.isEmpty()) return EffectChain.Empty
+    if (chains.size == 1) return chains.first()
+
+    return EffectChain(
+        input = chains.first().input,
+        master = chains.last().master,
+        nodes = buildList {
+            chains.forEachIndexed { index, chain ->
+                if (index > 0) chain.input.asEffectNode()?.let(::add)
+                addAll(chain.nodes)
+                if (index < chains.lastIndex) chain.master.asEffectNode()?.let(::add)
+            }
+        }
+    )
 }
+
+private fun NodeOptions.asEffectNode(): EffectNode? =
+    if (this == NodeOptions()) null
+    else EffectNode(id = EffectNodeIds.GAIN, options = this, params = mapOf("gainDb" to gainDb))
 
 internal fun dspSettingsToJson(settings: DspSettings): String = JSONObject()
     .put("bassEnabled", settings.bassEnabled)
@@ -111,82 +173,69 @@ internal fun synthesizeEffectChainFromLegacy(
     )
 )
 
-internal fun readGlobalEffectChain(prefs: AppPreferences): EffectChain {
-    if (prefs.contains(AppPreferenceKeys.AUDIO_EFFECT_CHAIN)) {
-        return EffectChain.fromJson(prefs.getString(AppPreferenceKeys.AUDIO_EFFECT_CHAIN, null))
-    }
-    val legacyForceMono = prefs.getBoolean(AppPreferenceKeys.AUDIO_FORCE_MONO, false)
-    val legacyDsp = readGlobalDspSettings(prefs)
-    return synthesizeEffectChainFromLegacy(legacyDsp, legacyForceMono)
-}
-
-internal fun readCoreEffectChain(prefs: AppPreferences, coreName: String?): EffectChain? {
-    val name = coreName?.takeIf { it.isNotBlank() } ?: return null
-    val key = AppPreferenceKeys.audioEffectChainCoreKey(name)
-    if (prefs.contains(key)) {
-        return EffectChain.fromJson(prefs.getString(key, null))
-    }
-    if (hasCoreDspOverrides(prefs, name) || readCoreIgnoreGlobalDsp(prefs, name)) {
-        val legacyForceMono = readGlobalEffectChain(prefs).master.mono
-        val legacyCoreDsp = readCoreDspSettings(prefs, name)
-        return synthesizeEffectChainFromLegacy(legacyCoreDsp, legacyForceMono)
-    }
-    return null
-}
-
-internal fun readPlaylistEffectChain(playlist: StoredPlaylist?): EffectChain? {
-    val raw = playlist?.effectChain?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    return EffectChain.fromJson(raw)
-}
-
-internal fun readPlaylistEffectChain(
-    state: PlaylistLibraryState?,
-    playlistId: String?
-): EffectChain? {
-    val id = playlistId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val playlist = state?.playlists?.firstOrNull { it.id == id } ?: return null
-    return readPlaylistEffectChain(playlist)
-}
-
-internal fun readSongEffectChain(
-    songVolumeStore: SongVolumeStore?,
-    songPath: String?
-): EffectChain? {
-    val path = songPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val raw = songVolumeStore?.getSongEffectChain(path)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    return EffectChain.fromJson(raw)
-}
-
-internal fun readScopeEffectChain(
-    key: ScopeKey,
+internal fun readEffectChainSections(
     prefs: AppPreferences,
-    songVolumeStore: SongVolumeStore? = null,
+    coreName: String? = null,
+    playlist: StoredPlaylist? = null,
     playlistState: PlaylistLibraryState? = null,
-    activePlaylist: StoredPlaylist? = null
-): EffectChain? = when (key) {
-    ScopeKey.Global -> readGlobalEffectChain(prefs)
-    is ScopeKey.Core -> readCoreEffectChain(prefs, key.name)
-    is ScopeKey.Playlist -> {
-        val fromState = readPlaylistEffectChain(playlistState, key.id)
-        if (fromState != null) {
-            fromState
-        } else if (activePlaylist?.id == key.id) {
-            readPlaylistEffectChain(activePlaylist)
-        } else {
-            null
-        }
+    playlistId: String? = playlist?.id,
+    songVolumeStore: SongVolumeStore? = null,
+    songPath: String? = null
+): Map<EffectChainScopeTarget, EffectChainSection> = buildMap {
+    val global = if (prefs.contains(AppPreferenceKeys.AUDIO_EFFECT_CHAIN)) {
+        EffectChainSection.fromJson(
+            prefs.getString(AppPreferenceKeys.AUDIO_EFFECT_CHAIN, null),
+            EffectChainScopeTarget.Global
+        )
+    } else {
+        EffectChainSection(
+            synthesizeEffectChainFromLegacy(
+                readGlobalDspSettings(prefs),
+                prefs.getBoolean(AppPreferenceKeys.AUDIO_FORCE_MONO, false)
+            )
+        )
     }
-    is ScopeKey.Song -> readSongEffectChain(songVolumeStore, key.path)
+    put(EffectChainScopeTarget.Global, global)
+    coreName?.takeIf { it.isNotBlank() }?.let { name ->
+        val key = AppPreferenceKeys.audioEffectChainCoreKey(name)
+        val core = when {
+            prefs.contains(key) -> EffectChainSection.fromJson(
+                prefs.getString(key, null), EffectChainScopeTarget.Core
+            )
+            hasCoreDspOverrides(prefs, name) || readCoreIgnoreGlobalDsp(prefs, name) ->
+                EffectChainSection.fromLegacyChain(
+                    synthesizeEffectChainFromLegacy(readCoreDspSettings(prefs, name), global.chain.master.mono),
+                    EffectChainScopeTarget.Core
+                )
+            else -> EffectChainSection()
+        }
+        put(EffectChainScopeTarget.Core, core)
+    }
+    val storedPlaylist = playlistState?.playlists?.firstOrNull { it.id == playlistId }
+        ?: playlist?.takeIf { it.id == playlistId }
+    if (storedPlaylist != null) {
+        put(
+            EffectChainScopeTarget.Playlist,
+            EffectChainSection.fromJson(storedPlaylist.effectChain, EffectChainScopeTarget.Playlist)
+        )
+    }
+    songPath?.trim()?.takeIf { it.isNotEmpty() }?.let { path ->
+        put(
+            EffectChainScopeTarget.Song,
+            EffectChainSection.fromJson(songVolumeStore?.getSongEffectChain(path), EffectChainScopeTarget.Song)
+        )
+    }
 }
 
-internal fun writeGlobalEffectChain(editor: AppPreferences.Editor, chain: EffectChain) {
-    editor.putString(AppPreferenceKeys.AUDIO_EFFECT_CHAIN, chain.toJson())
+internal fun writeGlobalEffectChain(editor: AppPreferences.Editor, section: EffectChainSection) {
+    editor.putString(AppPreferenceKeys.AUDIO_EFFECT_CHAIN, section.toJson() ?: EffectChain.Empty.toJson())
 }
 
-internal fun writeCoreEffectChain(editor: AppPreferences.Editor, coreName: String, chain: EffectChain?) {
+internal fun writeCoreEffectChain(editor: AppPreferences.Editor, coreName: String, section: EffectChainSection) {
     val key = AppPreferenceKeys.audioEffectChainCoreKey(coreName)
-    if (chain != null) {
-        editor.putString(key, chain.toJson())
+    val json = section.toJson()
+    if (json != null) {
+        editor.putString(key, json)
     } else {
         editor.remove(key)
         editor.remove(AppPreferenceKeys.audioDspCoreBassEnabledKey(coreName))
@@ -207,25 +256,22 @@ internal fun writeCoreEffectChain(editor: AppPreferences.Editor, coreName: Strin
 internal fun writePlaylistEffectChain(
     state: PlaylistLibraryState,
     playlistId: String,
-    chain: EffectChain?
+    section: EffectChainSection
 ): PlaylistLibraryState = updateStoredPlaylistEffectChain(
     state = state,
     playlistId = playlistId,
-    effectChain = chain?.toJson()
+    effectChain = section.toJson()
 )
 
 internal fun writeSongEffectChain(
     songVolumeStore: SongVolumeStore,
     songPath: String,
-    chain: EffectChain?
+    section: EffectChainSection
 ) {
     val path = songPath.trim()
     if (path.isEmpty()) return
-    songVolumeStore.setSongEffectChain(path, chain?.toJson())
+    songVolumeStore.setSongEffectChain(path, section.toJson())
 }
-
-@Volatile
-internal var activeDialogPreviewChainProvider: (() -> EffectChain)? = null
 
 internal fun resolveEffectiveEffectChainForPrefs(
     prefs: AppPreferences,
@@ -236,17 +282,9 @@ internal fun resolveEffectiveEffectChainForPrefs(
     songVolumeStore: SongVolumeStore? = null,
     songPath: String? = null
 ): EffectChain {
-    activeDialogPreviewChainProvider?.invoke()?.let { return it }
     if (readBypassAllEffects(prefs)) return EffectChain.Empty
-    val resolvedPlaylistChain = readPlaylistEffectChain(playlistState, playlistId)
-        ?: readPlaylistEffectChain(playlist)
-    val resolvedSongChain = readSongEffectChain(songVolumeStore, songPath)
     return resolveEffectiveEffectChain(
-        global = readGlobalEffectChain(prefs),
-        core = readCoreEffectChain(prefs, coreName),
-        playlist = resolvedPlaylistChain,
-        song = resolvedSongChain,
-        bypassAll = false
+        readEffectChainSections(prefs, coreName, playlist, playlistState, playlistId, songVolumeStore, songPath)
     )
 }
 
@@ -274,7 +312,7 @@ internal fun applyEffectiveEffectChainFromPrefsToNative(
 
 internal enum class EffectChainScopeTarget(val storageKey: String, val label: String) {
     Global("global", "Global"),
-    Core("core", "Current core"),
+    Core("core", "Decoder"),
     Playlist("playlist", "Playlist"),
     Song("song", "Song");
 
@@ -282,76 +320,4 @@ internal enum class EffectChainScopeTarget(val storageKey: String, val label: St
         fun fromStorageKey(value: String?): EffectChainScopeTarget =
             entries.firstOrNull { it.storageKey == value } ?: Global
     }
-}
-
-internal fun isDialogScopeAvailable(
-    target: EffectChainScopeTarget,
-    hasActiveCore: Boolean,
-    hasActivePlaylist: Boolean,
-    hasActiveSong: Boolean
-): Boolean = when (target) {
-    EffectChainScopeTarget.Global -> true
-    EffectChainScopeTarget.Core -> hasActiveCore
-    EffectChainScopeTarget.Playlist -> hasActivePlaylist
-    EffectChainScopeTarget.Song -> hasActiveSong
-}
-
-internal fun resolveInitialDialogScope(
-    savedScope: EffectChainScopeTarget,
-    hasActiveCore: Boolean,
-    hasActivePlaylist: Boolean,
-    hasActiveSong: Boolean,
-    coreChain: EffectChain?,
-    playlistChain: EffectChain?,
-    songChain: EffectChain?
-): EffectChainScopeTarget {
-    if (hasActiveSong && songChain != null) return EffectChainScopeTarget.Song
-    if (hasActivePlaylist && playlistChain != null) return EffectChainScopeTarget.Playlist
-    if (hasActiveCore && coreChain != null) return EffectChainScopeTarget.Core
-    if (isDialogScopeAvailable(savedScope, hasActiveCore, hasActivePlaylist, hasActiveSong)) {
-        return savedScope
-    }
-    return EffectChainScopeTarget.Global
-}
-
-internal fun resolveActiveScopeTarget(
-    core: EffectChain? = null,
-    playlist: EffectChain? = null,
-    song: EffectChain? = null
-): EffectChainScopeTarget = when {
-    song != null -> EffectChainScopeTarget.Song
-    playlist != null -> EffectChainScopeTarget.Playlist
-    core != null -> EffectChainScopeTarget.Core
-    else -> EffectChainScopeTarget.Global
-}
-
-internal fun resolveInheritedChainForScope(
-    target: EffectChainScopeTarget,
-    global: EffectChain,
-    core: EffectChain? = null,
-    playlist: EffectChain? = null
-): Pair<EffectChainScopeTarget, EffectChain> = when (target) {
-    EffectChainScopeTarget.Global -> EffectChainScopeTarget.Global to global
-    EffectChainScopeTarget.Core -> EffectChainScopeTarget.Global to global
-    EffectChainScopeTarget.Playlist -> {
-        if (core != null) EffectChainScopeTarget.Core to core
-        else EffectChainScopeTarget.Global to global
-    }
-    EffectChainScopeTarget.Song -> {
-        when {
-            playlist != null -> EffectChainScopeTarget.Playlist to playlist
-            core != null -> EffectChainScopeTarget.Core to core
-            else -> EffectChainScopeTarget.Global to global
-        }
-    }
-}
-
-internal fun higherPriorityOverrideScope(
-    viewingScope: EffectChainScopeTarget,
-    core: EffectChain? = null,
-    playlist: EffectChain? = null,
-    song: EffectChain? = null
-): EffectChainScopeTarget? {
-    val active = resolveActiveScopeTarget(core = core, playlist = playlist, song = song)
-    return if (active.ordinal > viewingScope.ordinal) active else null
 }

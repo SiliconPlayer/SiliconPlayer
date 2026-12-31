@@ -635,10 +635,11 @@ internal class ExportConnectedToggleControl<T>(
     }
 }
 
-internal class ExportCollapsibleSection(
+internal class XmlCollapsibleSection(
     private val context: Context,
     private val palette: XmlDialogPalette,
-    title: String
+    title: String,
+    styleHeader: (title: TextView, summary: TextView) -> Unit = { _, _ -> }
 ) {
     private var expanded = false
     private val card = exportCard(context, palette)
@@ -690,6 +691,7 @@ internal class ExportCollapsibleSection(
     val view: View = card
 
     init {
+        styleHeader(titleView, summaryView)
         header.addView(titleView)
         header.addView(summaryView)
         header.addView(chevron)
@@ -709,10 +711,10 @@ internal class ExportCollapsibleSection(
         summaryView.text = summary
     }
 
-    fun setExpanded(value: Boolean, notify: Boolean = false) {
+    fun setExpanded(value: Boolean, notify: Boolean = false, animate: Boolean = true) {
         if (expanded == value) return
         expanded = value
-        animateExportVisibility(content, value)
+        animateExportVisibility(content, value, animate)
         chevron.rotation = if (value) 180f else 0f
         chevron.contentDescription = if (value) "Collapse" else "Expand"
         if (notify) onToggle?.invoke(value)

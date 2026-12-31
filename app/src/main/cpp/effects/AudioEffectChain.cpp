@@ -12,6 +12,10 @@ namespace siliconplayer::effects {
 
 namespace {
 
+constexpr size_t kSectionNodeLimit = 64;
+constexpr size_t kSectionCount = 4;
+constexpr size_t kLiveChainNodeLimit = kSectionCount * kSectionNodeLimit + 2 * (kSectionCount - 1);
+
 void applyGainDbIfNonZero(float* buffer, int frames, int channels, float gainDb) {
     if (!buffer || frames <= 0 || channels <= 0 || !std::isfinite(gainDb) || std::abs(gainDb) < 1e-4f) {
         return;
@@ -502,7 +506,7 @@ EffectChainSpec parseEffectChainJson(std::string_view json) {
                 if (cur.consume('[')) {
                     if (!cur.consume(']')) {
                         for (;;) {
-                            if (parsed.nodes.size() >= 64) {
+                            if (parsed.nodes.size() >= kLiveChainNodeLimit) {
                                 if (!cur.skipValue()) return {};
                             } else if (!parseNodeObject(cur, parsed)) {
                                 return {};

@@ -136,7 +136,7 @@ internal class AudioExportXmlDialogController(
     private lateinit var sampleRateDropdown: ExportDropdownControl<Int>
     private lateinit var ffmpegArgumentsInput: ExportInputControl
     private lateinit var metadataSwitch: ExportSwitchRowControl
-    private lateinit var audioTimingSection: ExportCollapsibleSection
+    private lateinit var audioTimingSection: XmlCollapsibleSection
     private lateinit var audioDurationDropdown: ExportDropdownControl<Boolean>
     private lateinit var audioLoopTypeDropdown: ExportDropdownControl<AudioExportLoopType>
     private lateinit var loopInput: ExportInputControl
@@ -146,7 +146,7 @@ internal class AudioExportXmlDialogController(
     private lateinit var fadeDurationDropdown: ExportDropdownControl<Int>
     private lateinit var fadeCurveDropdown: ExportDropdownControl<EndFadeCurve>
     private lateinit var fadePlacementDropdown: ExportDropdownControl<AudioExportFadePlacement>
-    private lateinit var audioProcessingSection: ExportCollapsibleSection
+    private lateinit var audioProcessingSection: XmlCollapsibleSection
     private lateinit var gainSwitch: ExportSwitchRowControl
     private lateinit var effectsSwitch: ExportSwitchRowControl
     private lateinit var destinationCard: ExportDestinationCard
@@ -163,7 +163,7 @@ internal class AudioExportXmlDialogController(
     private var videoHeightInput: ExportInputControl? = null
     private var videoBitrateDropdown: ExportDropdownControl<Int>? = null
     private var videoBitrateInput: ExportInputControl? = null
-    private var visualizationSection: ExportCollapsibleSection? = null
+    private var visualizationSection: XmlCollapsibleSection? = null
     private var visualizerDropdown: ExportDropdownControl<VisualizationMode>? = null
     private var settingsSourceToggle: ExportConnectedToggleControl<VideoExportSettingsSource>? = null
     private var customVisualizerContainer: LinearLayout? = null
@@ -171,13 +171,13 @@ internal class AudioExportXmlDialogController(
     private var antialiasDropdown: ExportDropdownControl<VisualizationChannelScopeAntialiasMethod>? = null
     private var triggerDropdown: ExportDropdownControl<VisualizationOscTriggerMode>? = null
     private var projectMNote: TextView? = null
-    private var videoAudioSection: ExportCollapsibleSection? = null
+    private var videoAudioSection: XmlCollapsibleSection? = null
     private var videoAudioCodecDropdown: ExportDropdownControl<VideoExportAudioCodec>? = null
     private var videoAudioQualityDropdown: ExportDropdownControl<Long>? = null
     private var videoMetadataSwitch: ExportSwitchRowControl? = null
     private var videoGainSwitch: ExportSwitchRowControl? = null
     private var videoEffectsSwitch: ExportSwitchRowControl? = null
-    private var videoTimingSection: ExportCollapsibleSection? = null
+    private var videoTimingSection: XmlCollapsibleSection? = null
     private var videoDurationDropdown: ExportDropdownControl<Boolean>? = null
     private var videoLoopTypeDropdown: ExportDropdownControl<AudioExportLoopType>? = null
     private var videoLoopInput: ExportInputControl? = null
@@ -489,11 +489,11 @@ internal class AudioExportXmlDialogController(
         }
         addContentBlock(parent, metadataSwitch.view)
 
-        audioTimingSection = ExportCollapsibleSection(context, palette, "Timing and fades")
+        audioTimingSection = XmlCollapsibleSection(context, palette, "Timing and fades")
         addContentBlock(parent, audioTimingSection.view)
         buildAudioTimingSection(audioTimingSection.content)
 
-        audioProcessingSection = ExportCollapsibleSection(context, palette, "Audio processing")
+        audioProcessingSection = XmlCollapsibleSection(context, palette, "Audio processing")
         addContentBlock(parent, audioProcessingSection.view)
         gainSwitch = ExportSwitchRowControl(context, palette, "Use active gain") { checked ->
             useActiveGain = checked
@@ -767,7 +767,7 @@ internal class AudioExportXmlDialogController(
             exportFieldRow(context, bitrate.view to 1f, bitrateInput.view to 1f)
         )
 
-        val visualization = ExportCollapsibleSection(context, palette, "Visualization")
+        val visualization = XmlCollapsibleSection(context, palette, "Visualization")
         visualizationSection = visualization
         addContentBlock(parent, visualization.view)
         val visualizer = ExportDropdownControl<VisualizationMode>(
@@ -841,7 +841,7 @@ internal class AudioExportXmlDialogController(
         projectMNote = note
         addContentBlock(customContainer, note, 0)
 
-        val audioSection = ExportCollapsibleSection(context, palette, "Audio")
+        val audioSection = XmlCollapsibleSection(context, palette, "Audio")
         videoAudioSection = audioSection
         addContentBlock(parent, audioSection.view)
         val audioCodec = ExportDropdownControl<VideoExportAudioCodec>(
@@ -892,7 +892,7 @@ internal class AudioExportXmlDialogController(
         videoEffectsSwitch = videoEffects
         audioSection.addContent(videoEffects.view)
 
-        val timing = ExportCollapsibleSection(context, palette, "Timing and fades")
+        val timing = XmlCollapsibleSection(context, palette, "Timing and fades")
         videoTimingSection = timing
         addContentBlock(parent, timing.view)
         val duration = ExportDropdownControl<Boolean>(
