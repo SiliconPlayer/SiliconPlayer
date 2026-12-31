@@ -1215,7 +1215,8 @@ internal data class FloatingSingleChoiceOption<T>(
     val value: T,
     val label: String,
     val enabled: Boolean = true,
-    val iconRes: Int? = null
+    val iconRes: Int? = null,
+    val subtitle: String? = null
 )
 
 internal fun <T> showFloatingSingleChoiceDialog(
@@ -1225,23 +1226,31 @@ internal fun <T> showFloatingSingleChoiceDialog(
     options: List<FloatingSingleChoiceOption<T>>,
     description: String? = null,
     showCancelButton: Boolean = true,
+    confirmText: String? = null,
     onSelected: (T) -> Unit
 ): AlertDialog {
     val palette = XmlDialogPalette(context)
+    var pendingValue = selectedValue
+    val radios = mutableListOf<Pair<T, android.widget.RadioButton>>()
     val maxHeightDp = context.resources.configuration.screenHeightDp * 0.62f
     val handle = createFloatingXmlDialog(
         context = context,
         palette = palette,
         title = title,
-        confirmText = null,
+        confirmText = confirmText,
+        confirmAsTextButton = true,
         dismissText = if (showCancelButton) "Cancel" else null,
         bodyMaxHeightDp = maxHeightDp,
-        onConfirmClick = {}
+        onConfirmClick = { dialog ->
+            onSelected(pendingValue)
+            dialog.dismiss()
+        }
     )
     if (!description.isNullOrBlank()) {
         handle.bodyContainer.addView(TextView(context).apply {
             text = description
-            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            TextViewCompat.setTextAppearance(this, if (confirmText == null) com.google.android.material.R.style.TextAppearance_Material3_BodySmall
+            else com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
             setTextColor(palette.onSurfaceVariant)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1261,14 +1270,9 @@ internal fun <T> showFloatingSingleChoiceDialog(
             } else null
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                palette.dp(42)
+                if (option.subtitle == null) palette.dp(42) else ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            setOnClickListener {
-                if (option.enabled) {
-                    onSelected(option.value)
-                    handle.dialog.dismiss()
-                }
-            }
+            if (option.subtitle != null) setPadding(0, palette.dp(8), 0, palette.dp(8))
         }
         val radio = android.widget.RadioButton(context).apply {
             isChecked = option.value == selectedValue
@@ -1295,7 +1299,19 @@ internal fun <T> showFloatingSingleChoiceDialog(
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = palette.dp(8) }
         }
+        radios.add(option.value to radio)
         row.addView(radio)
+        if (option.enabled) {
+            row.setOnClickListener {
+                if (confirmText == null) {
+                    onSelected(option.value)
+                    handle.dialog.dismiss()
+                } else {
+                    pendingValue = option.value
+                    radios.forEach { (value, button) -> button.isChecked = value == pendingValue }
+                }
+            }
+        }
         option.iconRes?.let { iconRes ->
             row.addView(ImageView(context).apply {
                 setImageResource(iconRes)
@@ -1309,12 +1325,29 @@ internal fun <T> showFloatingSingleChoiceDialog(
                 }
             })
         }
-        row.addView(TextView(context).apply {
-            text = option.label
-            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
-            setTextColor(if (option.enabled) palette.onSurface else palette.onSurfaceVariant)
+        val labels = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        labels.addView(TextView(context).apply {
+            text = option.label
+            val appearance = if (option.subtitle == null) {
+                com.google.android.material.R.style.TextAppearance_Material3_BodyLarge
+            } else {
+                com.google.android.material.R.style.TextAppearance_Material3_BodyMedium
+            }
+            TextViewCompat.setTextAppearance(this, appearance)
+            if (option.subtitle != null) SiliconTypeface.applyWeight(this, 500)
+            setTextColor(if (option.enabled) palette.onSurface else palette.onSurfaceVariant)
         })
+        option.subtitle?.let { subtitle ->
+            labels.addView(TextView(context).apply {
+                text = subtitle
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                setTextColor(palette.onSurfaceVariant)
+            })
+        }
+        row.addView(labels)
         handle.bodyContainer.addView(row)
     }
     handle.dialog.showAdaptiveFloating()

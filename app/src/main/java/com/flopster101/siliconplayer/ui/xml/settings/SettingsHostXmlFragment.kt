@@ -73,10 +73,12 @@ import com.flopster101.siliconplayer.ui.xml.dialogs.AboutEntityXmlDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.FilePickerChoiceXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.FloatingDownloadProgressHandle
+import com.flopster101.siliconplayer.ui.xml.dialogs.FloatingSingleChoiceOption
 import com.flopster101.siliconplayer.ui.xml.dialogs.StorageFilePickerXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingConfirmDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingDownloadProgressDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingSearchableMultiSelectDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingSingleChoiceDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.showSteppedIntSliderDialog
 import com.flopster101.siliconplayer.downloads.formatByteSize
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPack
@@ -616,19 +618,27 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         override fun onImportPlaylists() = fileActions.importPlaylists()
 
         override fun onRefreshPlaylistMetadata() {
-            var localOnly = false
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Refresh all metadata?")
-                .setSingleChoiceItems(
-                    arrayOf(
-                        "All tracks\nRefreshes local tracks first, then remote streams",
-                        "Local-only tracks\nSkips network and remote stream tracks"
+            showFloatingSingleChoiceDialog(
+                context = requireContext(),
+                title = "Refresh all metadata?",
+                description = "Refreshing metadata probes all playlist tracks to update titles, artists, albums, " +
+                    "and track durations. It may take a while depending on playlist size, and music playback " +
+                    "will be stopped while it happens.",
+                selectedValue = false,
+                options = listOf(
+                    FloatingSingleChoiceOption(
+                        false,
+                        "All tracks",
+                        subtitle = "Refreshes local tracks first, then remote streams"
                     ),
-                    0
-                ) { _, index -> localOnly = index == 1 }
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Refresh") { _, _ -> hostBridge?.onRefreshPlaylistMetadata(localOnly) }
-                .show()
+                    FloatingSingleChoiceOption(
+                        true,
+                        "Local-only tracks",
+                        subtitle = "Skips network and remote stream tracks"
+                    )
+                ),
+                confirmText = "Refresh"
+            ) { localOnly -> hostBridge?.onRefreshPlaylistMetadata(localOnly) }
         }
 
         override fun onResetSettings() {
@@ -659,16 +669,13 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
             selectedKey: String,
             onSelected: (String) -> Unit
         ) {
-            val labels = options.map { it.second }.toTypedArray()
-            val checkedIndex = options.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(title)
-                .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
-                    options.getOrNull(which)?.let { onSelected(it.first) }
-                    dialog.dismiss()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+            showFloatingSingleChoiceDialog(
+                context = requireContext(),
+                title = title,
+                selectedValue = selectedKey,
+                options = options.map { (key, label) -> FloatingSingleChoiceOption(key, label) },
+                onSelected = onSelected
+            )
         }
 
         override fun onShowNumberInput(
