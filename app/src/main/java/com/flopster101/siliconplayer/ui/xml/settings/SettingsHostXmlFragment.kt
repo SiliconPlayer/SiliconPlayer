@@ -132,7 +132,8 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         val route: SettingsRoute,
         val selectedCoreName: String? = null,
         var firstVisiblePosition: Int = 0,
-        var firstVisibleOffset: Int = 0
+        var firstVisibleOffset: Int = 0,
+        var appBarCollapsed: Boolean = false
     )
 
     private data class OutgoingRoute(
@@ -154,6 +155,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     private var displayingLanding = true
     private var routeTransitionGeneration = 0L
     private var routeAnimator: AnimatorSet? = null
+    private var appBarVerticalOffset = 0
     private var outgoingRouteForTransition: OutgoingRoute? = null
     private var expandedToolbarHeight: Int = 0
     private var expandedToolbarScrollFlags: Int = 0
@@ -737,7 +739,13 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         val entries = savedRoutes.mapNotNull { entry ->
             val route = SettingsRoute.entries.firstOrNull { it.name == entry.getString("route") }
                 ?: return@mapNotNull null
-            RouteEntry(route, entry.getString("core"), entry.getInt("position"), entry.getInt("offset"))
+            RouteEntry(
+                route,
+                entry.getString("core"),
+                entry.getInt("position"),
+                entry.getInt("offset"),
+                entry.getBoolean("collapsed")
+            )
         }
         if (entries.isNotEmpty()) {
             backStack.clear()
@@ -762,6 +770,9 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         val toolbarParams = binding.collapsingToolbar.layoutParams as AppBarLayout.LayoutParams
         expandedToolbarHeight = toolbarParams.height
         expandedToolbarScrollFlags = toolbarParams.scrollFlags
+        binding.appBarLayout.addOnOffsetChangedListener { _, verticalOffset ->
+            appBarVerticalOffset = verticalOffset
+        }
         singlePaneMaxWidth = (binding.settingsRecyclerView.layoutParams as ConstraintLayout.LayoutParams)
             .matchConstraintMaxWidth
         singlePaneListPadding = binding.settingsRecyclerView.paddingStart
@@ -853,6 +864,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
         applyBottomPadding()
         renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        applyAppBarState(backStack.last(), animate = false)
         when (backStack.last().route) {
             SettingsRoute.SoundFont -> enterSoundFontRoute()
             SettingsRoute.VisualizationAdvancedProjectM -> scanProjectMCounts()
@@ -891,6 +903,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 putString("core", entry.selectedCoreName)
                 putInt("position", entry.firstVisiblePosition)
                 putInt("offset", entry.firstVisibleOffset)
+                putBoolean("collapsed", entry.appBarCollapsed)
             }
         }))
         fileActions.saveState(outState)
@@ -1694,7 +1707,18 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
             appBarParams.scrollFlags = if (compactHeader) 0 else expandedToolbarScrollFlags
             toolbar.layoutParams = appBarParams
         }
-        binding.appBarLayout.setExpanded(true, false)
+        if (compactHeader) {
+            binding.appBarLayout.setExpanded(true, false)
+        }
+    }
+
+    private fun applyAppBarState(entry: RouteEntry, animate: Boolean) {
+        val wide = resources.configuration.screenWidthDp >= SETTINGS_TWO_PANE_MIN_WIDTH.value
+        if (wide && entry.route != SettingsRoute.Root) {
+            binding.appBarLayout.setExpanded(true, false)
+            return
+        }
+        binding.appBarLayout.setExpanded(!entry.appBarCollapsed, animate)
     }
 
     private fun loadOrderedPluginNames() {
@@ -1779,6 +1803,11 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         val current = backStack.last()
         val list = if (current.route == SettingsRoute.Root) views.settingsLandingList else views.settingsRecyclerView
         saveScrollPosition(list, current)
+        val range = views.appBarLayout.totalScrollRange
+        if (range > 0) {
+            val tolerance = (4 * resources.displayMetrics.density).toInt()
+            current.appBarCollapsed = appBarVerticalOffset <= -range + tolerance
+        }
     }
 
     private fun saveSettingsSectionsScrollPosition() {
@@ -1951,7 +1980,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         updateToolbarAction(current.route)
 
         if (animateRoute) {
-            binding.appBarLayout.setExpanded(true, false)
+            applyAppBarState(current, animate = true)
         }
 
         val detailList = binding.settingsRecyclerView
