@@ -12,17 +12,15 @@ class XmlVisualizationCapturePolicyTest {
             shouldCaptureXmlChannelScope(
                 hasSupportedDecoder = true,
                 visualizationMode = VisualizationMode.ChannelScope,
-                isPlayerSurfaceVisible = true,
-                isHostResumed = true
+                isPlayerSurfaceVisible = true
             )
         )
     }
 
     @Test
-    fun disablesCaptureWhenSurfaceHiddenPausedHostOrSwitchingMode() {
-        assertFalse(shouldCaptureXmlChannelScope(false, VisualizationMode.ChannelScope, true, true))
-        assertFalse(shouldCaptureXmlChannelScope(true, VisualizationMode.ChannelScope, false, true))
-        assertFalse(shouldCaptureXmlChannelScope(true, VisualizationMode.ChannelScope, true, false))
-        assertFalse(shouldCaptureXmlChannelScope(true, VisualizationMode.Bars, true, true))
+    fun disablesCaptureWhenSurfaceHiddenOrSwitchingMode() {
+        assertFalse(shouldCaptureXmlChannelScope(false, VisualizationMode.ChannelScope, true))
+        assertFalse(shouldCaptureXmlChannelScope(true, VisualizationMode.ChannelScope, false))
+        assertFalse(shouldCaptureXmlChannelScope(true, VisualizationMode.Bars, true))
     }
 }

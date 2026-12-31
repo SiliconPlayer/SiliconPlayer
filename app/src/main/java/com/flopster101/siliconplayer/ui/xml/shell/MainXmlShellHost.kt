@@ -711,7 +711,6 @@ class MainXmlShellHost(
 
     fun onPause() {
         visualizerHostPaused = true
-        updateChannelScopeCapture(null)
         visualizerRenderer?.setLifecyclePaused(true)
         fullscreenVisualizerRenderer?.setLifecyclePaused(true)
         if (hasTrackLoaded) {
@@ -974,8 +973,7 @@ class MainXmlShellHost(
         val shouldCapture = shouldCaptureXmlChannelScope(
             hasSupportedDecoder = hasSupported,
             visualizationMode = mode,
-            isPlayerSurfaceVisible = isPlayerSurfaceVisible,
-            isHostResumed = !visualizerHostPaused
+            isPlayerSurfaceVisible = isPlayerSurfaceVisible
         )
         updateChannelScopeCapture(if (shouldCapture) activeTrackDecoder else null)
     }
