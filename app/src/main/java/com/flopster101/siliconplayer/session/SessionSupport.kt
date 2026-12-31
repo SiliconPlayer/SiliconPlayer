@@ -4,20 +4,11 @@ import com.flopster101.siliconplayer.data.findExistingCachedFileForSource
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.SdCard
-import androidx.compose.material.icons.filled.TabletAndroid
-import androidx.compose.material.icons.filled.Usb
-import androidx.compose.ui.graphics.vector.ImageVector
 import com.flopster101.siliconplayer.data.buildArchiveDirectoryPath
 import com.flopster101.siliconplayer.data.buildArchiveSourceId
 import com.flopster101.siliconplayer.data.parseArchiveLogicalPath
 import com.flopster101.siliconplayer.data.parseArchiveSourceId
 import com.flopster101.siliconplayer.platform.AndroidAppPreferences
-import com.flopster101.siliconplayer.ui.screens.NetworkIcons
 import java.io.File
 import java.util.Locale
 
@@ -34,18 +25,18 @@ internal fun detectStorageDescriptors(context: Context): List<StorageDescriptor>
     val descriptors = mutableListOf<StorageDescriptor>()
     val seen = mutableSetOf<String>()
 
-    fun add(path: String, label: String, icon: ImageVector) {
+    fun add(path: String, label: String, icon: String) {
         if (path in seen) return
         seen += path
         descriptors += StorageDescriptor(path, label, icon)
     }
 
-    add("/", "Root (/)", Icons.Default.Folder)
+    add("/", "Root (/)", "Folder")
     val internalRoot = Environment.getExternalStorageDirectory().absolutePath
     val internalIcon = if (context.resources.configuration.smallestScreenWidthDp >= 600) {
-        Icons.Default.TabletAndroid
+        "TabletAndroid"
     } else {
-        Icons.Default.PhoneAndroid
+        "PhoneAndroid"
     }
     add(internalRoot, "Internal storage", internalIcon)
 
@@ -60,7 +51,7 @@ internal fun detectStorageDescriptors(context: Context): List<StorageDescriptor>
             val isUsb = lower.contains("usb") || lower.contains("otg")
             val volumeName = volumeRoot.name.ifBlank { volumeRoot.absolutePath }
             val label = volumeName
-            add(volumeRoot.absolutePath, label, if (isUsb) Icons.Default.Usb else Icons.Default.SdCard)
+            add(volumeRoot.absolutePath, label, if (isUsb) "Usb" else "SdCard")
         }
 
     return descriptors
@@ -79,7 +70,7 @@ internal fun storagePresentationForEntry(
     if (scheme == "playlist") {
         return StoragePresentation(
             label = "Playlist",
-            icon = Icons.Default.LibraryMusic
+            icon = "LibraryMusic"
         )
     }
     if (scheme == "archive-dir") {
@@ -94,7 +85,7 @@ internal fun storagePresentationForEntry(
                 val qualifier = if (isRemoteSourceCached(context, archivePath)) "Cached" else null
                 return StoragePresentation(
                     label = "$protocolLabel ($hostLabel)",
-                    icon = NetworkIcons.WorldCode,
+                    icon = "world_code",
                     qualifier = qualifier
                 )
             }
@@ -118,7 +109,7 @@ internal fun storagePresentationForEntry(
                 }
                 return StoragePresentation(
                     label = smbLabel,
-                    icon = NetworkIcons.SmbShare,
+                    icon = "smb_share",
                     qualifier = qualifier
                 )
             }
@@ -129,7 +120,7 @@ internal fun storagePresentationForEntry(
                 ?: "Archive"
             return StoragePresentation(
                 label = archiveName,
-                icon = Icons.Default.Folder
+                icon = "Folder"
             )
         }
     }
@@ -139,7 +130,7 @@ internal fun storagePresentationForEntry(
         val qualifier = if (isRemoteSourceCached(context, normalizedPath)) "Cached" else null
         return StoragePresentation(
             label = "$protocolLabel ($hostLabel)",
-            icon = NetworkIcons.WorldCode,
+            icon = "world_code",
             qualifier = qualifier
         )
     }
@@ -163,7 +154,7 @@ internal fun storagePresentationForEntry(
         }
         return StoragePresentation(
             label = smbLabel,
-            icon = NetworkIcons.SmbShare,
+            icon = "smb_share",
             qualifier = qualifier
         )
     }
@@ -180,7 +171,7 @@ internal fun storagePresentationForEntry(
             ?: "Archive"
         return StoragePresentation(
             label = archiveName,
-            icon = Icons.Default.Folder
+            icon = "Folder"
         )
     }
 
@@ -200,7 +191,7 @@ internal fun storagePresentationForEntry(
     return if (matching != null) {
         StoragePresentation(label = matching.label, icon = matching.icon)
     } else {
-        StoragePresentation(label = "Unknown storage", icon = Icons.Default.Folder)
+        StoragePresentation(label = "Unknown storage", icon = "Folder")
     }
 }
 

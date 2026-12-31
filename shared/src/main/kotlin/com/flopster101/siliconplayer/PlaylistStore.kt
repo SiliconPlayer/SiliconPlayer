@@ -95,7 +95,6 @@ internal fun writePlaylistLibraryState(
     prefs.edit()
         .putString(AppPreferenceKeys.PLAYLIST_LIBRARY_JSON, root.toString())
         .commit()
-    playlistLibraryWriteRevision.longValue++
 }
 
 internal fun upsertStoredPlaylist(
@@ -804,8 +803,6 @@ private const val PLAYLIST_INDEX_FILE_KEY = "file"
 // rewrites that playlist's file, never the whole library.
 private val playlistLibraryWriteCache = java.util.concurrent.ConcurrentHashMap<String, PlaylistLibraryState>()
 
-val playlistLibraryWriteRevision = androidx.compose.runtime.mutableLongStateOf(0L)
-
 internal fun playlistLibraryDir(configDir: File): File = File(configDir, PLAYLIST_FILES_DIR_NAME)
 
 internal fun playlistFavoritesFile(configDir: File): File = File(configDir, PLAYLIST_FAVORITES_FILE_NAME)
@@ -881,7 +878,6 @@ internal fun writePlaylistLibraryState(
         if (previous == null) {
             writePlaylistLibraryStateFresh(dir, configDir, state)
             playlistLibraryWriteCache[dir.absolutePath] = state
-            playlistLibraryWriteRevision.longValue++
             return
         }
         var allWritesSucceeded = true
@@ -923,7 +919,6 @@ internal fun writePlaylistLibraryState(
         // would never be retried.
         if (allWritesSucceeded) {
             playlistLibraryWriteCache[dir.absolutePath] = state
-            playlistLibraryWriteRevision.longValue++
         }
     }
 }

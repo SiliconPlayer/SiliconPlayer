@@ -1,6 +1,5 @@
 package com.flopster101.siliconplayer.export
 
-import androidx.compose.runtime.staticCompositionLocalOf
 import com.flopster101.siliconplayer.EndFadeCurve
 import java.io.File
 import org.json.JSONObject
@@ -156,8 +155,6 @@ internal fun isExportDestinationNameValid(name: String, currentName: String): Bo
         "isDestinationNameValid",
         JSONObject().put("name", name).put("currentName", currentName)
     )
-
-internal val LocalAudioExportPlatformAdapter = staticCompositionLocalOf<AudioExportPlatformAdapter?> { null }
 
 internal fun AudioExportContainer.impliedCodec(): AudioExportCodec =
     exportModelString("impliedCodec", JSONObject().put("container", name))

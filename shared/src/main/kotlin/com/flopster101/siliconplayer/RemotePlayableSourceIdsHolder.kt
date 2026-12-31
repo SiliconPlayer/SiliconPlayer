@@ -1,29 +1,28 @@
 package com.flopster101.siliconplayer
 
-import androidx.compose.runtime.mutableStateOf
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal object RemotePlayableSourceIdsHolder {
-    private val state = mutableStateOf(Pair(emptyList<String>(), emptyList<String>()))
+    private var currentQueue: List<String> = emptyList()
+    private var lastNonEmptyQueue: List<String> = emptyList()
 
     private fun JSONArray.strings(): List<String> = (0 until length()).map(::getString)
 
     val lastNonEmpty: List<String>
-        get() = state.value.second
+        @Synchronized get() = lastNonEmptyQueue
 
     var current: List<String>
-        get() = state.value.first
-        set(value) = synchronized(state) {
-            if (state.value.first == value) return@synchronized
+        @Synchronized get() = currentQueue
+        set(value) = synchronized(this) {
+            if (currentQueue == value) return
             val snapshot = JSONObject(SiliconCoreBridge.playbackRemoteQueueUpdate(JSONArray(value).toString()))
-            state.value = snapshot.getJSONArray("current").strings() to
-                snapshot.getJSONArray("lastNonEmpty").strings()
+            currentQueue = snapshot.getJSONArray("current").strings()
+            lastNonEmptyQueue = snapshot.getJSONArray("lastNonEmpty").strings()
         }
 
-    fun resolvedCurrentOrLastForSource(activeSourceId: String?): List<String> {
-        val (current, previous) = state.value
-        if (current.isEmpty() && previous.isEmpty()) return emptyList()
-        return JSONArray(SiliconCoreBridge.playbackRemoteQueueResolve(activeSourceId)).strings()
+    fun resolvedCurrentOrLastForSource(activeSourceId: String?): List<String> = synchronized(this) {
+        if (currentQueue.isEmpty() && lastNonEmptyQueue.isEmpty()) return emptyList()
+        JSONArray(SiliconCoreBridge.playbackRemoteQueueResolve(activeSourceId)).strings()
     }
 }

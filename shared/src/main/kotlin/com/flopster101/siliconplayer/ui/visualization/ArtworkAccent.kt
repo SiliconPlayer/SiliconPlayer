@@ -1,16 +1,12 @@
 package com.flopster101.siliconplayer.ui.visualization
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toPixelMap
+import android.graphics.Bitmap
 import kotlin.math.max
 import kotlin.math.min
 
-internal fun extractArtworkAccentColor(artwork: ImageBitmap?): Color? {
+internal fun extractArtworkAccentColor(artwork: Bitmap?): Color? {
     if (artwork == null) return null
-    val pixels = artwork.toPixelMap()
+    val pixels = artwork.asPixelMap()
     val width = pixels.width
     val height = pixels.height
     if (width <= 0 || height <= 0) return null
@@ -58,9 +54,9 @@ internal data class ArtworkColorProfile(
     val maxLuminance: Float
 )
 
-internal fun extractArtworkColorProfile(artwork: ImageBitmap?): ArtworkColorProfile? {
+internal fun extractArtworkColorProfile(artwork: Bitmap?): ArtworkColorProfile? {
     if (artwork == null) return null
-    val pixels = artwork.toPixelMap()
+    val pixels = artwork.asPixelMap()
     val width = pixels.width
     val height = pixels.height
     if (width <= 0 || height <= 0) return null
@@ -338,5 +334,15 @@ private fun invertColor(color: Color): Color {
     )
 }
 
-internal fun deriveArtworkVisualizationColor(artwork: ImageBitmap?): Color? =
+internal fun deriveArtworkVisualizationColor(artwork: Bitmap?): Color? =
     extractArtworkColorProfile(artwork)?.let(::deriveReadableArtworkVisualizationColor)
+
+private class PixelMap(val width: Int, val height: Int, private val pixels: IntArray) {
+    operator fun get(x: Int, y: Int): Color = Color(pixels[y * width + x])
+}
+
+private fun Bitmap.asPixelMap(): PixelMap {
+    val pixels = IntArray(width * height)
+    getPixels(pixels, 0, width, 0, 0, width, height)
+    return PixelMap(width, height, pixels)
+}

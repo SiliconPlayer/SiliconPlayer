@@ -7,9 +7,6 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -231,9 +228,9 @@ internal fun recentArtworkThumbnailFile(
 private const val RECENT_THUMB_MEMORY_CACHE_MAX_KB = 8 * 1024
 private const val RECENT_THUMB_NO_ART_CACHE_MAX_ENTRIES = 1000
 
-private object RecentThumbMemoryCache : LruCache<String, ImageBitmap>(RECENT_THUMB_MEMORY_CACHE_MAX_KB) {
-    override fun sizeOf(key: String, value: ImageBitmap): Int {
-        return (value.asAndroidBitmap().byteCount / 1024).coerceAtLeast(1)
+private object RecentThumbMemoryCache : LruCache<String, Bitmap>(RECENT_THUMB_MEMORY_CACHE_MAX_KB) {
+    override fun sizeOf(key: String, value: Bitmap): Int {
+        return (value.byteCount / 1024).coerceAtLeast(1)
     }
 }
 
@@ -243,15 +240,15 @@ private val RecentThumbFileMtimes = ConcurrentHashMap<String, Long>()
 
 private object RecentThumbNoArtworkCache : LruCache<String, Boolean>(RECENT_THUMB_NO_ART_CACHE_MAX_ENTRIES)
 
-private val RecentThumbInFlightLoads = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+private val RecentThumbInFlightLoads = ConcurrentHashMap<String, Deferred<Bitmap?>>()
 private val RecentThumbLoadScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-internal fun peekRecentArtworkThumbnail(context: Context, cacheKey: String?): ImageBitmap? {
+internal fun peekRecentArtworkThumbnail(context: Context, cacheKey: String?): Bitmap? {
     val key = cacheKey?.trim()?.takeUnless { it.isBlank() } ?: return null
     if (RecentThumbNoArtworkCache.get(key) == true) return null
     val cached = synchronized(RecentThumbMemoryCache) {
         RecentThumbMemoryCache.get(key)
-    }?.takeUnless { it.asAndroidBitmap().isRecycled } ?: return null
+    }?.takeUnless { it.isRecycled } ?: return null
     val fileMtime = recentArtworkThumbnailFile(context, key)?.lastModified() ?: 0L
     if (fileMtime != RecentThumbFileMtimes[key]) {
         synchronized(RecentThumbMemoryCache) {
@@ -266,7 +263,7 @@ internal fun peekRecentArtworkThumbnail(context: Context, cacheKey: String?): Im
 internal suspend fun loadRecentArtworkThumbnail(
     context: Context,
     cacheKey: String?
-): ImageBitmap? {
+): Bitmap? {
     val key = cacheKey?.trim()?.takeUnless { it.isBlank() } ?: return null
     peekRecentArtworkThumbnail(context, key)?.let { return it }
     if (RecentThumbNoArtworkCache.get(key) == true) return null
@@ -276,7 +273,7 @@ internal suspend fun loadRecentArtworkThumbnail(
         val newDeferred = RecentThumbLoadScope.async {
             try {
                 val file = recentArtworkThumbnailFile(context, key)
-                val decoded = file?.let { BitmapFactory.decodeFile(it.absolutePath) }?.asImageBitmap()
+                val decoded = file?.let { BitmapFactory.decodeFile(it.absolutePath) }
                 if (decoded != null) {
                     RecentThumbFileMtimes[key] = file?.lastModified() ?: 0L
                     synchronized(RecentThumbMemoryCache) {

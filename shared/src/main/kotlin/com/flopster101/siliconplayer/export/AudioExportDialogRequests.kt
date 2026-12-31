@@ -1,8 +1,5 @@
 package com.flopster101.siliconplayer.export
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.flopster101.siliconplayer.GmeDefaults
 
 /**
@@ -10,8 +7,7 @@ import com.flopster101.siliconplayer.GmeDefaults
  * source here; the platform host renders the shared export dialog for it.
  */
 internal object AudioExportDialogRequests {
-    var pendingSource: AudioExportDialogSource? by mutableStateOf(null)
-        private set
+    @Volatile private var pendingSource: AudioExportDialogSource? = null
 
     fun request(source: AudioExportDialogSource) {
         pendingSource = source

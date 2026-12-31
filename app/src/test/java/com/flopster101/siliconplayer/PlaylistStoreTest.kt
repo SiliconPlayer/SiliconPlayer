@@ -8,8 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 
 class PlaylistStoreTest {
 
@@ -1028,34 +1026,6 @@ class PlaylistStoreTest {
         }
     }
 
-    @Test
-    fun `playlist tint palette entries convert to compose Color and toArgb without crash`() {
-        val palette = listOf(
-            0xFFE53935L,
-            0xFFF4511EL,
-            0xFFFB8C00L,
-            0xFFFFB300L,
-            0xFFFDD835L,
-            0xFFC0CA33L,
-            0xFF7CB342L,
-            0xFF43A047L,
-            0xFF00897BL,
-            0xFF00ACC1L,
-            0xFF039BE5L,
-            0xFF1E88E5L,
-            0xFF3949ABL,
-            0xFF5E35B1L,
-            0xFF8E24AAL,
-            0xFFD81B60L,
-            0xFF6D4C41L,
-            0xFF546E7AL
-        )
-        for (tint in palette) {
-            val color = Color(tint)
-            val argb = color.toArgb()
-            assertEquals(tint.toInt(), argb)
-        }
-    }
 
     @Test
     fun `rotatePlaylistCoverFile returns false for non existent or empty file`() {

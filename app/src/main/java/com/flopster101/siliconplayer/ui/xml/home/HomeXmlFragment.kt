@@ -20,9 +20,6 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnLayout
@@ -923,8 +920,8 @@ class HomeXmlFragment : XmlAnimationScaleFragment() {
         return File(sourcePath)
     }
 
-    private fun isNetworkStorage(icon: ImageVector): Boolean {
-        val name = icon.name.substringAfterLast('.').substringAfterLast('/')
+    private fun isNetworkStorage(icon: String): Boolean {
+        val name = icon.substringAfterLast('.').substringAfterLast('/')
         return name == "world_code" || name == "smb_share" || name == "Public"
     }
 
@@ -945,12 +942,12 @@ class HomeXmlFragment : XmlAnimationScaleFragment() {
         return runCatching {
             storagePresentationForEntry(ctx, entry, storageDescriptors, networkNodes)
         }.getOrElse {
-            StoragePresentation("Unknown storage", Icons.Default.Folder)
+            StoragePresentation("Unknown storage", "Folder")
         }
     }
 
-    private fun storageIconRes(icon: ImageVector): Int {
-        val name = icon.name.substringAfterLast('.').substringAfterLast('/')
+    private fun storageIconRes(icon: String): Int {
+        val name = icon.substringAfterLast('.').substringAfterLast('/')
         return when (name) {
             "LibraryMusic" -> R.drawable.ic_library_music
             "PhoneAndroid", "TabletAndroid" -> R.drawable.ic_smartphone

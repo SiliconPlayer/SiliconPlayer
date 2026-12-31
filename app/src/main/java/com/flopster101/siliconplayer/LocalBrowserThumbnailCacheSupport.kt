@@ -4,9 +4,6 @@ import com.flopster101.siliconplayer.data.sha1Hex
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.io.FileOutputStream
 
@@ -18,7 +15,7 @@ private const val LOCAL_BROWSER_THUMBNAIL_CACHE_MAX_BYTES = 32L * 1024L * 1024L
 internal fun resolveLocalBrowserThumbnailPreview(
     context: Context,
     file: File
-): ImageBitmap? {
+): Bitmap? {
     if (!file.exists() || !file.isFile) return null
     val cacheRoot = File(context.cacheDir, LOCAL_BROWSER_THUMBNAIL_CACHE_DIR)
     if (!cacheRoot.exists() && !cacheRoot.mkdirs()) return null
@@ -27,12 +24,12 @@ internal fun resolveLocalBrowserThumbnailPreview(
 
     if (cacheFile.exists() && cacheFile.isFile && cacheFile.length() > 0L) {
         cacheFile.setLastModified(now)
-        return BitmapFactory.decodeFile(cacheFile.absolutePath)?.asImageBitmap()
+        return BitmapFactory.decodeFile(cacheFile.absolutePath)
     }
 
     val artwork = loadArtworkForFile(file) ?: return null
     val artworkBitmap = try {
-        artwork.asAndroidBitmap()
+        artwork
     } catch (_: Throwable) {
         return null
     }
@@ -53,7 +50,7 @@ internal fun resolveLocalBrowserThumbnailPreview(
         } else {
             cacheFile.setLastModified(now)
             pruneLocalBrowserThumbnailCache(cacheRoot)
-            scaledBitmap.asImageBitmap()
+            scaledBitmap
         }
     } catch (_: Throwable) {
         cacheFile.delete()

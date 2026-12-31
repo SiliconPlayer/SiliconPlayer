@@ -1,14 +1,6 @@
 package com.flopster101.siliconplayer.ui.visualization
 
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toPixelMap
 
-// Blurred-fill backdrop for non-square artwork. The thumbnail math here is
-// a byte-exact port of native GlArtworkRenderer::buildBlurThumb
-// (box-downscale plus one 3x3 pass), so the Compose canvas blurs
-// identically to the GL one; only the final bitmap upload is platform
-// code. Bilinear upscaling at draw time turns the thumbnail creamy with
-// no RenderEffect API gating and no per-frame cost.
 const val ARTWORK_BLUR_FILL_LONG_EDGE_PX = 48
 
 fun artworkNeedsBlurFill(
@@ -29,20 +21,6 @@ data class BlurThumbPixels(
     val height: Int,
     val argb: IntArray
 )
-
-fun ImageBitmap.blurThumbPixels(): BlurThumbPixels? {
-    if (width <= 0 || height <= 0) return null
-    val pixelMap = runCatching { this@blurThumbPixels.toPixelMap() }.getOrNull() ?: return null
-    val srcWidth = pixelMap.width
-    val srcHeight = pixelMap.height
-    if (srcWidth <= 0 || srcHeight <= 0) return null
-    val src = runCatching {
-        val buffer = pixelMap.buffer
-        require(buffer.size >= srcWidth * srcHeight)
-        buffer.copyOf(srcWidth * srcHeight)
-    }.getOrNull() ?: return null
-    return computeBlurThumbArgb(src, srcWidth, srcHeight)
-}
 
 fun computeBlurThumbArgb(srcArgb: IntArray, srcWidth: Int, srcHeight: Int): BlurThumbPixels? {
     if (srcArgb.isEmpty() || srcWidth <= 0 || srcHeight <= 0) return null

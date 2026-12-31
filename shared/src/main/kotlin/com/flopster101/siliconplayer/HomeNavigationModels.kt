@@ -1,7 +1,5 @@
 package com.flopster101.siliconplayer
 
-import androidx.compose.ui.graphics.vector.ImageVector
-
 internal data class RecentPathEntry(
     val path: String,
     val locationId: String?,
@@ -49,12 +47,12 @@ internal data class HomePinInsertPreview(
 internal data class StorageDescriptor(
     val rootPath: String,
     val label: String,
-    val icon: ImageVector
+    val icon: String
 )
 
 internal data class StoragePresentation(
     val label: String,
-    val icon: ImageVector,
+    val icon: String,
     val qualifier: String? = null
 )
 

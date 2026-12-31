@@ -5,8 +5,6 @@ import com.flopster101.siliconplayer.platform.corePreferences
 import android.content.Context
 import android.graphics.Bitmap
 import android.view.Surface
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.NativeBridge
@@ -57,7 +55,7 @@ internal class AndroidOffscreenVisualizationBridge(
 
     override fun configSink(): VisualizationConfigSink = SiliconVisConfigSink
 
-    override fun uploadArtwork(visualizerHandle: Long, artwork: ImageBitmap?) {
+    override fun uploadArtwork(visualizerHandle: Long, artwork: Bitmap?) {
         if (artwork == null) {
             SiliconVisNativeBridge.nativeClearArtwork(visualizerHandle)
             return
@@ -65,7 +63,7 @@ internal class AndroidOffscreenVisualizationBridge(
         try {
             // ARGB_8888 Bitmap#copyPixelsToBuffer emits R,G,B,A bytes, the
             // layout the native uploader expects.
-            val bitmap = artwork.asAndroidBitmap()
+            val bitmap = artwork
             val argb = if (bitmap.config == Bitmap.Config.ARGB_8888) {
                 bitmap
             } else {
@@ -199,7 +197,7 @@ internal fun createAndroidVideoExportRenderer(
     height: Int,
     channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod?,
     channelScopeTriggerMode: VisualizationOscTriggerMode?,
-    artwork: ImageBitmap?,
+    artwork: Bitmap?,
     preferVulkan: Boolean,
     encoderSurface: Surface?,
     fps: Int

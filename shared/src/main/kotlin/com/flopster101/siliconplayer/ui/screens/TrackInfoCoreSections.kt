@@ -1,14 +1,5 @@
 package com.flopster101.siliconplayer.ui.screens
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.formatTime
 import com.flopster101.siliconplayer.matchesDecoderName
@@ -21,23 +12,6 @@ internal data class TrackInfoCoreSection(
     val rows: List<TrackInfoRow>
 )
 
-@Composable
-internal fun TrackInfoDetailsRow(label: String, value: String) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium
-        )
-    }
-}
-
-/** Describes decoder-specific metadata rows. */
 internal fun collectTrackInfoCoreSection(
     decoderName: String?,
     sampleRateHz: Int,
@@ -363,18 +337,6 @@ internal fun collectTrackInfoCoreSection(
     return TrackInfoCoreSection(title = title, rows = rows)
 }
 
-@Composable
-internal fun TrackInfoCoreSections(
-    decoderName: String?,
-    sampleRateHz: Int,
-    metadata: TrackInfoLiveMetadata
-) {
-    val section = collectTrackInfoCoreSection(decoderName, sampleRateHz, metadata) ?: return
-    TrackInfoSectionHeader(section.title)
-    section.rows.forEach { row ->
-        TrackInfoDetailsRow(row.label, row.value)
-    }
-}
 
 internal fun appendCoreTrackInfoCopyRows(
     builder: StringBuilder,
@@ -387,14 +349,4 @@ internal fun appendCoreTrackInfoCopyRows(
     section.rows.forEach { row ->
         builder.append(row.label).append(": ").append(row.value).append('\n')
     }
-}
-
-@Composable
-private fun TrackInfoSectionHeader(title: String) {
-    Spacer(modifier = Modifier.height(6.dp))
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary
-    )
 }

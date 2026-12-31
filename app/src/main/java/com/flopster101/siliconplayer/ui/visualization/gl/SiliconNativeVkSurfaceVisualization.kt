@@ -19,29 +19,9 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewOutlineProvider
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.flopster101.siliconplayer.LocalPlayerOverlayVisibility
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.ui.visualization.applyVisualizationConfig
 import com.flopster101.siliconplayer.ui.visualization.channel.ChannelScopeTextFields
@@ -102,117 +82,6 @@ private object VisualizerVkWarmCache {
  * SurfaceView Vulkan backend for visualizers, bypassing ANGLE and OpenGL ES
  * driver quirks by rendering and presenting directly to an ANativeWindow swapchain.
  */
-@Composable
-fun SiliconNativeVkSurfaceVisualization(
-    frame: SiliconNativeGlFrame,
-    cornerRadiusDp: Int = 0,
-    veilColor: Color = Color.Black,
-    onFrameStats: ((fps: Int, frameMs: Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val isVulkanSupported = remember { supportsVulkanRendering() }
-
-    if (!isVulkanSupported) {
-        SiliconNativeGlSurfaceVisualization(
-            frame = frame,
-            cornerRadiusDp = cornerRadiusDp,
-            veilColor = veilColor,
-            onFrameStats = onFrameStats,
-            modifier = modifier
-        )
-        return
-    }
-
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val density = LocalDensity.current.density
-    val cornerRadiusPx = with(LocalDensity.current) {
-        cornerRadiusDp.coerceAtLeast(0).dp.toPx()
-    }
-    var vkView by remember { mutableStateOf<SiliconNativeVkSurfaceView?>(null) }
-    val overlayVisibility = LocalPlayerOverlayVisibility.current
-
-    val isXclipse = remember { GpuDeviceDetector.isXclipse() }
-    var surfaceMountAllowed by remember { mutableStateOf(!isXclipse) }
-
-    LaunchedEffect(Unit) {
-        if (isXclipse) {
-            snapshotFlow { overlayVisibility() }.collect { v ->
-                if (v < 0.05f) {
-                    surfaceMountAllowed = false
-                } else if (v >= 0.999f && !surfaceMountAllowed) {
-                    delay(120)
-                    surfaceMountAllowed = true
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(overlayVisibility) {
-        snapshotFlow { overlayVisibility() }.collect { v ->
-            vkView?.setMasterDim(1f - v.coerceIn(0f, 1f))
-            vkView?.setDimColor(veilColor.red, veilColor.green, veilColor.blue)
-        }
-    }
-
-    Box(
-        modifier = modifier.drawWithContent {
-            drawContent()
-            if (!surfaceMountAllowed) {
-                drawRect(veilColor)
-                return@drawWithContent
-            }
-            val visibility = overlayVisibility().coerceIn(0f, 1f)
-            if (cornerRadiusPx > 0f) {
-                drawRoundRect(
-                    Color.Transparent,
-                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                    blendMode = BlendMode.Clear
-                )
-            } else {
-                drawRect(Color.Transparent, blendMode = BlendMode.Clear)
-            }
-            val veilAlpha = 1f - visibility
-            if (veilAlpha > 0f) {
-                drawRect(veilColor.copy(alpha = veilAlpha))
-            }
-        }
-    ) {
-        if (surfaceMountAllowed) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    SiliconNativeVkSurfaceView(context, density, cornerRadiusPx).also { view ->
-                        vkView = view
-                    }
-                },
-                update = { view ->
-                    view.cornerRadiusPx = cornerRadiusPx
-                    view.onFrameStats = onFrameStats
-                    view.updateFrame(frame)
-                }
-            )
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP -> vkView?.setLifecyclePaused(true)
-                Lifecycle.Event.ON_RESUME -> vkView?.setLifecyclePaused(false)
-                Lifecycle.Event.ON_DESTROY -> vkView?.shutdown()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            vkView?.shutdown()
-            vkView = null
-        }
-    }
-}
-
 internal class SiliconNativeVkSurfaceView(
     context: Context,
     private val density: Float,

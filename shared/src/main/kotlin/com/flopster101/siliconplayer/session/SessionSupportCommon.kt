@@ -4,10 +4,6 @@ import com.flopster101.siliconplayer.data.buildArchiveDirectoryPath
 import com.flopster101.siliconplayer.data.buildArchiveSourceId
 import com.flopster101.siliconplayer.data.parseArchiveLogicalPath
 import com.flopster101.siliconplayer.data.parseArchiveSourceId
-import com.flopster101.siliconplayer.ui.screens.NetworkIcons
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.LibraryMusic
 import java.io.File
 import java.net.URI
 import java.util.Locale
@@ -325,17 +321,17 @@ internal fun storagePresentationForPath(path: String): StoragePresentation {
     val scheme = runCatching { URI(path) }.getOrNull()?.scheme?.lowercase(Locale.ROOT)
         ?: if (path.contains("://")) path.substringBefore("://").lowercase(Locale.ROOT) else null
     return when (scheme) {
-        "playlist" -> StoragePresentation("Playlist", Icons.Default.LibraryMusic)
-        "archive-dir", "archive" -> StoragePresentation("Archive", Icons.Default.Folder)
+        "playlist" -> StoragePresentation("Playlist", "LibraryMusic")
+        "archive-dir", "archive" -> StoragePresentation("Archive", "Folder")
         "http", "https" -> {
             val host = runCatching { URI(path)?.host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "unknown host"
-            StoragePresentation("${scheme.uppercase(Locale.ROOT)} ($host)", NetworkIcons.WorldCode)
+            StoragePresentation("${scheme.uppercase(Locale.ROOT)} ($host)", "world_code")
         }
         "smb" -> {
             val host = runCatching { URI(path)?.host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "SMB"
-            StoragePresentation("SMB ($host)", NetworkIcons.SmbShare)
+            StoragePresentation("SMB ($host)", "smb_share")
         }
-        else -> StoragePresentation("Local", Icons.Default.Folder)
+        else -> StoragePresentation("Local", "Folder")
     }
 }
 

@@ -17,8 +17,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.widget.TextViewCompat
@@ -205,7 +203,6 @@ internal class VisualizerXmlRenderer(
             cachedArtworkBitmap = input.artwork
             val image = input.artwork
                 ?.takeIf { !it.isRecycled }
-                ?.asImageBitmap()
             cachedArtworkAccent = runCatching { extractArtworkAccentColor(image)?.toArgb() }.getOrNull()
             cachedArtworkVizColor = runCatching { deriveArtworkVisualizationColor(image)?.toArgb() }.getOrNull()
         }

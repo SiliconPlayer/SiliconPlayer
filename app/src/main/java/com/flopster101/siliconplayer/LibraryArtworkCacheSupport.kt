@@ -7,9 +7,6 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -28,16 +25,16 @@ private const val LIBRARY_NO_ART_CACHE_MAX_ENTRIES = 2000
 private const val LIBRARY_ARTWORK_MAX_DISK_FILES = 1200
 private const val LIBRARY_ARTWORK_MAX_DISK_BYTES = 64L * 1024L * 1024L
 
-private object LibraryThumbnailMemoryCache : LruCache<String, ImageBitmap>(LIBRARY_THUMBNAIL_MEMORY_CACHE_MAX_KB) {
-    override fun sizeOf(key: String, value: ImageBitmap): Int {
-        return (value.asAndroidBitmap().byteCount / 1024).coerceAtLeast(1)
+private object LibraryThumbnailMemoryCache : LruCache<String, Bitmap>(LIBRARY_THUMBNAIL_MEMORY_CACHE_MAX_KB) {
+    override fun sizeOf(key: String, value: Bitmap): Int {
+        return (value.byteCount / 1024).coerceAtLeast(1)
     }
 }
 
 private object LibraryNoArtworkMemoryCache : LruCache<String, Boolean>(LIBRARY_NO_ART_CACHE_MAX_ENTRIES)
 
 private val FolderArtworkLookupCache = ConcurrentHashMap<String, String>()
-private val InFlightLoads = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+private val InFlightLoads = ConcurrentHashMap<String, Deferred<Bitmap?>>()
 private val LibraryThumbnailScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 private val LibraryThumbnailDiskPruneCounter = AtomicInteger(0)
 
@@ -49,12 +46,12 @@ private val ALLOWED_FOLDER_ARTWORK_NAMES = setOf(
     "artwork.jpg", "artwork.jpeg", "artwork.png", "artwork.webp"
 )
 
-internal fun peekLibraryThumbnail(artworkPath: String?): ImageBitmap? {
+internal fun peekLibraryThumbnail(artworkPath: String?): Bitmap? {
     val path = artworkPath?.trim()?.takeUnless { it.isBlank() } ?: return null
     if (LibraryNoArtworkMemoryCache.get(path) == true) return null
     return synchronized(LibraryThumbnailMemoryCache) {
         val cached = LibraryThumbnailMemoryCache.get(path)
-        if (cached != null && !cached.asAndroidBitmap().isRecycled) {
+        if (cached != null && !cached.isRecycled) {
             cached
         } else {
             null
@@ -65,7 +62,7 @@ internal fun peekLibraryThumbnail(artworkPath: String?): ImageBitmap? {
 internal suspend fun loadLibraryThumbnail(
     context: Context,
     artworkPath: String?
-): ImageBitmap? {
+): Bitmap? {
     val path = artworkPath?.trim()?.takeUnless { it.isBlank() } ?: return null
     peekLibraryThumbnail(path)?.let { return it }
     if (LibraryNoArtworkMemoryCache.get(path) == true) return null
@@ -89,7 +86,7 @@ internal suspend fun loadLibraryThumbnail(
     }
 }
 
-private fun loadLibraryThumbnailInternal(context: Context, artworkPath: String): ImageBitmap? {
+private fun loadLibraryThumbnailInternal(context: Context, artworkPath: String): Bitmap? {
     val file = resolveArtworkLocalFile(artworkPath)
     if (file == null) {
         LibraryNoArtworkMemoryCache.put(artworkPath, true)
@@ -121,7 +118,7 @@ private fun loadLibraryThumbnailInternal(context: Context, artworkPath: String):
         val cachedBitmap = BitmapFactory.decodeFile(thumbFile.absolutePath, options)
         if (cachedBitmap != null && !cachedBitmap.isRecycled) {
             thumbFile.setLastModified(System.currentTimeMillis())
-            val imageBitmap = cachedBitmap.asImageBitmap()
+            val imageBitmap = cachedBitmap
             synchronized(LibraryThumbnailMemoryCache) {
                 LibraryThumbnailMemoryCache.put(artworkPath, imageBitmap)
             }
@@ -159,7 +156,7 @@ private fun loadLibraryThumbnailInternal(context: Context, artworkPath: String):
     if (extractedBitmap != null && !extractedBitmap.isRecycled) {
         val scaled = scaleBitmapForLibraryThumb(extractedBitmap, LIBRARY_ARTWORK_THUMB_SIZE_PX)
         saveBitmapToLibraryArtworkCache(cacheRoot, thumbFile, scaled)
-        val imageBitmap = scaled.asImageBitmap()
+        val imageBitmap = scaled
         synchronized(LibraryThumbnailMemoryCache) {
             LibraryThumbnailMemoryCache.put(artworkPath, imageBitmap)
         }

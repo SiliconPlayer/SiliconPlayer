@@ -1,7 +1,6 @@
 package com.flopster101.siliconplayer.ui.visualization
 
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
+import android.graphics.Bitmap
 import com.flopster101.siliconplayer.ChannelScopeTextCapability
 import com.flopster101.siliconplayer.ChannelScopeVisibleElementId
 import com.flopster101.siliconplayer.VisualizationChannelScopeAntialiasMethod
@@ -35,7 +34,7 @@ class OffscreenVisualizationRenderer(
     private val bridge: OffscreenVisualizationBridge,
     private val themeProvider: VisualizationExportThemeProvider,
     private val nameSource: ChannelScopeNameSource? = null,
-    private val artwork: ImageBitmap? = null,
+    private val artwork: Bitmap? = null,
     channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod? = null,
     channelScopeTriggerMode: VisualizationOscTriggerMode? = null,
     private val asyncReadback: Boolean = false
@@ -175,7 +174,7 @@ fun interface OffscreenVisualizationRendererFactory {
         height: Int,
         channelScopeAntialiasMethod: VisualizationChannelScopeAntialiasMethod?,
         channelScopeTriggerMode: VisualizationOscTriggerMode?,
-        artwork: ImageBitmap?,
+        artwork: Bitmap?,
         preferVulkan: Boolean
     ): OffscreenVisualizationRenderer
 }
@@ -207,7 +206,7 @@ interface OffscreenVisualizationBridge {
     fun createVisualizer(): Long
     fun attachAudioEngine(visualizerHandle: Long)
     fun configSink(): VisualizationConfigSink
-    fun uploadArtwork(visualizerHandle: Long, artwork: ImageBitmap?) = Unit
+    fun uploadArtwork(visualizerHandle: Long, artwork: Bitmap?) = Unit
     fun prepareVisualizationMode(
         visualizerHandle: Long,
         mode: VisualizationMode,

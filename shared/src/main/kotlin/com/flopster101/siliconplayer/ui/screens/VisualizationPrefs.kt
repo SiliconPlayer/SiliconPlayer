@@ -1,11 +1,5 @@
 package com.flopster101.siliconplayer.ui.screens
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.StarfieldPreset
@@ -143,21 +137,6 @@ internal data class FullscreenTickerPrefs(
     }
 }
 
-@Composable
-internal fun rememberFullscreenTickerPrefs(prefs: AppPreferences): FullscreenTickerPrefs {
-    var state by remember(prefs) { mutableStateOf(FullscreenTickerPrefs.from(prefs)) }
-    DisposableEffect(prefs) {
-        val listener = AppPreferences.OnChangeListener { p, key ->
-            if (FullscreenTickerPrefs.isTickerKey(key)) {
-                state = FullscreenTickerPrefs.from(p)
-            }
-        }
-        prefs.addListener(listener)
-        onDispose { prefs.removeListener(listener) }
-    }
-    return state
-}
-
 internal object ChannelScopePrefsSupport {
     fun isChannelScopeKey(key: String?): Boolean {
         return key?.startsWith("visualization_channel_scope_") == true
@@ -266,21 +245,6 @@ internal object ChannelScopePrefsSupport {
     }
 }
 
-@Composable
-internal fun rememberChannelScopePrefs(prefs: AppPreferences): ChannelScopePrefs {
-    var state by remember(prefs) { mutableStateOf(ChannelScopePrefsSupport.from(prefs)) }
-    DisposableEffect(prefs) {
-        val listener = AppPreferences.OnChangeListener { p, key ->
-            if (ChannelScopePrefsSupport.isChannelScopeKey(key)) {
-                state = ChannelScopePrefsSupport.from(p)
-            }
-        }
-        prefs.addListener(listener)
-        onDispose { prefs.removeListener(listener) }
-    }
-    return state
-}
-
 internal object StarfieldPrefsSupport {
     fun isStarfieldKey(key: String?): Boolean {
         return key?.startsWith("visualization_starfield_") == true
@@ -343,21 +307,6 @@ internal object StarfieldPrefsSupport {
             square = prefs.getBoolean(k.squareEnabled, t.squarePixelsEnabled)
         )
     }
-}
-
-@Composable
-internal fun rememberStarfieldPrefs(prefs: AppPreferences): StarfieldPrefs {
-    var state by remember(prefs) { mutableStateOf(StarfieldPrefsSupport.from(prefs)) }
-    DisposableEffect(prefs) {
-        val listener = AppPreferences.OnChangeListener { p, key ->
-            if (StarfieldPrefsSupport.isStarfieldKey(key)) {
-                state = StarfieldPrefsSupport.from(p)
-            }
-        }
-        prefs.addListener(listener)
-        onDispose { prefs.removeListener(listener) }
-    }
-    return state
 }
 
 internal fun starfieldActivePreset(prefs: AppPreferences): StarfieldPreset {

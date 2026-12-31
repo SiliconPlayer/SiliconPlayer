@@ -1,9 +1,5 @@
 package com.flopster101.siliconplayer.ui.visualization
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp as composeLerp
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.VisualizationChannelScopeBackgroundMode
@@ -273,12 +269,12 @@ data class VisualizationConfigSnapshot(
                 } else {
                     val accent = artworkAccentArgb?.let(::Color) ?: Color(theme.primaryArgb)
                     if (theme.isLight) {
-                        composeLerp(
-                            Color(bright), composeLerp(accent, Color.White, 0.62f), 0.70f
+                        lerp(
+                            Color(bright), lerp(accent, Color.White, 0.62f), 0.70f
                         ).toArgb()
                     } else {
-                        composeLerp(
-                            Color(dim), composeLerp(accent, Color.Black, 0.62f), 0.70f
+                        lerp(
+                            Color(dim), lerp(accent, Color.Black, 0.62f), 0.70f
                         ).toArgb()
                     }
                 }
@@ -310,7 +306,7 @@ data class VisualizationConfigSnapshot(
         )
 
         private fun harmonize(argb: Int, primary: Color): Color =
-            AccentHarmony.harmonize(Color(argb), primary)
+            Color(AccentHarmony.harmonize(argb, primary.toArgb()))
 
         private fun fromBarsPrefs(
             nativeMode: Int,
@@ -620,11 +616,5 @@ data class VisualizationConfigSnapshot(
             )
         }
 
-        private fun lerp(a: Color, b: Color, fraction: Float): Color = Color(
-            red = a.red + (b.red - a.red) * fraction,
-            green = a.green + (b.green - a.green) * fraction,
-            blue = a.blue + (b.blue - a.blue) * fraction,
-            alpha = a.alpha + (b.alpha - a.alpha) * fraction
-        )
     }
 }

@@ -1,11 +1,5 @@
 package com.flopster101.siliconplayer.ui.screens
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.NativeBridge
 import com.flopster101.siliconplayer.PlaybackIo
@@ -382,32 +376,6 @@ internal fun hasDecoderDetails(metadata: TrackInfoLiveMetadata, decoderName: Str
     decoderName.equals(DecoderNames.UADE, ignoreCase = true) ->
         metadata.uade.formatName.isNotBlank() || metadata.uade.moduleBytes > 0L
     else -> false
-}
-
-@Composable
-internal fun rememberTrackInfoLiveMetadata(
-    filePath: String?,
-    sourceId: String?,
-    decoderName: String?,
-    isDialogVisible: Boolean
-): TrackInfoLiveMetadata {
-    var metadata by remember(filePath, sourceId, decoderName) { mutableStateOf(TrackInfoLiveMetadata()) }
-
-    LaunchedEffect(filePath, sourceId, decoderName, isDialogVisible) {
-        if (!isDialogVisible) return@LaunchedEffect
-        while (isDialogVisible) {
-            val fresh = withContext(Dispatchers.PlaybackIo) {
-                queryTrackInfoLiveMetadata(decoderName, sourceId)
-            }
-            //A contended poll comes back blank; keep the last complete snapshot
-            if (!hasDecoderDetails(metadata, decoderName) || hasDecoderDetails(fresh, decoderName)) {
-                metadata = fresh
-            }
-            delay(500)
-        }
-    }
-
-    return metadata
 }
 
 internal fun queryTrackInfoLiveMetadata(decoderName: String?, sourceId: String?): TrackInfoLiveMetadata {

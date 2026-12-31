@@ -1,8 +1,5 @@
 package com.flopster101.siliconplayer.export
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.flopster101.siliconplayer.EndFadeCurve
 import java.io.File
 
@@ -115,8 +112,7 @@ enum class AudioExportCompletionAction {
  * consumes the request with the same path it uses for external file intents.
  */
 object AudioExportPlaybackRequests {
-    var pendingFile: File? by mutableStateOf(null)
-        private set
+    @Volatile private var pendingFile: File? = null
 
     fun request(file: File) {
         pendingFile = file

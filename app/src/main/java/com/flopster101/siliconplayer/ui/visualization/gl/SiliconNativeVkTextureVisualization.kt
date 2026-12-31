@@ -6,12 +6,6 @@ import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 
@@ -19,48 +13,6 @@ import androidx.lifecycle.LifecycleEventObserver
  * Vulkan swapchain composited inside the window (no overlay punch hole).
  * Reuses the SurfaceView render thread: only the window differs.
  */
-@Composable
-fun SiliconNativeVkTextureVisualization(
-    frame: SiliconNativeGlFrame,
-    onFrameStats: ((fps: Int, frameMs: Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val density = LocalDensity.current.density
-    var vkView: SiliconNativeVkTextureView? = null
-
-    AndroidView(
-        modifier = modifier,
-        factory = { context ->
-            SiliconNativeVkTextureView(context, density).also { view ->
-                vkView = view
-            }
-        },
-        update = { view ->
-            view.onFrameStats = onFrameStats
-            view.updateFrame(frame)
-        }
-    )
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP -> vkView?.setLifecyclePaused(true)
-                Lifecycle.Event.ON_RESUME -> vkView?.setLifecyclePaused(false)
-                Lifecycle.Event.ON_DESTROY -> vkView?.shutdown()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            vkView?.shutdown()
-            vkView = null
-        }
-    }
-}
-
 internal class SiliconNativeVkTextureView(
     context: Context,
     private val density: Float

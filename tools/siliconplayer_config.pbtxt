@@ -25,7 +25,7 @@ data_sources: {
       atrace_categories: "sched"          # thread scheduling
       atrace_categories: "freq"           # CPU frequency ramps
       atrace_categories: "binder_driver"  # binder transactions
-      atrace_categories: "dalvik"         # ART / Compose internals
+      atrace_categories: "dalvik"         # ART internals
       atrace_categories: "gfx"            # graphics pipeline
       atrace_categories: "disk"           # I/O stalls
       atrace_categories: "wm"             # window manager

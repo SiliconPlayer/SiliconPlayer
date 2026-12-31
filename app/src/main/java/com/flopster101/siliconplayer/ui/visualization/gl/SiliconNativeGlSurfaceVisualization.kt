@@ -9,27 +9,8 @@ import android.view.Choreographer
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.flopster101.siliconplayer.LocalPlayerOverlayVisibility
 import kotlinx.coroutines.delay
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,106 +35,6 @@ import java.nio.FloatBuffer
  * the surface, so the two stay aligned without a mirror. Adding one on top
  * double-counts the travel and the canvas overshoots its hole.
  */
-@Composable
-fun SiliconNativeGlSurfaceVisualization(
-    frame: SiliconNativeGlFrame,
-    cornerRadiusDp: Int = 0,
-    veilColor: Color = Color.Black,
-    onFrameStats: ((fps: Int, frameMs: Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val density = LocalDensity.current.density
-    val cornerRadiusPx = with(LocalDensity.current) {
-        cornerRadiusDp.coerceAtLeast(0).dp.toPx()
-    }
-    var glView by remember { mutableStateOf<SiliconNativeGlSurfaceView?>(null) }
-    val overlayVisibility = LocalPlayerOverlayVisibility.current
-
-    val isXclipse = remember { GpuDeviceDetector.isXclipse() }
-    var surfaceMountAllowed by remember { mutableStateOf(!isXclipse) }
-
-    LaunchedEffect(Unit) {
-        if (isXclipse) {
-            snapshotFlow { overlayVisibility() }.collect { v ->
-                if (v < 0.05f) {
-                    surfaceMountAllowed = false
-                } else if (v >= 0.999f && !surfaceMountAllowed) {
-                    delay(120)
-                    surfaceMountAllowed = true
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(overlayVisibility) {
-        snapshotFlow { overlayVisibility() }.collect { v ->
-            // The surface fades itself out in lockstep with the veil: the
-            // window fade multiplies how much of the layer behind it leaks
-            // through, and a surface converging to the veil color leaves
-            // nothing to leak.
-            glView?.setMasterDim(1f - v.coerceIn(0f, 1f))
-            glView?.setDimColor(veilColor.red, veilColor.green, veilColor.blue)
-        }
-    }
-
-    Box(
-        modifier = modifier.drawWithContent {
-            drawContent()
-            if (!surfaceMountAllowed) {
-                // No surface yet: keep the area on the veil, no punch hole.
-                drawRect(veilColor)
-                return@drawWithContent
-            }
-            val visibility = overlayVisibility().coerceIn(0f, 1f)
-            // The window composites above the surface, so its pixels here
-            // have to go or the card behind the vis would cover it. The
-            // veil paints the fade back over the hole, and the surface
-            // dims itself to the same color in lockstep, so every path
-            // the compositor can show lands on the veil color.
-            drawRect(Color.Transparent, blendMode = BlendMode.Clear)
-            val veilAlpha = 1f - visibility
-            if (veilAlpha > 0f) {
-                drawRect(veilColor.copy(alpha = veilAlpha))
-            }
-        }
-    ) {
-        if (surfaceMountAllowed) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    SiliconNativeGlSurfaceView(context, density, cornerRadiusPx).also { view ->
-                        glView = view
-                    }
-                },
-                update = { view ->
-                    view.cornerRadiusPx = cornerRadiusPx
-                    view.onFrameStats = onFrameStats
-                    view.updateFrame(frame)
-                }
-            )
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP -> glView?.setLifecyclePaused(true)
-                Lifecycle.Event.ON_RESUME -> glView?.setLifecyclePaused(false)
-                Lifecycle.Event.ON_DESTROY -> glView?.shutdown()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            glView?.shutdown()
-            glView = null
-        }
-    }
-}
-
 internal class SiliconNativeGlSurfaceView(
     context: Context,
     private val density: Float,

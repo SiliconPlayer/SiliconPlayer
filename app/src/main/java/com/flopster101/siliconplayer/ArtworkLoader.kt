@@ -6,8 +6,6 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -87,19 +85,19 @@ private fun cacheArtworkBitmapForSource(
     }
 }
 
-internal fun loadArtworkForFile(file: File): ImageBitmap? {
+internal fun loadArtworkForFile(file: File): Bitmap? {
     if (LocalFileNoArtworkCache.get(file.absolutePath) == true) return null
     peekCachedArtworkBitmapForSource(
         displayFile = file,
         sourceId = file.absolutePath
-    )?.let { return it.asImageBitmap() }
+    )?.let { return it }
     loadEmbeddedArtwork(file)?.let {
         cacheArtworkBitmapForSource(
             displayFile = file,
             sourceId = file.absolutePath,
             bitmap = it
         )
-        return it.asImageBitmap()
+        return it
     }
     findFolderArtworkFile(file)?.let { folderImage ->
         decodeScaledBitmapFromFile(folderImage)?.let {
@@ -108,7 +106,7 @@ internal fun loadArtworkForFile(file: File): ImageBitmap? {
                 sourceId = file.absolutePath,
                 bitmap = it
             )
-            return it.asImageBitmap()
+            return it
         }
     }
     LocalFileNoArtworkCache.put(file.absolutePath, true)
@@ -120,13 +118,13 @@ internal fun loadArtworkForSource(
     displayFile: File?,
     sourceId: String?,
     requestUrl: String? = null
-): ImageBitmap? {
+): Bitmap? {
     return loadArtworkBitmapForSource(
         context = context,
         displayFile = displayFile,
         sourceId = sourceId,
         requestUrl = requestUrl
-    )?.asImageBitmap()
+    )
 }
 
 internal fun loadArtworkBitmapForSource(

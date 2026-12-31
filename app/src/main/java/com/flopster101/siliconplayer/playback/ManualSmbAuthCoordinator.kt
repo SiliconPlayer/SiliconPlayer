@@ -1,8 +1,5 @@
 package com.flopster101.siliconplayer
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 
 internal data class ManualSmbAuthPromptState(
     val resolved: ManualSourceResolution,
@@ -24,10 +21,10 @@ internal data class ManualHttpAuthPromptState(
 )
 
 internal object ManualSmbAuthCoordinator {
-    var pendingPrompt: ManualSmbAuthPromptState? by mutableStateOf(null)
+    @Volatile var pendingPrompt: ManualSmbAuthPromptState? = null
         private set
 
-    var pendingHttpPrompt: ManualHttpAuthPromptState? by mutableStateOf(null)
+    @Volatile var pendingHttpPrompt: ManualHttpAuthPromptState? = null
         private set
 
     fun requestPrompt(state: ManualSmbAuthPromptState) {

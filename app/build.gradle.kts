@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.androidApplication)
-    alias(libs.plugins.kotlinCompose)
 }
 
 import java.io.File
@@ -191,8 +190,6 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
     }
     buildFeatures {
         viewBinding = true
-        // Kept temporarily for incremental ComposeView coexistence.
-        compose = true
         buildConfig = true
     }
     packaging {
@@ -212,7 +209,7 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
             assets.directories.add("build/generated/licensesAssets/main")
             jniLibs.directories.add("build/generated/prebuiltNativeLibs/main")
             jniLibs.directories.add("build/generated/rustNativeLibs/main")
-            // Single copy of the scope/VU fonts shared with desktop.
+            // Scope and VU fonts.
             res.directories.add(rootProject.file("shared/src/main/res").absolutePath)
             java.directories.add("build/generated/source/aboutVersions/main")
             java.directories.add(rootProject.file("shared/src/main/kotlin").absolutePath)
@@ -248,23 +245,10 @@ dependencies {
     implementation(libs.androidx.dynamicanimation)
     implementation(libs.androidx.transition)
     implementation(libs.google.material)
-    // Compose kept temporarily for unmigrated screens hosted via ComposeView.
-    implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.ui)
-    implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
-    implementation(libs.androidx.material3)
-    implementation(libs.androidx.material)
-    implementation(libs.androidx.material.icons.extended)
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.ui.test.junit4)
-    debugImplementation(libs.androidx.ui.tooling)
-    debugImplementation(libs.androidx.ui.test.manifest)
     implementation(libs.androidx.profileinstaller)
 }
 

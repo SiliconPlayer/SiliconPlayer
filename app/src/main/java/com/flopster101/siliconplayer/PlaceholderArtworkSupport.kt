@@ -1,19 +1,6 @@
 package com.flopster101.siliconplayer
 
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 import java.io.File
-
-@Composable
-internal fun placeholderArtworkIconForFile(
-    file: File?,
-    decoderName: String?,
-    allowCurrentDecoderFallback: Boolean = true
-): ImageVector {
-    val resId = placeholderArtworkDrawableResIdForFile(file, decoderName)
-    return ImageVector.vectorResource(resId)
-}
 
 internal fun placeholderArtworkDrawableResIdForFile(
     file: File?,

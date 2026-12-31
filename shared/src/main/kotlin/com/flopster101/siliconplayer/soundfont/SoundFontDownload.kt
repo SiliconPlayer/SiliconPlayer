@@ -1,14 +1,7 @@
 package com.flopster101.siliconplayer.soundfont
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import com.flopster101.siliconplayer.FluidSynthConfig
 import com.flopster101.siliconplayer.downloads.DownloadProgress
-import com.flopster101.siliconplayer.downloads.DownloadProgressDialog
 import com.flopster101.siliconplayer.downloads.downloadFileTo
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -27,9 +20,9 @@ internal class SoundFontDownloadState(
     private val scope: CoroutineScope,
     private val directory: File
 ) {
-    var progress by mutableStateOf<DownloadProgress?>(null)
+    @Volatile var progress: DownloadProgress? = null
         private set
-    var running by mutableStateOf(false)
+    @Volatile var running: Boolean = false
         private set
 
     private var job: Job? = null
@@ -56,20 +49,4 @@ internal class SoundFontDownloadState(
         running = false
         progress = null
     }
-}
-
-@Composable
-internal fun rememberSoundFontDownload(directory: File): SoundFontDownloadState {
-    val scope = rememberCoroutineScope()
-    return remember(directory, scope) { SoundFontDownloadState(scope, directory) }
-}
-
-@Composable
-internal fun SoundFontDownloadDialog(state: SoundFontDownloadState) {
-    if (!state.running) return
-    DownloadProgressDialog(
-        title = FluidSynthConfig.downloadLabel,
-        progress = state.progress,
-        onCancel = { state.cancel() }
-    )
 }

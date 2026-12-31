@@ -9,13 +9,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import com.flopster101.siliconplayer.ParsedPlaylistDocument
 import com.flopster101.siliconplayer.PlaybackService
@@ -62,89 +56,6 @@ private const val PLAYLIST_COVERS_DIR = "playlist_covers"
 private const val MAX_PICKED_PLAYLIST_BYTES = 4 * 1024 * 1024
 private const val PLAYLIST_MIME_TYPE = "audio/x-mpegurl"
 
-@Composable
-internal fun rememberAndroidLibraryRepositorySupport(): LibraryRepositorySupport {
-    val context = LocalContext.current
-    return remember(context) {
-        object : LibraryRepositorySupport {
-            override val isAvailable: Boolean = true
-            override val scanState = LibraryRepository.scanState
-            override suspend fun collections() = LibraryRepository.collections(context)
-            override suspend fun search(rawQuery: String) = LibraryRepository.search(context, rawQuery)
-            override suspend fun albumTracks(albumName: String) =
-                LibraryRepository.albumTracks(context, albumName)
-
-            override suspend fun artistTracks(artist: String) =
-                LibraryRepository.artistTracks(context, artist)
-
-            override suspend fun artistAlbums(artist: String) =
-                LibraryRepository.artistAlbums(context, artist)
-
-            override fun requestScan() {
-                LibraryRepository.requestScan(context)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun rememberAndroidLibrarySettingsSupport(): LibrarySettingsSupport {
-    val context = LocalContext.current
-    return remember(context) {
-        object : LibrarySettingsSupport {
-            override val supportsDeduplication: Boolean = true
-            override val addFolderPlaceholder: String = "/storage/emulated/0/Music"
-            override suspend fun sourceStatuses() = LibraryRepository.sourceStatuses(context)
-            override suspend fun setSourceEnabled(sourceId: String, enabled: Boolean) {
-                LibraryRepository.setSourceEnabled(context, sourceId, enabled)
-            }
-            override fun sourceLabel(sourceId: String): String = when (sourceId) {
-                LibraryContract.SOURCE_MEDIASTORE -> "MediaStore"
-                LibraryContract.SOURCE_SCANNER -> "Storage scanner"
-                else -> sourceId
-            }
-            override fun sourceDescription(sourceId: String): String = when (sourceId) {
-                LibraryContract.SOURCE_MEDIASTORE ->
-                    "System media index. Covers conventional formats with no configuration."
-                LibraryContract.SOURCE_SCANNER ->
-                    "Scans your folders directly, including formats MediaStore cannot index."
-                else -> ""
-            }
-            override suspend fun scanRoots(): List<LibraryScanRoot> =
-                LibraryRepository.scanRoots(context)
-            override suspend fun setScanRoots(roots: List<LibraryScanRoot>) {
-                LibraryRepository.setScanRoots(context, roots)
-            }
-            override suspend fun scannerExtensions(): Set<String> =
-                LibraryRepository.scannerExtensions(context)
-            override suspend fun setScannerExtensions(extensions: Set<String>) {
-                LibraryRepository.setScannerExtensions(context, extensions)
-            }
-            override suspend fun autoScanEnabled(): Boolean =
-                LibraryRepository.autoScanEnabled(context)
-            override suspend fun setAutoScanEnabled(enabled: Boolean) {
-                LibraryRepository.setAutoScanEnabled(context, enabled)
-            }
-            override suspend fun deduplicateSources(): Boolean =
-                LibraryRepository.deduplicateSources(context)
-            override suspend fun setDeduplicateSources(enabled: Boolean) {
-                LibraryRepository.setDeduplicateSources(context, enabled)
-            }
-            override fun stopPlaybackForMetadataRefresh() {
-                context.startService(
-                    Intent(context, PlaybackService::class.java).setAction(PlaybackService.ACTION_STOP_CLEAR)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun rememberAndroidArtworkCacheSupport(): ArtworkCacheSupport {
-    val context = LocalContext.current
-    return remember(context) { androidArtworkCacheSupport(context) }
-}
-
 internal fun androidArtworkCacheSupport(context: Context): ArtworkCacheSupport =
     object : ArtworkCacheSupport {
         override suspend fun ensureThumbnailCached(sourceId: String, requestUrlHint: String?): String? {
@@ -173,179 +84,34 @@ internal fun androidArtworkCacheSupport(context: Context): ArtworkCacheSupport =
             return recentArtworkFile(context, cacheKey, preferLarge = preferLarge)
         }
 
-        override suspend fun loadImageFile(file: File): ImageBitmap? {
+        override suspend fun loadImageFile(file: File): Bitmap? {
             return withContext(Dispatchers.IO) {
                 runCatching {
                     BitmapFactory.decodeFile(file.absolutePath)
                         ?.apply { setHasMipMap(true) }
-                        ?.asImageBitmap()
+
                 }.getOrNull()
             }
         }
 
-        override suspend fun loadArtworkForSource(sourceId: String, requestUrl: String?): ImageBitmap? {
+        override suspend fun loadArtworkForSource(sourceId: String, requestUrl: String?): Bitmap? {
             return withContext(Dispatchers.IO) {
                 peekCachedArtworkBitmapForSource(
                     displayFile = null,
                     sourceId = sourceId,
                     requestUrl = requestUrl
-                )?.asImageBitmap()
+                )
             }
         }
 
-        override fun peekLibraryArtwork(path: String?): ImageBitmap? = peekLibraryThumbnail(path)
+        override fun peekLibraryArtwork(path: String?): Bitmap? = peekLibraryThumbnail(path)
 
-        override suspend fun loadLibraryArtwork(path: String): ImageBitmap? =
+        override suspend fun loadLibraryArtwork(path: String): Bitmap? =
             loadLibraryThumbnail(context, path)
     }
 
-@Composable
-internal fun rememberAndroidPlaylistPlatformSupport(): PlaylistPlatformSupport {
-    val context = LocalContext.current
-    val documentPicker = rememberUriDocumentPicker()
-    val createDocumentPicker = rememberCreateDocumentPicker()
-    val createPackageDocumentPicker = rememberCreatePackageDocumentPicker()
-    return remember(context, documentPicker, createDocumentPicker, createPackageDocumentPicker) {
-        object : PlaylistPlatformSupport {
-            override val supportsSystemPicker: Boolean = true
-            override val coversDirectory: File
-                get() = playlistCoversDirectory(context)
-
-            override suspend fun pickCoverImage(destFile: File): Boolean {
-                val uri = documentPicker(arrayOf("image/*")) ?: return false
-                return withContext(Dispatchers.IO) {
-                    saveNormalizedPlaylistCover(context, uri, destFile)
-                }
-            }
-
-            override suspend fun rotateCoverFile(file: File, degrees: Float): Boolean {
-                return withContext(Dispatchers.IO) { rotatePlaylistCoverFile(file, degrees) }
-            }
-
-            override suspend fun pickPlaylistDocument(): ParsedPlaylistDocument? {
-                val uri = documentPicker(arrayOf(PLAYLIST_MIME_TYPE, "text/plain", "*/*"))
-                    ?: return null
-                return withContext(Dispatchers.IO) { parsePlaylistDocumentFromUri(context, uri) }
-            }
-
-            override suspend fun exportPlaylist(
-                playlist: StoredPlaylist,
-                format: PlaylistExportFormat
-            ): Boolean {
-                val targetUri = createDocumentPicker(
-                    suggestedPlaylistExportFileName(playlist, format)
-                ) ?: return false
-                return withContext(Dispatchers.IO) {
-                    exportPlaylistToUri(context, targetUri, playlist, format)
-                }
-            }
-
-            override suspend fun sharePlaylist(
-                playlist: StoredPlaylist,
-                format: PlaylistExportFormat
-            ): Boolean {
-                return withContext(Dispatchers.Main) { sharePlaylist(context, playlist, format) }
-            }
-
-            override suspend fun exportPlaylistPackage(
-                state: PlaylistLibraryState
-            ): Boolean {
-                val targetUri = createPackageDocumentPicker("playlists.$PLAYLIST_PACKAGE_EXTENSION")
-                    ?: return false
-                return withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(targetUri)?.use { output ->
-                            output.write(createPlaylistPackage(state))
-                        } ?: return@runCatching false
-                        true
-                    }.getOrDefault(false)
-                }
-            }
-
-            override suspend fun importPlaylistPackage(): PlaylistPackageImport? {
-                val uri = documentPicker(
-                    arrayOf(PLAYLIST_PACKAGE_MIME_TYPE, "application/octet-stream", "*/*")
-                ) ?: return null
-                return withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            val packageBytes = com.flopster101.siliconplayer.readBytesAtMost(
-                                input,
-                                MAX_PICKED_PLAYLIST_BYTES
-                            ) ?: return@withContext null
-                            parsePlaylistPackage(packageBytes)?.let { imported ->
-                                imported.copy(
-                                    state = restorePlaylistPackageCovers(
-                                        imported,
-                                        File(context.filesDir, PLAYLIST_COVERS_DIR)
-                                    )
-                                )
-                            }
-                        }
-                    }.getOrNull()
-                }
-            }
-        }
-    }
-}
-
 /** Suspends until the user picks a document, or resumes with `null` when the picker is dismissed. */
-@Composable
-internal fun rememberUriDocumentPicker(): suspend (Array<String>) -> Uri? {
-    val pending = remember { AtomicReference<CancellableContinuation<Uri?>?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        pending.getAndSet(null)?.takeIf { it.isActive }?.resume(uri)
-    }
-    return remember(launcher) {
-        { mimeTypes ->
-            suspendCancellableCoroutine<Uri?> { continuation ->
-                pending.set(continuation)
-                launcher.launch(mimeTypes)
-                continuation.invokeOnCancellation { pending.compareAndSet(continuation, null) }
-            }
-        }
-    }
-}
-
 /** Suspends until the user picks an export destination, or `null` when the picker is dismissed. */
-@Composable
-private fun rememberCreatePackageDocumentPicker(): suspend (String) -> Uri? {
-    val pending = remember { AtomicReference<CancellableContinuation<Uri?>?>(null) }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(PLAYLIST_PACKAGE_MIME_TYPE)
-    ) { uri ->
-        pending.getAndSet(null)?.takeIf { it.isActive }?.resume(uri)
-    }
-    return remember(launcher) {
-        { suggestedName ->
-            suspendCancellableCoroutine<Uri?> { continuation ->
-                pending.set(continuation)
-                launcher.launch(suggestedName)
-                continuation.invokeOnCancellation { pending.compareAndSet(continuation, null) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun rememberCreateDocumentPicker(): suspend (String) -> Uri? {
-    val pending = remember { AtomicReference<CancellableContinuation<Uri?>?>(null) }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(PLAYLIST_MIME_TYPE)
-    ) { uri ->
-        pending.getAndSet(null)?.takeIf { it.isActive }?.resume(uri)
-    }
-    return remember(launcher) {
-        { suggestedName ->
-            suspendCancellableCoroutine<Uri?> { continuation ->
-                pending.set(continuation)
-                launcher.launch(suggestedName)
-                continuation.invokeOnCancellation { pending.compareAndSet(continuation, null) }
-            }
-        }
-    }
-}
-
 internal class AndroidPlaylistRefreshNotifier(private val context: Context) : PlaylistRefreshNotifier {
     override fun update(current: Int, total: Int, title: String?) {
         when {

@@ -15,7 +15,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.widget.TextViewCompat
@@ -363,7 +362,7 @@ internal object PlayerSelectorsXmlDialogs {
                 scope.launch {
                     val bitmap = withContext(Dispatchers.IO) {
                         runCatching {
-                            artworkCache.loadArtworkForSource(entry.source, entry.requestUrlHint)?.asAndroidBitmap()
+                            artworkCache.loadArtworkForSource(entry.source, entry.requestUrlHint)
                         }.getOrNull()
                     }
                     if (isActive && bitmap != null) {

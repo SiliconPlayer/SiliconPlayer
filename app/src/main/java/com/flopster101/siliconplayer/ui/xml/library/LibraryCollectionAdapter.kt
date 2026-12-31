@@ -6,9 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.Color as ComposeColor
-import androidx.compose.ui.graphics.toArgb
 import com.flopster101.siliconplayer.ui.theme.AccentHarmony
 import androidx.core.view.doOnLayout
 import com.flopster101.siliconplayer.loadLibraryThumbnail
@@ -324,7 +321,7 @@ internal class LibraryCollectionAdapter(
             icon.isVisible = bitmap == null
             onChanged(bitmap != null)
         }
-        val cached = peekLibraryThumbnail(path)?.asAndroidBitmap()
+        val cached = peekLibraryThumbnail(path)
         show(cached)
         if (cached != null) return
         if (path == null && (cover == null || !cover.enabled ||
@@ -333,7 +330,7 @@ internal class LibraryCollectionAdapter(
         val context = artwork.context.applicationContext
         artwork.tag = artworkScope.launch {
             val bitmap = if (path != null) {
-                loadLibraryThumbnail(context, path)?.asAndroidBitmap()
+                loadLibraryThumbnail(context, path)
             } else if (cover != null && cover.enabled) {
                 loadPlaylistCoverBitmap(
                     context = context,
@@ -1031,7 +1028,7 @@ internal fun bindAlbumLayoutToggle(
 internal fun harmonizedPlaylistTint(view: View, tintArgb: Long?): Int? {
     if (tintArgb == null) return null
     val primary = MaterialColors.getColor(view, androidx.appcompat.R.attr.colorPrimary)
-    return AccentHarmony.harmonize(ComposeColor(tintArgb), ComposeColor(primary)).toArgb()
+    return AccentHarmony.harmonize(tintArgb.toInt(), primary)
 }
 
 internal suspend fun loadPlaylistCoverBitmap(
@@ -1044,14 +1041,14 @@ internal suspend fun loadPlaylistCoverBitmap(
     if (!customArtworkUri.isNullOrBlank()) {
         val file = File(customArtworkUri)
         if (file.exists() && file.isFile && file.length() > 0L) {
-            loadLibraryThumbnail(context, customArtworkUri)?.asAndroidBitmap()?.let { return it }
+            loadLibraryThumbnail(context, customArtworkUri)?.let { return it }
         }
     }
     if (!autoGenerate || generationMode == PlaylistCoverGenerationMode.Never || entries.isEmpty()) return null
     return withContext(Dispatchers.IO) {
         val images = resolvePlaylistCoverArtworks(
             androidArtworkCacheSupport(context), entries
-        ).map { it.asAndroidBitmap() }
+        ).map { it }
         if (images.size >= 4) {
             val size = 360
             val tile = (size - 2) / 2

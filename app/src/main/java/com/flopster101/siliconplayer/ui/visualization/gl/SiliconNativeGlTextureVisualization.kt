@@ -23,18 +23,6 @@ import android.os.Looper
 import android.view.Choreographer
 import android.view.Surface
 import android.view.TextureView
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
@@ -92,48 +80,6 @@ internal data class AndroidNativeGlFramePayload(
     val artworkBitmap: Bitmap? = null,
     val placeholderIconResId: Int = 0
 ) : SiliconNativeGlFramePayload
-
-@Composable
-fun SiliconNativeGlTextureVisualization(
-    frame: SiliconNativeGlFrame,
-    onFrameStats: ((fps: Int, frameMs: Int) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val density = LocalDensity.current.density
-    var glView by remember { mutableStateOf<SiliconNativeGlTextureView?>(null) }
-
-    AndroidView(
-        modifier = modifier,
-        factory = { context ->
-            SiliconNativeGlTextureView(context, density).also { view ->
-                glView = view
-            }
-        },
-        update = { view ->
-            view.onFrameStats = onFrameStats
-            view.updateFrame(frame)
-        }
-    )
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP -> glView?.setLifecyclePaused(true)
-                Lifecycle.Event.ON_RESUME -> glView?.setLifecyclePaused(false)
-                Lifecycle.Event.ON_DESTROY -> glView?.shutdown()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            glView?.shutdown()
-            glView = null
-        }
-    }
-}
 
 internal class SiliconNativeGlTextureView(
     context: Context,
