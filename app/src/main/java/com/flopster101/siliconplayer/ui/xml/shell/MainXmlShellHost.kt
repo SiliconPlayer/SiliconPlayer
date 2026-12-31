@@ -901,7 +901,11 @@ class MainXmlShellHost(
         )
         fullscreenVisualizationBinding = fb
         fullscreenVisualizationController = controller
-        fullscreenVisualizerRenderer = VisualizerXmlRenderer(activity, fb.surfaceHost).also {
+        fullscreenVisualizerRenderer = VisualizerXmlRenderer(
+            context = activity,
+            slot = fb.surfaceHost,
+            inlineWidthPx = { expandedPlayerBinding.playerVisualizerSurfaceSlot.width }
+        ).also {
             if (visualizerHostPaused) it.setLifecyclePaused(true)
         }
         return controller

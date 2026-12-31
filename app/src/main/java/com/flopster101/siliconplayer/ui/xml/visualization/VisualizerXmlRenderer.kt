@@ -67,7 +67,8 @@ import kotlinx.coroutines.withContext
 internal class VisualizerXmlRenderer(
     private val context: Context,
     private val slot: FrameLayout,
-    private val useTextureBackends: Boolean = false
+    private val useTextureBackends: Boolean = false,
+    private val inlineWidthPx: (() -> Int)? = null
 ) {
     data class Input(
         val mode: VisualizationMode,
@@ -156,6 +157,16 @@ internal class VisualizerXmlRenderer(
                 Context.MODE_PRIVATE
             )
         )
+    }
+
+    private val onSlotLayoutChange = View.OnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+        if (right - left != oldRight - oldLeft && mountedMode == VisualizationMode.Bars) {
+            lastInput?.let(::update)
+        }
+    }
+
+    init {
+        if (inlineWidthPx != null) slot.addOnLayoutChangeListener(onSlotLayoutChange)
     }
 
     fun update(input: Input) {
@@ -314,7 +325,14 @@ internal class VisualizerXmlRenderer(
             chipNamesByChannelIndex = names?.chipNamesByChannelIndex ?: emptyMap()
         ).copy(
             visualAlpha = currentVisualAlpha,
-            monochromeBackdrop = effectiveMonochrome
+            monochromeBackdrop = effectiveMonochrome,
+            barCornerRadiusPx = if (resolvedMode == VisualizationMode.Bars) {
+                val inlineWidth = inlineWidthPx?.invoke() ?: 0
+                val scale = if (inlineWidth > 0 && slot.width > 0) slot.width.toFloat() / inlineWidth else 1f
+                snapshot.barCornerRadiusPx * scale
+            } else {
+                snapshot.barCornerRadiusPx
+            }
         )
         val cornerRadiusPx = input.cornerRadiusPx
         lastCornerRadiusPx = cornerRadiusPx
@@ -495,6 +513,7 @@ internal class VisualizerXmlRenderer(
     }
 
     fun release() {
+        slot.removeOnLayoutChangeListener(onSlotLayoutChange)
         teardown()
         lastInput = null
     }
