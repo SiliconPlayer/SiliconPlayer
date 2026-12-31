@@ -55,10 +55,10 @@ std::vector<std::string> buildExtensionCandidates(const std::string& filePath) {
 // Effective per-extension enable list: explicit user override wins, then the
 // decoder-declared default, then all supported extensions.
 const std::vector<std::string>& effectiveExtensions(const DecoderInfo& info) {
-    if (info.hasUserExtensionOverride && !info.enabledExtensions.empty()) {
+    if (info.hasUserExtensionOverride) {
         return info.enabledExtensions;
     }
-    if (!info.hasUserExtensionOverride && !info.defaultEnabledExtensions.empty()) {
+    if (!info.defaultEnabledExtensions.empty()) {
         return info.defaultEnabledExtensions;
     }
     return info.supportedExtensions;

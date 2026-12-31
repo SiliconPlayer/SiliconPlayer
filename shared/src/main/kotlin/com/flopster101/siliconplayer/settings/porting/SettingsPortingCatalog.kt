@@ -15,6 +15,7 @@ import com.flopster101.siliconplayer.SOURCE_CACHE_MAX_TRACKS_DEFAULT
 import com.flopster101.siliconplayer.StarfieldPreset
 import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.VisualizationMode
+import com.flopster101.siliconplayer.applyStoredDecoderExtensions
 import com.flopster101.siliconplayer.isAvailableOnCurrentPlatform
 import com.flopster101.siliconplayer.platform.AppPreferences
 import com.flopster101.siliconplayer.usb.DirectUacVolumeMode
@@ -598,11 +599,7 @@ internal fun pushDecoderStateToEngine(prefs: AppPreferences) {
         if (prefs.contains(priorityKey)) {
             NativeBridge.setDecoderPriority(name, prefs.getInt(priorityKey, 0))
         }
-        val extensionsKey = AppPreferenceKeys.decoderEnabledExtensionsKey(name)
-        if (prefs.contains(extensionsKey)) {
-            val set = prefs.getStringSet(extensionsKey, emptySet()) ?: emptySet()
-            NativeBridge.setDecoderEnabledExtensions(name, set.toTypedArray())
-        }
+        applyStoredDecoderExtensions(prefs, name)
     }
 }
 

@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -25,12 +26,14 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.graphics.ColorUtils
 import androidx.core.widget.TextViewCompat
+import androidx.core.widget.doAfterTextChanged
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.RemoteLoadPhase
 import com.flopster101.siliconplayer.RemoteLoadUiState
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.ui.xml.player.ExpressiveSeekSliderView
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -107,10 +110,14 @@ internal class MaxHeightScrollView(context: Context) : ScrollView(context) {
     var maxHeightPx: Float = Int.MAX_VALUE.toFloat()
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        super.onMeasure(
-            widthMeasureSpec,
-            MeasureSpec.makeMeasureSpec(maxHeightPx.roundToInt(), MeasureSpec.AT_MOST)
-        )
+        val limit = maxHeightPx.roundToInt()
+        val mode = MeasureSpec.getMode(heightMeasureSpec)
+        val cappedSpec = if (mode == MeasureSpec.UNSPECIFIED) {
+            MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST)
+        } else {
+            MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightMeasureSpec).coerceAtMost(limit), mode)
+        }
+        super.onMeasure(widthMeasureSpec, cappedSpec)
     }
 }
 
@@ -1295,6 +1302,113 @@ internal fun <T> showFloatingSingleChoiceDialog(
         })
         handle.bodyContainer.addView(row)
     }
+    handle.dialog.showAdaptiveFloating()
+    return handle.dialog
+}
+
+internal fun showFloatingSearchableMultiSelectDialog(
+    context: Context,
+    title: String,
+    searchPlaceholder: String,
+    options: List<Pair<String, String>>,
+    selectedValues: Set<String>,
+    onApply: (Set<String>) -> Unit
+): AlertDialog {
+    val palette = XmlDialogPalette(context)
+    val pending = selectedValues.toMutableSet()
+    val handle = createFloatingXmlDialog(
+        context = context,
+        palette = palette,
+        title = title,
+        confirmText = "Apply",
+        confirmAsTextButton = true,
+        dismissText = "Cancel",
+        bodyMaxHeightDp = 300f,
+        onConfirmClick = { dialog ->
+            onApply(pending.toSet())
+            dialog.dismiss()
+        }
+    )
+
+    val (searchField, searchInput) = createDialogTextField(
+        context = context,
+        palette = palette,
+        placeholder = searchPlaceholder,
+        cornerRadiusDp = 24f
+    )
+    val iconTint = ColorStateList.valueOf(palette.onSurfaceVariant)
+    searchField.setStartIconDrawable(R.drawable.ic_search)
+    searchField.setStartIconTintList(iconTint)
+    searchField.endIconMode = TextInputLayout.END_ICON_CUSTOM
+    searchField.setEndIconDrawable(R.drawable.ic_close)
+    searchField.setEndIconTintList(iconTint)
+    searchField.endIconContentDescription = "Clear search"
+    searchField.setEndIconOnClickListener { searchInput.setText("") }
+    searchField.isEndIconVisible = false
+    searchInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    searchInput.imeOptions = EditorInfo.IME_ACTION_SEARCH
+
+    val choices = options.distinctBy { it.first }.map { (value, label) ->
+        val checkbox = MaterialCheckBox(context).apply {
+            text = label
+            isChecked = value in pending
+            minimumHeight = palette.dp(48)
+            compoundDrawablePadding = palette.dp(8)
+            background = xmlRippleDrawable(palette.rippleColor, Color.TRANSPARENT, palette.dpf(8f))
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+            setTextColor(palette.onSurface)
+            setOnCheckedChangeListener { _, checked ->
+                if (checked) pending.add(value) else pending.remove(value)
+            }
+        }
+        Triple(value, label, checkbox)
+    }
+    val actions = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        setPadding(0, palette.dp(8), 0, 0)
+        addView(createFooterTextButton(context, palette, "Select All") {
+            choices.forEach { (_, _, checkbox) -> checkbox.isChecked = true }
+        })
+        addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        addView(createFooterTextButton(context, palette, "Deselect All") {
+            choices.forEach { (_, _, checkbox) -> checkbox.isChecked = false }
+        })
+    }
+    val controls = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(palette.dp(24), palette.dp(8), palette.dp(24), 0)
+        addView(searchField)
+        addView(actions)
+    }
+    val root = requireNotNull(handle.dialogRoot)
+    root.isFocusableInTouchMode = true
+    root.addView(controls, root.indexOfChild(handle.scrollView))
+    (handle.scrollView.layoutParams as LinearLayout.LayoutParams).weight = 1f
+    applyDialogFadingScrollbar(handle.scrollView, palette)
+
+    fun filterChoices(query: String) {
+        searchField.isEndIconVisible = query.isNotEmpty()
+        handle.bodyContainer.removeAllViews()
+        choices.forEach { (value, label, checkbox) ->
+            if (query.isBlank() || label.contains(query, ignoreCase = true) ||
+                value.contains(query, ignoreCase = true)
+            ) {
+                handle.bodyContainer.addView(
+                    checkbox,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+        }
+        handle.scrollView.scrollTo(0, 0)
+    }
+    searchInput.doAfterTextChanged { filterChoices(it?.toString().orEmpty()) }
+    filterChoices("")
+    root.requestFocus()
+    handle.dialog.window?.setSoftInputMode(
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+    )
     handle.dialog.showAdaptiveFloating()
     return handle.dialog
 }

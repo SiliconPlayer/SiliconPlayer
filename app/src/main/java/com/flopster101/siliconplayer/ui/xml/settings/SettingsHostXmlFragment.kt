@@ -12,13 +12,10 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
-import android.text.Editable
 import android.text.InputType
-import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -69,6 +66,7 @@ import com.flopster101.siliconplayer.library.SCANNER_CONVENTIONAL_EXTENSIONS
 import com.flopster101.siliconplayer.platform.CorePreferences
 import com.flopster101.siliconplayer.platform.corePreferences
 import com.flopster101.siliconplayer.playback.PlatformDolbyPlayer
+import com.flopster101.siliconplayer.savePluginConfiguration
 import com.flopster101.siliconplayer.settingsRouteOrder
 import com.flopster101.siliconplayer.settingsSecondaryTitle
 import com.flopster101.siliconplayer.ui.xml.dialogs.AboutEntityXmlDialog
@@ -78,13 +76,13 @@ import com.flopster101.siliconplayer.ui.xml.dialogs.FloatingDownloadProgressHand
 import com.flopster101.siliconplayer.ui.xml.dialogs.StorageFilePickerXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingConfirmDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingDownloadProgressDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingSearchableMultiSelectDialog
 import com.flopster101.siliconplayer.downloads.formatByteSize
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPack
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetDownloader
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets
 import com.google.android.material.appbar.AppBarLayout
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.flopster101.siliconplayer.PlaylistMetadataRefresher
@@ -93,8 +91,6 @@ import com.flopster101.siliconplayer.soundfont.SoundFontDetails
 import com.flopster101.siliconplayer.soundfont.SoundFontEntry
 import com.flopster101.siliconplayer.soundfont.SoundFontStore
 import com.flopster101.siliconplayer.soundfont.readSoundFontDetails
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import java.io.File
 import java.util.Collections
 import java.util.Locale
@@ -310,13 +306,14 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                     }
                 }
             }.sorted()
-            showSearchableMultiSelectDialog(
+            showFloatingSearchableMultiSelectDialog(
+                context = requireContext(),
                 title = "File types",
                 searchPlaceholder = "Search file types...",
-                allItems = allExtensions,
-                selectedItems = libraryState.scannerExtensions.map { it.lowercase(Locale.US) }.toSet()
+                options = allExtensions.map { it to it.uppercase(Locale.ROOT) },
+                selectedValues = libraryState.scannerExtensions.map { it.lowercase(Locale.US) }.toSet()
             ) { nextSelected ->
-                val ctx = context ?: return@showSearchableMultiSelectDialog
+                val ctx = context ?: return@showFloatingSearchableMultiSelectDialog
                 libraryState = libraryState.copy(scannerExtensions = nextSelected)
                 renderCurrentRoute(restoreScroll = false, animateDirection = 0)
                 viewLifecycleOwner.lifecycleScope.launch {
@@ -403,23 +400,23 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         override fun onShowExtensionsSelector(pluginName: String) {
             val supported = runCatching { NativeBridge.getDecoderSupportedExtensions(pluginName) }
                 .getOrDefault(emptyArray())
-                .toList()
             val enabled = runCatching { NativeBridge.getDecoderEnabledExtensions(pluginName) }
                 .getOrDefault(emptyArray())
                 .toSet()
-            showSearchableMultiSelectDialog(
+            showFloatingSearchableMultiSelectDialog(
+                context = requireContext(),
                 title = "Select extensions",
                 searchPlaceholder = "Search extensions...",
-                allItems = supported,
-                selectedItems = enabled
+                options = supported.map { it to it.uppercase(Locale.ROOT) },
+                selectedValues = enabled
             ) { newEnabled ->
-                val array = if (newEnabled.size == supported.size) {
-                    emptyArray()
-                } else {
-                    newEnabled.toTypedArray()
+                if (newEnabled != enabled) {
+                    runCatching {
+                        NativeBridge.setDecoderEnabledExtensions(pluginName, newEnabled.toTypedArray())
+                        savePluginConfiguration(prefs, pluginName)
+                    }
+                    renderCurrentRoute(restoreScroll = false, animateDirection = 0)
                 }
-                runCatching { NativeBridge.setDecoderEnabledExtensions(pluginName, array) }
-                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
             }
         }
 
@@ -445,7 +442,13 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 .setMessage("Reset this core's settings to their defaults.")
                 .setPositiveButton("Reset") { _, _ ->
                     runCatching { NativeBridge.setDecoderEnabled(pluginName, true) }
-                    runCatching { NativeBridge.setDecoderEnabledExtensions(pluginName, emptyArray()) }
+                    runCatching {
+                        NativeBridge.setDecoderEnabledExtensions(
+                            pluginName,
+                            NativeBridge.getDecoderSupportedExtensions(pluginName)
+                        )
+                        savePluginConfiguration(prefs, pluginName)
+                    }
                     runCatching { NativeBridge.setCoreOutputSampleRate(pluginName, 0) }
                     routeCallbacks.onShowMessage("$pluginName settings reset")
                     renderCurrentRoute(restoreScroll = false, animateDirection = 0)
@@ -1424,132 +1427,6 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 renderCurrentRoute(restoreScroll = false, animateDirection = 0)
             }
         }
-    }
-
-    private fun showSearchableMultiSelectDialog(
-        title: String,
-        searchPlaceholder: String,
-        allItems: List<String>,
-        selectedItems: Set<String>,
-        onConfirm: (Set<String>) -> Unit
-    ) {
-        val ctx = requireContext()
-        val density = resources.displayMetrics.density
-        val padH = (20 * density).toInt()
-        val padV = (8 * density).toInt()
-        val working = selectedItems.toMutableSet()
-
-        val root = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padH, padV, padH, 0)
-        }
-
-        val searchLayout = TextInputLayout(
-            ctx,
-            null,
-            com.google.android.material.R.attr.textInputOutlinedStyle
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            hint = searchPlaceholder
-        }
-        val searchInput = TextInputEditText(searchLayout.context).apply {
-            isSingleLine = true
-        }
-        searchLayout.addView(searchInput)
-        root.addView(searchLayout)
-
-        val btnRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            lp.topMargin = (8 * density).toInt()
-            lp.bottomMargin = (4 * density).toInt()
-            layoutParams = lp
-        }
-        val selectAllBtn = MaterialButton(
-            ctx,
-            null,
-            android.R.attr.borderlessButtonStyle
-        ).apply {
-            text = "Select All"
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val deselectAllBtn = MaterialButton(
-            ctx,
-            null,
-            android.R.attr.borderlessButtonStyle
-        ).apply {
-            text = "Deselect All"
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        btnRow.addView(selectAllBtn)
-        btnRow.addView(deselectAllBtn)
-        root.addView(btnRow)
-
-        val scroll = ScrollView(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (300 * density).toInt()
-            )
-        }
-        val listContainer = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        scroll.addView(listContainer)
-        root.addView(scroll)
-
-        var currentFiltered: List<String> = allItems
-
-        fun rebuildCheckboxes(query: String) {
-            val q = query.trim().lowercase(Locale.US)
-            currentFiltered = if (q.isEmpty()) {
-                allItems
-            } else {
-                allItems.filter { it.lowercase(Locale.US).contains(q) }
-            }
-            listContainer.removeAllViews()
-            currentFiltered.forEach { ext ->
-                val cb = CheckBox(ctx).apply {
-                    text = ext.uppercase(Locale.US)
-                    isChecked = working.contains(ext)
-                    setPadding((8 * density).toInt(), (6 * density).toInt(), (8 * density).toInt(), (6 * density).toInt())
-                    setOnCheckedChangeListener { _, checked ->
-                        if (checked) working.add(ext) else working.remove(ext)
-                    }
-                }
-                listContainer.addView(cb)
-            }
-        }
-
-        selectAllBtn.setOnClickListener {
-            working.addAll(currentFiltered)
-            rebuildCheckboxes(searchInput.text?.toString().orEmpty())
-        }
-        deselectAllBtn.setOnClickListener {
-            working.removeAll(currentFiltered.toSet())
-            rebuildCheckboxes(searchInput.text?.toString().orEmpty())
-        }
-        searchInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                rebuildCheckboxes(s?.toString().orEmpty())
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-
-        rebuildCheckboxes("")
-
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle(title)
-            .setView(root)
-            .setPositiveButton("Apply") { _, _ -> onConfirm(working.toSet()) }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun showCoreCapabilitiesDialog(pluginName: String) {

@@ -16,12 +16,16 @@ internal fun applyStoredPluginConfigurationsToNative(prefs: AppPreferences) {
             NativeBridge.setDecoderPriority(decoderName, priority)
         }
 
-        val extensionsString = prefs.getString(AppPreferenceKeys.decoderEnabledExtensionsKey(decoderName), "")
-        if (!extensionsString.isNullOrEmpty()) {
-            val extensions = extensionsString.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()
-            NativeBridge.setDecoderEnabledExtensions(decoderName, extensions)
-        }
+        applyStoredDecoderExtensions(prefs, decoderName)
     }
+}
+
+internal fun applyStoredDecoderExtensions(prefs: AppPreferences, decoderName: String) {
+    val key = AppPreferenceKeys.decoderEnabledExtensionsKey(decoderName)
+    val extensions = prefs.getStringSet(key, null) ?: return
+    // Older versions stored comma-separated values under the same key.
+    val decoded = extensions.flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
+    NativeBridge.setDecoderEnabledExtensions(decoderName, decoded.distinct().toTypedArray())
 }
 
 internal fun loadPluginConfigurations(prefs: AppPreferences) {
@@ -40,16 +44,11 @@ internal fun savePluginConfiguration(prefs: AppPreferences, decoderName: String)
     val priority = NativeBridge.getDecoderPriority(decoderName)
     editor.putInt(AppPreferenceKeys.decoderPriorityKey(decoderName), priority)
 
-    val enabledExtensions = NativeBridge.getDecoderEnabledExtensions(decoderName)
-    val supportedExtensions = NativeBridge.getDecoderSupportedExtensions(decoderName)
-    // Only persist explicit user choices: decoders with a declared default keep
-    // following it until the user touches their extension list.
-    if (NativeBridge.hasDecoderExtensionOverride(decoderName) &&
-        enabledExtensions.size < supportedExtensions.size) {
-        val extensionsString = enabledExtensions.joinToString(",")
-        editor.putString(AppPreferenceKeys.decoderEnabledExtensionsKey(decoderName), extensionsString)
+    val extensionsKey = AppPreferenceKeys.decoderEnabledExtensionsKey(decoderName)
+    if (NativeBridge.hasDecoderExtensionOverride(decoderName)) {
+        editor.putStringSet(extensionsKey, NativeBridge.getDecoderEnabledExtensions(decoderName).toSet())
     } else {
-        editor.remove(AppPreferenceKeys.decoderEnabledExtensionsKey(decoderName))
+        editor.remove(extensionsKey)
     }
 
     editor.apply()
