@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/action_open_or_play"
+        android:title="Open" />
+    <item
+        android:id="@+id/action_play_with"
+        android:title="Play with…" />
+    <item
+        android:id="@+id/action_add_to_playlist"
+        android:title="Add to playlist…" />
+    <item
+        android:id="@+id/action_export_audio"
+        android:title="Export audio" />
+    <item
+        android:id="@+id/action_toggle_favorite"
+        android:title="Add to favorites" />
+    <item
+        android:id="@+id/action_pin_home"
+        android:title="Pin to home" />
+    <item
+        android:id="@+id/action_details"
+        android:title="Details" />
+    <item
+        android:id="@+id/action_select"
+        android:title="Select" />
+    <item
+        android:id="@+id/action_delete"
+        android:title="Delete" />
+</menu>
