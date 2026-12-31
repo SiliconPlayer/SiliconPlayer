@@ -310,6 +310,17 @@ internal class VisualizerXmlRenderer(
         } else {
             snapshot.monochromeBackdrop
         }
+        var barCount = snapshot.barCount
+        var barCornerRadiusPx = snapshot.barCornerRadiusPx
+        if (resolvedMode == VisualizationMode.Bars && inlineWidthPx != null) {
+            val inlineWidth = inlineWidthPx()
+            if (inlineWidth > 0 && slot.width > 0) {
+                val widthRatio = slot.width.toFloat() / inlineWidth
+                val inlineCount = barCount.coerceIn(8, MAX_NATIVE_BAR_COUNT)
+                barCount = (inlineCount * widthRatio).roundToInt().coerceIn(inlineCount, MAX_NATIVE_BAR_COUNT)
+                barCornerRadiusPx *= widthRatio * inlineCount / barCount
+            }
+        }
         val frame = snapshot.toSiliconNativeGlFrame(
             trackKey = input.trackKey,
             isPlaying = input.isPlaying,
@@ -326,13 +337,8 @@ internal class VisualizerXmlRenderer(
         ).copy(
             visualAlpha = currentVisualAlpha,
             monochromeBackdrop = effectiveMonochrome,
-            barCornerRadiusPx = if (resolvedMode == VisualizationMode.Bars) {
-                val inlineWidth = inlineWidthPx?.invoke() ?: 0
-                val scale = if (inlineWidth > 0 && slot.width > 0) slot.width.toFloat() / inlineWidth else 1f
-                snapshot.barCornerRadiusPx * scale
-            } else {
-                snapshot.barCornerRadiusPx
-            }
+            barCount = barCount,
+            barCornerRadiusPx = barCornerRadiusPx
         )
         val cornerRadiusPx = input.cornerRadiusPx
         lastCornerRadiusPx = cornerRadiusPx
@@ -716,6 +722,7 @@ internal class VisualizerXmlRenderer(
     }
 
     companion object {
+        private const val MAX_NATIVE_BAR_COUNT = 128
         private const val OFF_FADE_MS = 300L
     }
 }
