@@ -77,6 +77,7 @@ import com.flopster101.siliconplayer.ui.xml.dialogs.StorageFilePickerXmlSheet
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingConfirmDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingDownloadProgressDialog
 import com.flopster101.siliconplayer.ui.xml.dialogs.showFloatingSearchableMultiSelectDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.showSteppedIntSliderDialog
 import com.flopster101.siliconplayer.downloads.formatByteSize
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPack
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetDownloader
@@ -159,6 +160,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     private var singlePaneListPadding: Int = 0
     private var bottomInsetPx: Int = 0
     private var pluginPriorityEditMode: Boolean = false
+    private var pluginPriorityDragChanged = false
     private val orderedPluginNames = mutableListOf<String>()
     private val expandedAboutGroups = mutableSetOf<String>()
     private var libraryState = SettingsRoutesBuilder.LibraryState()
@@ -344,7 +346,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
             formatValue: (Int) -> String,
             onConfirm: (Int) -> Unit
         ) {
-            com.flopster101.siliconplayer.ui.xml.dialogs.showSteppedIntSliderDialog(
+            showSteppedIntSliderDialog(
                 context = requireContext(),
                 title = title,
                 valueRange = valueRange,
@@ -377,23 +379,26 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         }
 
         override fun onShowPriorityPicker(pluginName: String, currentPriority: Int, maxPriority: Int) {
-            val choices = (0..maxPriority).map { it.toString() to it.toString() }
-            routeCallbacks.onShowSingleChoice(
-                title = "Core order index",
-                options = choices,
-                selectedKey = currentPriority.toString()
-            ) { picked ->
-                val target = picked.toIntOrNull()?.coerceIn(0, maxPriority) ?: return@onShowSingleChoice
-                loadOrderedPluginNames()
-                val curIdx = orderedPluginNames.indexOf(pluginName)
-                if (curIdx >= 0 && curIdx != target) {
-                    val moved = orderedPluginNames.removeAt(curIdx)
-                    orderedPluginNames.add(target.coerceIn(0, orderedPluginNames.size), moved)
+            showSteppedIntSliderDialog(
+                context = requireContext(),
+                title = "Set core priority",
+                description = "Priorities are order indexes: 0 is first. Values stay sequential to match the core list.",
+                valueRange = 0..maxPriority,
+                step = 1,
+                currentValue = currentPriority,
+                formatValue = { "Priority: $it" },
+                showNudgeButtons = false,
+                minLabel = "0 (Highest)",
+                maxLabel = "$maxPriority (Lowest)"
+            ) { target ->
+                if (orderedPluginNames.isEmpty()) loadOrderedPluginNames()
+                val currentIndex = orderedPluginNames.indexOf(pluginName)
+                if (currentIndex >= 0 && currentIndex != target) {
+                    orderedPluginNames.removeAt(currentIndex)
+                    orderedPluginNames.add(target.coerceAtMost(orderedPluginNames.size), pluginName)
                     persistPluginPriorityOrder()
-                } else {
-                    runCatching { NativeBridge.setDecoderPriority(pluginName, target) }
+                    renderCurrentRoute(restoreScroll = false, animateDirection = 0)
                 }
-                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
             }
         }
 
@@ -798,6 +803,11 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         ) {
             override fun isLongPressDragEnabled(): Boolean = false
 
+            override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
+                super.clearView(recyclerView, viewHolder)
+                if (pluginPriorityDragChanged) savePluginPriorityOrder()
+            }
+
             override fun onMove(
                 recyclerView: RecyclerView,
                 viewHolder: RecyclerView.ViewHolder,
@@ -814,7 +824,8 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                     val toIdx = orderedPluginNames.indexOf(toCore.coreName)
                     if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return false
                     Collections.swap(orderedPluginNames, fromIdx, toIdx)
-                    persistPluginPriorityOrder()
+                    pluginPriorityDragChanged = true
+                    applyPluginPriorityOrder()
                     renderCurrentRoute(restoreScroll = false, animateDirection = 0)
                     return true
                 }
@@ -936,6 +947,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     }
 
     override fun onDestroyView() {
+        if (pluginPriorityDragChanged) savePluginPriorityOrder()
         cancelRouteAnimator()
         routeTransitionGeneration++
         cancelProjectMDownload()
@@ -1606,10 +1618,24 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         )
     }
 
-    private fun persistPluginPriorityOrder() {
+    private fun applyPluginPriorityOrder() {
         orderedPluginNames.forEachIndexed { index, name ->
             runCatching { NativeBridge.setDecoderPriority(name, index) }
         }
+    }
+
+    private fun savePluginPriorityOrder() {
+        pluginPriorityDragChanged = false
+        val edit = prefs.edit()
+        orderedPluginNames.forEachIndexed { index, name ->
+            edit.putInt(AppPreferenceKeys.decoderPriorityKey(name), index)
+        }
+        edit.apply()
+    }
+
+    private fun persistPluginPriorityOrder() {
+        applyPluginPriorityOrder()
+        savePluginPriorityOrder()
     }
 
     private fun handleToolbarActionClick() {

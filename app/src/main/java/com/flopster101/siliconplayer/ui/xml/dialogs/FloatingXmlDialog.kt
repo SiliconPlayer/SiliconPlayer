@@ -874,6 +874,9 @@ internal fun showSteppedIntSliderDialog(
     showNudgeButtons: Boolean = true,
     nudgeStep: Int = step,
     confirmText: String = "Apply",
+    description: String? = null,
+    minLabel: String = valueRange.first.toString(),
+    maxLabel: String = valueRange.last.toString(),
     valueToFraction: ((Int) -> Float)? = null,
     fractionToValue: ((Float) -> Int)? = null,
     stepNudge: ((current: Int, increase: Boolean) -> Int)? = null,
@@ -902,6 +905,18 @@ internal fun showSteppedIntSliderDialog(
             dialog.dismiss()
         }
     )
+
+    if (description != null) {
+        handle.bodyContainer.addView(TextView(context).apply {
+            text = description
+            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            setTextColor(palette.onSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = palette.dp(16) }
+        })
+    }
 
     val valueLabel = TextView(context).apply {
         text = formatValue(selectedValue)
@@ -963,8 +978,8 @@ internal fun showSteppedIntSliderDialog(
         }
         override fun onStopTrackingTouch(slider: ExpressiveSeekSliderView) = Unit
     }
-    handle.bodyContainer.addView(row.view)
-    handle.bodyContainer.addView(createSliderRangeLabels(context, palette, min.toString(), max.toString()))
+    if (min < max) handle.bodyContainer.addView(row.view)
+    handle.bodyContainer.addView(createSliderRangeLabels(context, palette, minLabel, maxLabel))
     handle.dialog.showAdaptiveFloating()
     return handle.dialog
 }
