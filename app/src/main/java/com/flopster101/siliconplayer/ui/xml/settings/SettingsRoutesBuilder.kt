@@ -34,7 +34,7 @@ internal object SettingsRoutesBuilder {
 
     interface HostCallbacks {
         fun onNavigate(route: SettingsRoute)
-        fun onThemeChanged(mode: ThemeMode, useMonet: Boolean, amoledDark: Boolean)
+        fun onThemeChanged()
         fun onOpenAudioEffects()
         fun onClearSavedAudioParameters()
         fun onClearCacheRequested(streamingOnly: Boolean)
@@ -1440,9 +1440,10 @@ internal object SettingsRoutesBuilder {
                     ),
                     selectedKey = themeMode.storageValue
                 ) { picked ->
-                    val mode = ThemeMode.fromStorage(picked)
-                    prefs.edit().putString(AppPreferenceKeys.THEME_MODE, mode.storageValue).apply()
-                    callbacks.onThemeChanged(mode, useMonet, false)
+                    if (picked != themeMode.storageValue) {
+                        prefs.edit().putString(AppPreferenceKeys.THEME_MODE, picked).apply()
+                        callbacks.onThemeChanged()
+                    }
                 }
             }
         )
@@ -1454,7 +1455,7 @@ internal object SettingsRoutesBuilder {
                 checked = useMonet,
                 onCheckedChange = { c ->
                     prefs.edit().putBoolean(AppPreferenceKeys.THEME_USE_MONET, c).apply()
-                    callbacks.onThemeChanged(themeMode, c, false)
+                    callbacks.onThemeChanged()
                 }
             )
         }

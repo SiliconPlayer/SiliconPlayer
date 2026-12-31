@@ -1,9 +1,14 @@
 package com.flopster101.siliconplayer.ui.xml.settings
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.TimeInterpolator
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -15,6 +20,7 @@ import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -23,7 +29,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.os.BundleCompat
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
+import androidx.core.view.updatePaddingRelative
 import androidx.core.widget.ImageViewCompat
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
@@ -31,6 +41,13 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.SimpleItemAnimator
+import androidx.transition.Fade
+import androidx.transition.Transition
+import androidx.transition.TransitionListenerAdapter
+import androidx.transition.TransitionManager
+import androidx.transition.TransitionSet
+import androidx.transition.TransitionValues
+import androidx.transition.Visibility
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.AboutCatalog
 import com.flopster101.siliconplayer.AboutEntity
@@ -46,9 +63,10 @@ import com.flopster101.siliconplayer.PLAYBACK_CAP_SEEK
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScaleFragment
 import com.flopster101.siliconplayer.REPEAT_CAP_TRACK
+import com.flopster101.siliconplayer.SETTINGS_PAGE_MAX_WIDTH
+import com.flopster101.siliconplayer.SETTINGS_TWO_PANE_MIN_WIDTH
 import com.flopster101.siliconplayer.SettingsRoute
 import com.flopster101.siliconplayer.TIMELINE_MODE_CONTINUOUS_LINEAR
-import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.buildCoreCapabilitySections
 import com.flopster101.siliconplayer.databinding.FragmentSettingsListBinding
 import com.flopster101.siliconplayer.isDecoderSupportedOnPlatform
@@ -72,6 +90,7 @@ import com.flopster101.siliconplayer.downloads.formatByteSize
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPack
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetDownloader
 import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets
+import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -101,7 +120,6 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     interface HostBridge {
         fun onExitSettings() {}
         fun onOpenAudioEffects() {}
-        fun onThemePreferencesChanged(mode: ThemeMode, useMonet: Boolean, amoledDark: Boolean) {}
         fun onClearCacheRequested(streamingOnly: Boolean)
         fun onClearArchiveCacheRequested()
         fun onPlaylistPackageImported()
@@ -124,6 +142,12 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
     private lateinit var adapter: SettingsListAdapter
     private lateinit var itemTouchHelper: ItemTouchHelper
+    private var routeItemAnimator: RecyclerView.ItemAnimator? = null
+    private var displayingLanding = true
+    private var expandedToolbarHeight: Int = 0
+    private var expandedToolbarScrollFlags: Int = 0
+    private var singlePaneMaxWidth: Int = 0
+    private var singlePaneListPadding: Int = 0
     private var bottomInsetPx: Int = 0
     private var pluginPriorityEditMode: Boolean = false
     private val orderedPluginNames = mutableListOf<String>()
@@ -461,9 +485,8 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     private val routeCallbacks = object : SettingsRoutesBuilder.HostCallbacks {
         override fun onNavigate(route: SettingsRoute) = navigateTo(route)
 
-        override fun onThemeChanged(mode: ThemeMode, useMonet: Boolean, amoledDark: Boolean) {
-            hostBridge?.onThemePreferencesChanged(mode, useMonet, amoledDark)
-            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        override fun onThemeChanged() {
+            activity?.recreate()
         }
 
         override fun onOpenAudioEffects() {
@@ -695,6 +718,22 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         }
     }
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val savedRoutes = savedInstanceState?.let {
+            BundleCompat.getParcelableArrayList(it, STATE_ROUTES, Bundle::class.java)
+        } ?: return
+        val entries = savedRoutes.mapNotNull { entry ->
+            val route = SettingsRoute.entries.firstOrNull { it.name == entry.getString("route") }
+                ?: return@mapNotNull null
+            RouteEntry(route, entry.getString("core"), entry.getInt("position"), entry.getInt("offset"))
+        }
+        if (entries.isNotEmpty()) {
+            backStack.clear()
+            backStack.addAll(entries)
+        }
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -706,8 +745,15 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        displayingLanding = true
         fileActions.restoreState(savedInstanceState)
         SiliconTypeface.applyToolbarWeights(binding.collapsingToolbar)
+        val toolbarParams = binding.collapsingToolbar.layoutParams as AppBarLayout.LayoutParams
+        expandedToolbarHeight = toolbarParams.height
+        expandedToolbarScrollFlags = toolbarParams.scrollFlags
+        singlePaneMaxWidth = (binding.settingsRecyclerView.layoutParams as ConstraintLayout.LayoutParams)
+            .matchConstraintMaxWidth
+        singlePaneListPadding = binding.settingsRecyclerView.paddingStart
         viewLifecycleOwner.lifecycleScope.launch {
             val names = withContext(Dispatchers.IO) {
                 val registered = runCatching { NativeBridge.getRegisteredDecoderNames().toList() }.getOrDefault(emptyList())
@@ -768,9 +814,19 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         )
         binding.settingsRecyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.settingsRecyclerView.adapter = adapter
+        adapter.stateRestorationPolicy = RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY
         adapter.configureRecycledPool(binding.settingsRecyclerView.recycledViewPool)
         (binding.settingsRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
+        routeItemAnimator = binding.settingsRecyclerView.itemAnimator
         itemTouchHelper.attachToRecyclerView(binding.settingsRecyclerView)
+
+        val sectionsAdapter = SettingsListAdapter().apply {
+            submitList(buildRowsFor(RouteEntry(SettingsRoute.Root)))
+        }
+        binding.settingsLandingList.layoutManager = LinearLayoutManager(requireContext())
+        binding.settingsLandingList.adapter = sectionsAdapter
+        binding.settingsSections.layoutManager = LinearLayoutManager(requireContext())
+        binding.settingsSections.adapter = sectionsAdapter
 
         binding.btnBack.setOnClickListener {
             if (!popRoute()) {
@@ -781,6 +837,11 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
         applyBottomPadding()
         renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        when (backStack.last().route) {
+            SettingsRoute.SoundFont -> enterSoundFontRoute()
+            SettingsRoute.VisualizationAdvancedProjectM -> scanProjectMCounts()
+            else -> Unit
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             PlaylistMetadataRefresher.state.collect {
                 if (backStack.last().route == SettingsRoute.Library) {
@@ -804,7 +865,24 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        saveCurrentScrollPosition()
+        if (backStack.last().route != SettingsRoute.Root && _binding?.settingsSections?.isVisible == true) {
+            saveSettingsSectionsScrollPosition()
+        }
+        outState.putParcelableArrayList(STATE_ROUTES, ArrayList(backStack.map { entry ->
+            Bundle().apply {
+                putString("route", entry.route.name)
+                putString("core", entry.selectedCoreName)
+                putInt("position", entry.firstVisiblePosition)
+                putInt("offset", entry.firstVisibleOffset)
+            }
+        }))
         fileActions.saveState(outState)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (_binding != null) updatePaneLayout(backStack.last().route)
     }
 
     private val projectMCallbacks = object : VisualizationSettingsXmlBuilder.ProjectMCallbacks {
@@ -841,7 +919,9 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     }
 
     fun navigateTo(route: SettingsRoute, coreName: String? = null, resetHistory: Boolean = false) {
-        val previous = backStack.lastOrNull()?.route ?: SettingsRoute.Root
+        val current = backStack.last()
+        val previous = current.route
+        if (!resetHistory && route == previous && coreName == current.selectedCoreName) return
         if (previous == SettingsRoute.SoundFont && route != SettingsRoute.SoundFont) {
             leaveSoundFontRoute()
         }
@@ -1500,9 +1580,49 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     }
 
     private fun applyBottomPadding() {
-        val rv = binding.settingsRecyclerView
         val basePad = (24 * resources.displayMetrics.density).toInt()
-        rv.setPadding(rv.paddingLeft, rv.paddingTop, rv.paddingRight, basePad + bottomInsetPx)
+        for (list in listOf(binding.settingsRecyclerView, binding.settingsSections, binding.settingsLandingList)) {
+            list.setPaddingRelative(list.paddingStart, list.paddingTop, list.paddingEnd, basePad + bottomInsetPx)
+        }
+    }
+
+    private fun updatePaneLayout(route: SettingsRoute) {
+        val wide = resources.configuration.screenWidthDp >= SETTINGS_TWO_PANE_MIN_WIDTH.value
+        val sections = binding.settingsSections
+        if (wide != sections.isVisible) {
+            if (wide) {
+                restoreSettingsSectionsScrollPosition()
+            } else if (route != SettingsRoute.Root) {
+                saveSettingsSectionsScrollPosition()
+            }
+            sections.isVisible = wide
+            binding.settingsPaneDivider.isVisible = wide
+            val detail = binding.settingsRecyclerView
+            detail.setNestedScrollingEnabled(!wide)
+            val paneGap = sections.paddingEnd
+            binding.settingsDetail.updatePaddingRelative(start = if (wide) paneGap else 0)
+            val listPadding = if (wide) 0 else singlePaneListPadding
+            detail.updatePaddingRelative(start = listPadding, end = listPadding)
+            val detailParams = detail.layoutParams as ConstraintLayout.LayoutParams
+            detailParams.matchConstraintMaxWidth = if (wide) {
+                (SETTINGS_PAGE_MAX_WIDTH.value * resources.displayMetrics.density).toInt()
+            } else {
+                singlePaneMaxWidth
+            }
+            detail.layoutParams = detailParams
+        }
+
+        val compactHeader = wide && route != SettingsRoute.Root
+        if (compactHeader == binding.compactTitle.isVisible) return
+        binding.compactTitle.isVisible = compactHeader
+        binding.collapsingToolbar.isTitleEnabled = !compactHeader
+
+        val toolbar = binding.collapsingToolbar
+        val appBarParams = toolbar.layoutParams as AppBarLayout.LayoutParams
+        appBarParams.height = if (compactHeader) binding.toolbar.layoutParams.height else expandedToolbarHeight
+        appBarParams.scrollFlags = if (compactHeader) 0 else expandedToolbarScrollFlags
+        toolbar.layoutParams = appBarParams
+        binding.appBarLayout.setExpanded(true, false)
     }
 
     private fun loadOrderedPluginNames() {
@@ -1582,56 +1702,177 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     }
 
     private fun saveCurrentScrollPosition() {
-        val lm = _binding?.settingsRecyclerView?.layoutManager as? LinearLayoutManager ?: return
-        val top = backStack.lastOrNull() ?: return
-        val pos = lm.findFirstVisibleItemPosition()
-        val offset = lm.findViewByPosition(pos)?.top ?: 0
-        top.firstVisiblePosition = pos.coerceAtLeast(0)
-        top.firstVisibleOffset = offset
+        val views = _binding ?: return
+        val current = backStack.last()
+        val list = if (current.route == SettingsRoute.Root) views.settingsLandingList else views.settingsRecyclerView
+        saveScrollPosition(list, current)
     }
 
-    private fun animateRouteTransition(direction: Int) {
-        if (direction == 0) return
-        val rv = binding.settingsRecyclerView
-        val width = rv.width.takeIf { it > 0 }?.toFloat() ?: resources.displayMetrics.widthPixels.toFloat()
+    private fun saveSettingsSectionsScrollPosition() {
+        val root = backStack.firstOrNull()?.takeIf { it.route == SettingsRoute.Root } ?: return
+        saveScrollPosition(binding.settingsSections, root)
+    }
+
+    private fun restoreSettingsSectionsScrollPosition() {
+        val root = backStack.firstOrNull()?.takeIf { it.route == SettingsRoute.Root } ?: return
+        restoreScrollPosition(binding.settingsSections, root)
+    }
+
+    private fun saveScrollPosition(list: RecyclerView, entry: RouteEntry) {
+        val layoutManager = list.layoutManager as? LinearLayoutManager ?: return
+        val position = layoutManager.findFirstVisibleItemPosition()
+        val first = layoutManager.findViewByPosition(position) ?: return
+        entry.firstVisiblePosition = position
+        entry.firstVisibleOffset = layoutManager.getDecoratedTop(first) - list.paddingTop
+    }
+
+    private fun restoreScrollPosition(list: RecyclerView, entry: RouteEntry) {
+        (list.layoutManager as LinearLayoutManager)
+            .scrollToPositionWithOffset(entry.firstVisiblePosition, entry.firstVisibleOffset)
+    }
+
+    private fun animateRouteTransition(rv: RecyclerView, direction: Int) {
         rv.animate().cancel()
-        rv.translationX = if (direction > 0) width else -(width / 4f)
-        rv.alpha = 1f
-        rv.animate()
-            .translationX(0f)
-            .setDuration(300L)
-            .setInterpolator(FastOutSlowInInterpolator())
-            .start()
+        rv.doOnPreDraw {
+            rv.translationX = if (direction > 0) rv.width.toFloat() else -(rv.width / 4f)
+            rv.animate()
+                .translationX(0f)
+                .setDuration(300L)
+                .setInterpolator(FastOutSlowInInterpolator())
+                .start()
+        }
+    }
+
+    private fun animatePageLayout(showLanding: Boolean) {
+        val sections = binding.settingsSections
+        val divider = binding.settingsPaneDivider
+        val detail = binding.settingsDetail
+        val outgoing = if (showLanding) binding.settingsPages else binding.settingsLanding
+        val slideDuration = 300L
+        val fadeDuration = 180L
+        val easing = FastOutSlowInInterpolator()
+        val motion = TimeInterpolator { time ->
+            if (showLanding) 1f - easing.getInterpolation(1f - time) else easing.getInterpolation(time)
+        }
+
+        val fade = Fade(if (showLanding) Visibility.MODE_IN else Visibility.MODE_OUT).apply {
+            addTarget(binding.settingsLanding)
+            duration = fadeDuration
+            interpolator = motion
+            if (showLanding) startDelay = slideDuration - fadeDuration
+        }
+
+        fun paneAnimator(pages: View): Animator {
+            val direction = if (pages.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
+            val sectionsOffset = direction * (detail.width - pages.width).toFloat()
+            val detailOffset = direction * detail.width.toFloat()
+            fun translate(pane: View, offset: Float): Animator = if (showLanding) {
+                ObjectAnimator.ofFloat(pane, View.TRANSLATION_X, 0f, offset)
+            } else {
+                ObjectAnimator.ofFloat(pane, View.TRANSLATION_X, offset, 0f)
+            }
+            return AnimatorSet().apply {
+                playTogether(
+                    translate(sections, sectionsOffset),
+                    translate(divider, sectionsOffset),
+                    translate(detail, detailOffset)
+                )
+            }
+        }
+
+        val slide = object : Visibility() {
+            override fun onAppear(
+                sceneRoot: ViewGroup,
+                view: View,
+                startValues: TransitionValues?,
+                endValues: TransitionValues?
+            ): Animator = paneAnimator(view)
+
+            override fun onDisappear(
+                sceneRoot: ViewGroup,
+                view: View,
+                startValues: TransitionValues?,
+                endValues: TransitionValues?
+            ): Animator = paneAnimator(view)
+        }.apply {
+            mode = if (showLanding) Visibility.MODE_OUT else Visibility.MODE_IN
+            addTarget(binding.settingsPages)
+            duration = slideDuration
+            interpolator = motion
+        }
+
+        val originalTop = outgoing.top
+        // Fixed outgoing position across app bar height changes.
+        val keepPosition = ViewTreeObserver.OnPreDrawListener {
+            outgoing.translationY = (originalTop - outgoing.top).toFloat()
+            true
+        }
+        val transition = TransitionSet().addTransition(fade).addTransition(slide)
+        transition.addListener(object : TransitionListenerAdapter() {
+            override fun onTransitionStart(transition: Transition) {
+                keepPosition.onPreDraw()
+                outgoing.viewTreeObserver.addOnPreDrawListener(keepPosition)
+            }
+
+            override fun onTransitionEnd(transition: Transition) {
+                outgoing.viewTreeObserver.removeOnPreDrawListener(keepPosition)
+                outgoing.translationY = 0f
+                sections.translationX = 0f
+                divider.translationX = 0f
+                detail.translationX = 0f
+            }
+        })
+        TransitionManager.beginDelayedTransition(binding.root, transition)
     }
 
     private fun renderCurrentRoute(restoreScroll: Boolean, animateDirection: Int) {
-        val current = backStack.lastOrNull() ?: RouteEntry(SettingsRoute.Root)
+        val current = backStack.last()
+        val showLanding = current.route == SettingsRoute.Root
+        val changesPageLayout = showLanding != displayingLanding
+        val animateLayout = changesPageLayout && animateDirection != 0 &&
+            resources.configuration.screenWidthDp >= SETTINGS_TWO_PANE_MIN_WIDTH.value
+        if (changesPageLayout) {
+            TransitionManager.endTransitions(binding.root)
+            if (showLanding && binding.settingsSections.isVisible) saveSettingsSectionsScrollPosition()
+            if (!showLanding && animateDirection != 0) restoreSettingsSectionsScrollPosition()
+            if (animateLayout) animatePageLayout(showLanding)
+            binding.settingsLanding.isVisible = showLanding
+            binding.settingsPages.isVisible = !showLanding
+            displayingLanding = showLanding
+        }
+
         val title = settingsSecondaryTitle(current.route, current.selectedCoreName) ?: "Settings"
+        updatePaneLayout(current.route)
         binding.collapsingToolbar.title = title
+        binding.compactTitle.text = title
         updateToolbarAction(current.route)
 
         if (animateDirection != 0) {
             binding.appBarLayout.setExpanded(true, false)
         }
 
-        val rows = buildRowsFor(current)
-        val savedAnimator = if (animateDirection != 0) binding.settingsRecyclerView.itemAnimator else null
-        if (animateDirection != 0) {
-            binding.settingsRecyclerView.itemAnimator = null
-        }
-        adapter.submitList(rows) {
-            val rv = _binding?.settingsRecyclerView ?: return@submitList
-            val lm = rv.layoutManager as? LinearLayoutManager ?: return@submitList
-            if (restoreScroll) {
-                lm.scrollToPositionWithOffset(current.firstVisiblePosition, current.firstVisibleOffset)
-            } else if (animateDirection != 0) {
-                lm.scrollToPositionWithOffset(0, 0)
+        val list = if (showLanding) binding.settingsLandingList else binding.settingsRecyclerView
+        if (!showLanding) {
+            val rows = buildRowsFor(current)
+            if (animateDirection != 0) {
+                // Route content must be committed before the next layout.
+                list.itemAnimator = null
+                adapter.submitList(null)
+                list.doOnPreDraw { list.itemAnimator = routeItemAnimator }
             }
-            animateRouteTransition(animateDirection)
-            if (savedAnimator != null) {
-                rv.post { _binding?.settingsRecyclerView?.itemAnimator = savedAnimator }
-            }
+            adapter.submitList(rows)
         }
+        if (animateDirection != 0 || restoreScroll) restoreScrollPosition(list, current)
+        if (animateDirection != 0 && !animateLayout) {
+            animateRouteTransition(list, animateDirection)
+        } else if (changesPageLayout) {
+            list.animate().cancel()
+            list.translationX = 0f
+        }
+    }
+
+    private companion object {
+        const val STATE_ROUTES = "settings.routes"
     }
 
     private fun buildRowsFor(entry: RouteEntry): List<SettingsRowItem> = when (entry.route) {

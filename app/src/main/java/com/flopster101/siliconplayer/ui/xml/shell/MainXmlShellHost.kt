@@ -174,7 +174,6 @@ import com.flopster101.siliconplayer.buildUpdatedRecentPlayedTracks
 import com.flopster101.siliconplayer.RECENT_FOLDERS_LIMIT_DEFAULT
 import com.flopster101.siliconplayer.RecentPathEntry
 import com.flopster101.siliconplayer.StoredPlaylist
-import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.SettingsRoute
 import com.flopster101.siliconplayer.VisualizationFullscreenMode
 import com.flopster101.siliconplayer.VisualizationMode
@@ -267,7 +266,6 @@ import com.flopster101.siliconplayer.ui.xml.library.LibraryXmlFragment
 import com.flopster101.siliconplayer.ui.xml.player.PlayerViewController
 import com.flopster101.siliconplayer.ui.xml.settings.SettingsHostXmlFragment
 import com.flopster101.siliconplayer.ui.xml.settings.SoundFontDownloadXmlController
-import com.flopster101.siliconplayer.ui.xml.theme.SiliconXmlThemeManager
 import com.flopster101.siliconplayer.soundfont.SoundFontStore
 import com.flopster101.siliconplayer.writePinnedHomeEntries
 import com.flopster101.siliconplayer.readNetworkNodes
@@ -336,7 +334,6 @@ class MainXmlShellHost(
     private val prewarmRunnable = Runnable { prewarmNextFragmentWhenIdle() }
 
     private var currentBrowserDir: File = Environment.getExternalStorageDirectory()
-    // Mirrors Compose FileBrowserScreen.selectedLocation (storage root id) and currentDirectory == null.
     private var browserSelectedLocationRoot: String? = null
     private var isBrowserAtLocationsHome: Boolean = false
     private var currentBrowserSearch: String = ""
@@ -667,6 +664,9 @@ class MainXmlShellHost(
         activity.setContentView(binding.root)
         activeView = savedInstanceState?.getString(STATE_ACTIVE_VIEW)
             ?.let { runCatching { MainView.valueOf(it) }.getOrNull() }
+            ?: MainView.Home
+        previousNonSettingsView = savedInstanceState?.getString(STATE_SETTINGS_RETURN_VIEW)
+            ?.let { savedView -> MainView.entries.firstOrNull { it.name == savedView } }
             ?: MainView.Home
         isPlayerExpanded = savedInstanceState?.getBoolean(STATE_PLAYER_EXPANDED, false) ?: false
 
@@ -1252,6 +1252,7 @@ class MainXmlShellHost(
 
     fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_ACTIVE_VIEW, activeView.name)
+        outState.putString(STATE_SETTINGS_RETURN_VIEW, previousNonSettingsView.name)
         outState.putBoolean(STATE_PLAYER_EXPANDED, isPlayerExpanded)
     }
 
@@ -2043,17 +2044,6 @@ class MainXmlShellHost(
                     override fun onRefreshPlaylistMetadata(localOnly: Boolean) {
                         refreshAllPlaylistMetadata(localOnly)
                     }
-
-                    override fun onThemePreferencesChanged(
-                        mode: ThemeMode,
-                        useMonet: Boolean,
-                        amoledDark: Boolean
-                    ) {
-                        val hostActivity = this@MainXmlShellHost.activity
-                        SiliconXmlThemeManager.applyBeforeSuperOnCreate(hostActivity, mode, useMonet, amoledDark)
-                        SiliconXmlThemeManager.persistResolvedPaletteForExport(hostActivity)
-                        hostActivity.recreate()
-                    }
                 }
             }
         }
@@ -2764,7 +2754,6 @@ class MainXmlShellHost(
         loadDirectoryIntoBrowser(dir, restoreScroll = restoreScroll, transition = transition)
     }
 
-    /** Mirrors FileBrowserScreen.openBrowserHome(). */
     private fun openXmlBrowserLocationsHome() {
         browserSelectedLocationRoot = null
         isBrowserAtLocationsHome = true
@@ -2775,7 +2764,6 @@ class MainXmlShellHost(
         }
     }
 
-    /** Compose's Home Files click: browserOpenRequest() + remembered last location fallback. */
     private fun openBrowserFromFilesQuickAction() {
         remoteBrowserController.clearMode()
         browserReturnView = MainView.Home
@@ -5537,6 +5525,7 @@ class MainXmlShellHost(
         private val channelScopeExecutor = Executors.newSingleThreadExecutor()
         private var appliedChannelScopeCore: String? = null
         private const val STATE_ACTIVE_VIEW = "xml_shell_active_view"
+        private const val STATE_SETTINGS_RETURN_VIEW = "xml_shell_settings_return_view"
         private const val STATE_PLAYER_EXPANDED = "xml_shell_player_expanded"
         private const val TAG_LIBRARY = "xml_shell_library"
         private const val REQUEST_STORAGE_PERMISSION = 9001

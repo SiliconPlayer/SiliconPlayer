@@ -43,7 +43,7 @@ import com.flopster101.siliconplayer.platform.LocalWindowSizeInfo
 import androidx.compose.ui.unit.dp
 
 private const val SETTINGS_PAGE_NAV_DURATION_MS = 300
-private val SETTINGS_PAGE_MAX_WIDTH = 640.dp
+internal val SETTINGS_PAGE_MAX_WIDTH = 640.dp
 internal val SETTINGS_TWO_PANE_LIST_WIDTH = 360.dp
 internal val SETTINGS_TWO_PANE_MIN_WIDTH = 900.dp
 
