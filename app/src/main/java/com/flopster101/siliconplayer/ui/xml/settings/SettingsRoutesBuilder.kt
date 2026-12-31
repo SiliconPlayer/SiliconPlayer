@@ -18,6 +18,8 @@ import com.flopster101.siliconplayer.FilenameDisplayMode
 import com.flopster101.siliconplayer.LookaheadClipperMode
 import com.flopster101.siliconplayer.MultiChannelOutputMode
 import com.flopster101.siliconplayer.PlaylistCoverGenerationMode
+import com.flopster101.siliconplayer.PlaylistMetadataRefresher
+import com.flopster101.siliconplayer.PlaylistMetadataRefreshStatus
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.SettingsRoute
 import com.flopster101.siliconplayer.ThemeMode
@@ -41,7 +43,9 @@ internal object SettingsRoutesBuilder {
         fun onClearSavedNetworkSources()
         fun onClearThumbnailCache()
         fun onExportSettings()
-        fun onImportSettings()
+        fun onExportPlaylists()
+        fun onImportPlaylists()
+        fun onRefreshPlaylistMetadata()
         fun onResetSettings()
         fun onTriggerLibraryScan()
         fun onOpenDirectoryPicker(title: String, onPicked: (String) -> Unit)
@@ -428,6 +432,7 @@ internal object SettingsRoutesBuilder {
         fun onSetSourceEnabled(sourceId: String, enabled: Boolean)
         fun onSetDeduplicateSources(enabled: Boolean)
         fun onAddScanRoot(path: String)
+        fun onToggleScanRoot(path: String)
         fun onRemoveScanRoot(path: String)
         fun onSetAutoScanEnabled(enabled: Boolean)
         fun onEditScannerExtensions()
@@ -534,6 +539,30 @@ internal object SettingsRoutesBuilder {
             enabled = !state.isScanning,
             onClick = { callbacks.onTriggerLibraryScan() }
         )
+        val metadata = PlaylistMetadataRefresher.state.value
+        val (metadataTitle, metadataDescription) = when (metadata.status) {
+            PlaylistMetadataRefreshStatus.Idle ->
+                "Refresh all metadata" to "Probe and refresh tags and durations for all playlist tracks. Playback stops during the refresh."
+            PlaylistMetadataRefreshStatus.Running ->
+                "Refreshing metadata…" to "Refreshing track ${metadata.current} of ${metadata.total}…"
+            PlaylistMetadataRefreshStatus.Success ->
+                "All metadata refreshed" to "Successfully refreshed ${metadata.succeededCount} tracks. Tap to clear."
+            PlaylistMetadataRefreshStatus.PartialSuccess ->
+                "Metadata partially refreshed" to "${metadata.succeededCount} refreshed, ${metadata.failedCount} failed. Tap to clear."
+            PlaylistMetadataRefreshStatus.Failed ->
+                "Metadata refresh failed" to "Failed to refresh ${metadata.failedCount} tracks. Tap to clear."
+        }
+        rows += SettingsRowItem.Navigation(
+            id = "lib_refresh_metadata",
+            title = metadataTitle,
+            description = metadataDescription,
+            showChevron = false,
+            enabled = metadata.status != PlaylistMetadataRefreshStatus.Running,
+            onClick = {
+                if (metadata.status == PlaylistMetadataRefreshStatus.Idle) callbacks.onRefreshPlaylistMetadata()
+                else PlaylistMetadataRefresher.resetState()
+            }
+        )
 
         rows += SettingsRowItem.SectionHeader("sec_lib_advanced", "Advanced")
         rows += SettingsRowItem.Navigation(
@@ -541,14 +570,14 @@ internal object SettingsRoutesBuilder {
             title = "Export playlists",
             description = "Back up all playlists, including their order and metadata.",
             showChevron = false,
-            onClick = { callbacks.onExportSettings() }
+            onClick = { callbacks.onExportPlaylists() }
         )
         rows += SettingsRowItem.Navigation(
             id = "lib_import_playlists",
             title = "Import playlists",
             description = "Restore playlists from a Silicon Player backup package.",
             showChevron = false,
-            onClick = { callbacks.onImportSettings() }
+            onClick = { callbacks.onImportPlaylists() }
         )
 
         return rows
@@ -561,15 +590,17 @@ internal object SettingsRoutesBuilder {
     ): List<SettingsRowItem> {
         val rows = mutableListOf<SettingsRowItem>()
         rows += SettingsRowItem.SectionHeader("sec_scan_folders", "Folders", isFirst = true)
-        state.scanRoots.forEachIndexed { idx, root ->
-            val label = root.path.substringAfterLast('/').ifBlank { root.path }
+        state.scanRoots.forEach { root ->
             rows += SettingsRowItem.Navigation(
-                id = "scan_root_$idx",
-                title = label,
-                description = root.path,
-                valueText = "Remove",
+                id = "scan_root:${root.path}",
+                title = root.path,
+                description = if (root.enabled) "Included in scans" else "Excluded from scans",
+                iconRes = R.drawable.ic_library_music,
                 showChevron = false,
-                onClick = { libraryCallbacks.onRemoveScanRoot(root.path) }
+                action = SettingsRowItem.TrailingAction(R.drawable.ic_delete, "Remove folder") {
+                    libraryCallbacks.onRemoveScanRoot(root.path)
+                },
+                onClick = { libraryCallbacks.onToggleScanRoot(root.path) }
             )
         }
         rows += SettingsRowItem.Navigation(

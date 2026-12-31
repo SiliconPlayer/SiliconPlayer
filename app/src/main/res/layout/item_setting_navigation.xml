@@ -82,6 +82,16 @@
             android:textColor="?attr/colorOnSurface"
             android:visibility="gone" />
 
+        <ImageButton
+            android:id="@+id/trailingAction"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="4dp"
+            android:padding="12dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:visibility="gone"
+            app:tint="?attr/colorOnSurfaceVariant" />
+
         <ImageView
             android:id="@+id/chevronView"
             android:layout_width="24dp"

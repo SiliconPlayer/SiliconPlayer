@@ -57,30 +57,33 @@ internal fun rememberAndroidPortingFileIo(): PortingFileIo {
                 return PortingFileSource(name, bytes)
             }
 
-            override suspend fun shareExport(portingData: PortingShareRequest) {
-                val contentUri = withContext(Dispatchers.IO) {
-                    val shareDir = File(context.cacheDir, "shared_settings").apply { mkdirs() }
-                    val shareFile = File(shareDir, portingData.fileName)
-                    shareFile.writeBytes(portingData.bytes)
-                    FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        shareFile
-                    )
-                }
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = PORTING_MIME_TYPE
-                        putExtra(Intent.EXTRA_STREAM, contentUri)
-                        putExtra(Intent.EXTRA_SUBJECT, portingData.fileName)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(Intent.createChooser(intent, "Share settings"))
-                }
-            }
+            override suspend fun shareExport(portingData: PortingShareRequest) =
+                shareAndroidSettingsExport(context, portingData)
 
             override fun toast(message: String) = toast(context, message)
         }
+    }
+}
+
+internal suspend fun shareAndroidSettingsExport(context: Context, portingData: PortingShareRequest) {
+    val contentUri = withContext(Dispatchers.IO) {
+        val shareDir = File(context.cacheDir, "shared_settings").apply { mkdirs() }
+        val shareFile = File(shareDir, portingData.fileName)
+        shareFile.writeBytes(portingData.bytes)
+        FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            shareFile
+        )
+    }
+    withContext(kotlinx.coroutines.Dispatchers.Main) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = PORTING_MIME_TYPE
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            putExtra(Intent.EXTRA_SUBJECT, portingData.fileName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share settings"))
     }
 }
 

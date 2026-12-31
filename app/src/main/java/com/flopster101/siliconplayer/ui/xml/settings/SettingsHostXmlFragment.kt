@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -50,6 +51,7 @@ import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.buildCoreCapabilitySections
 import com.flopster101.siliconplayer.databinding.FragmentSettingsListBinding
 import com.flopster101.siliconplayer.isDecoderSupportedOnPlatform
+import com.flopster101.siliconplayer.library.LibraryContract
 import com.flopster101.siliconplayer.library.LibraryRepository
 import com.flopster101.siliconplayer.library.LibraryScanRoot
 import com.flopster101.siliconplayer.library.SCANNER_CONVENTIONAL_EXTENSIONS
@@ -63,6 +65,7 @@ import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.flopster101.siliconplayer.PlaylistMetadataRefresher
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import java.io.File
@@ -80,11 +83,10 @@ class SettingsHostXmlFragment : Fragment() {
         fun onExitSettings() {}
         fun onOpenAudioEffects() {}
         fun onThemePreferencesChanged(mode: ThemeMode, useMonet: Boolean, amoledDark: Boolean) {}
-        fun onClearCacheRequested(streamingOnly: Boolean) {}
-        fun onExportSettingsRequested() {}
-        fun onImportSettingsRequested() {}
-        fun onResetSettingsRequested() {}
-        fun onImportProjectMPack() {}
+        fun onClearCacheRequested(streamingOnly: Boolean)
+        fun onClearArchiveCacheRequested()
+        fun onPlaylistPackageImported()
+        fun onRefreshPlaylistMetadata(localOnly: Boolean)
     }
 
     private data class RouteEntry(
@@ -109,6 +111,12 @@ class SettingsHostXmlFragment : Fragment() {
     private val expandedAboutGroups = mutableSetOf<String>()
     private var libraryState = SettingsRoutesBuilder.LibraryState()
     var hostBridge: HostBridge? = null
+    private val fileActions = SettingsFilesXmlActions(
+        fragment = this,
+        onSettingsChanged = { activity?.recreate() },
+        onPlaylistImported = { hostBridge?.onPlaylistPackageImported() },
+        onPresetPacksChanged = { if (_binding != null) renderCurrentRoute(false, 0) }
+    )
 
     private val recordAudioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -163,20 +171,31 @@ class SettingsHostXmlFragment : Fragment() {
             viewLifecycleOwner.lifecycleScope.launch {
                 withContext(Dispatchers.IO) {
                     LibraryRepository.setScanRoots(ctx, updated)
+                    if (!LibraryRepository.sourceEnabled(ctx, LibraryContract.SOURCE_SCANNER)) {
+                        LibraryRepository.setSourceEnabled(ctx, LibraryContract.SOURCE_SCANNER, true)
+                    }
                 }
                 refreshLibraryState()
             }
         }
 
+        override fun onToggleScanRoot(path: String) {
+            val updated = libraryState.scanRoots.map { root ->
+                if (root.path == path) root.copy(enabled = !root.enabled) else root
+            }
+            updateScanRoots(updated)
+        }
+
         override fun onRemoveScanRoot(path: String) {
+            updateScanRoots(libraryState.scanRoots.filterNot { it.path == path })
+        }
+
+        private fun updateScanRoots(updated: List<LibraryScanRoot>) {
             val ctx = context ?: return
-            val updated = libraryState.scanRoots.filterNot { it.path == path }
             libraryState = libraryState.copy(scanRoots = updated)
             renderCurrentRoute(restoreScroll = false, animateDirection = 0)
             viewLifecycleOwner.lifecycleScope.launch {
-                withContext(Dispatchers.IO) {
-                    LibraryRepository.setScanRoots(ctx, updated)
-                }
+                LibraryRepository.setScanRoots(ctx, updated)
                 refreshLibraryState()
             }
         }
@@ -364,7 +383,6 @@ class SettingsHostXmlFragment : Fragment() {
                 )
                 .setPositiveButton("Clear cache") { _, _ ->
                     hostBridge?.onClearCacheRequested(streamingOnly)
-                    onShowMessage(if (streamingOnly) "Streaming cache cleared" else "Cache cleared")
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -375,8 +393,7 @@ class SettingsHostXmlFragment : Fragment() {
                 .setTitle("Clear archive cache now?")
                 .setMessage("This removes extracted archive mounts in app cache.")
                 .setPositiveButton("Clear archive cache") { _, _ ->
-                    hostBridge?.onClearCacheRequested(false)
-                    onShowMessage("Archive cache cleared")
+                    hostBridge?.onClearArchiveCacheRequested()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -425,12 +442,26 @@ class SettingsHostXmlFragment : Fragment() {
             )
         }
 
-        override fun onExportSettings() {
-            hostBridge?.onExportSettingsRequested()
-        }
+        override fun onExportSettings() = fileActions.showSettingsTransfer()
 
-        override fun onImportSettings() {
-            hostBridge?.onImportSettingsRequested()
+        override fun onExportPlaylists() = fileActions.exportPlaylists()
+
+        override fun onImportPlaylists() = fileActions.importPlaylists()
+
+        override fun onRefreshPlaylistMetadata() {
+            var localOnly = false
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Refresh all metadata?")
+                .setSingleChoiceItems(
+                    arrayOf(
+                        "All tracks\nRefreshes local tracks first, then remote streams",
+                        "Local-only tracks\nSkips network and remote stream tracks"
+                    ),
+                    0
+                ) { _, index -> localOnly = index == 1 }
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Refresh") { _, _ -> hostBridge?.onRefreshPlaylistMetadata(localOnly) }
+                .show()
         }
 
         override fun onResetSettings() {
@@ -438,7 +469,7 @@ class SettingsHostXmlFragment : Fragment() {
                 .setTitle("Clear all app settings?")
                 .setMessage("Reset app settings to their out-of-box defaults. Core settings are kept.")
                 .setPositiveButton("Reset") { _, _ ->
-                    hostBridge?.onResetSettingsRequested()
+                    fileActions.resetSettings()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -449,7 +480,7 @@ class SettingsHostXmlFragment : Fragment() {
         }
 
         override fun onOpenDirectoryPicker(title: String, onPicked: (String) -> Unit) {
-            val start = requireContext().getExternalFilesDir(null) ?: requireContext().filesDir
+            val start = Environment.getExternalStorageDirectory()
             DirectoryTreeXmlSheet.show(requireContext(), File(start.absolutePath), title) { dir ->
                 onPicked(dir.absolutePath)
             }
@@ -544,6 +575,7 @@ class SettingsHostXmlFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        fileActions.restoreState(savedInstanceState)
         SiliconTypeface.applyToolbarWeights(binding.collapsingToolbar)
         loadOrderedPluginNames()
 
@@ -594,6 +626,13 @@ class SettingsHostXmlFragment : Fragment() {
         applyBottomPadding()
         renderCurrentRoute(restoreScroll = false, animateDirection = 0)
         viewLifecycleOwner.lifecycleScope.launch {
+            PlaylistMetadataRefresher.state.collect {
+                if (backStack.last().route == SettingsRoute.Library) {
+                    renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
             LibraryRepository.scanState
                 .map { it.isScanning to it.lastSyncedAtMs }
                 .distinctUntilChanged()
@@ -605,6 +644,11 @@ class SettingsHostXmlFragment : Fragment() {
                     if (!isScanning) refreshLibraryState()
                 }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        fileActions.saveState(outState)
     }
 
     override fun onDestroyView() {
@@ -1136,8 +1180,9 @@ class SettingsHostXmlFragment : Fragment() {
             onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
         )
         SettingsRoute.VisualizationAdvancedProjectMPacks -> VisualizationSettingsXmlBuilder.buildProjectMPacks(
+            context = requireContext(),
             prefs = prefs,
-            onImportPack = { hostBridge?.onImportProjectMPack() },
+            onImportPack = fileActions::showPresetPackImport,
             onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
         )
         SettingsRoute.VisualizationTrackTicker -> VisualizationSettingsXmlBuilder.buildTrackTicker(prefs) {

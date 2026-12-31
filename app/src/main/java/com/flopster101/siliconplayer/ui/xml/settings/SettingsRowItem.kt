@@ -27,8 +27,15 @@ sealed interface SettingsRowItem {
         val showChevron: Boolean = true,
         val isDestructive: Boolean = false,
         val enabled: Boolean = true,
+        val action: TrailingAction? = null,
         val onClick: () -> Unit
     ) : SettingsRowItem
+
+    data class TrailingAction(
+        @DrawableRes val iconRes: Int,
+        val description: String,
+        val onClick: () -> Unit
+    )
 
     data class Switch(
         override val id: String,

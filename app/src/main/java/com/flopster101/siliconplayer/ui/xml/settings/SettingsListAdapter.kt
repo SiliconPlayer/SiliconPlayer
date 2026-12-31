@@ -175,6 +175,12 @@ internal class SettingsListAdapter(
             binding.valueText.text = item.valueText
             binding.valueText.isVisible = !item.valueText.isNullOrBlank()
             binding.chevronView.isVisible = item.showChevron && item.valueText.isNullOrBlank()
+            val action = item.action
+            binding.trailingAction.isVisible = action != null
+            binding.trailingAction.isEnabled = item.enabled
+            binding.trailingAction.setImageResource(action?.iconRes ?: 0)
+            binding.trailingAction.contentDescription = action?.description
+            binding.trailingAction.setOnClickListener(if (action != null) View.OnClickListener { action.onClick() } else null)
 
             if (item.iconRes != null) {
                 binding.iconView.setImageResource(item.iconRes)

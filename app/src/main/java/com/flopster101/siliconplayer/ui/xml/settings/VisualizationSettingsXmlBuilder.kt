@@ -1,5 +1,9 @@
 package com.flopster101.siliconplayer.ui.xml.settings
 
+import android.content.Context
+import com.flopster101.siliconplayer.ui.visualization.gl.ProjectMPresetSets
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.VisualizationFullscreenMode
 import com.flopster101.siliconplayer.platform.CorePreferences
@@ -327,28 +331,50 @@ internal object VisualizationSettingsXmlBuilder {
     )
 
     fun buildProjectMPacks(
+        context: Context,
         prefs: CorePreferences,
         onImportPack: () -> Unit,
         onChanged: () -> Unit
-    ): List<SettingsRowItem> = listOf(
-        SettingsRowItem.SectionHeader("sec_projectm_packs", "MilkDrop Preset Sets", isFirst = true),
-        SettingsRowItem.Switch(
-            id = "pack_builtin",
-            title = "Built-in starter presets",
-            description = "Curated mobile-friendly MilkDrop presets",
-            checked = prefs.getBoolean("vis_projectm_pack_builtin", true),
-            onCheckedChange = { c ->
-                prefs.edit().putBoolean("vis_projectm_pack_builtin", c).apply()
-                onChanged()
+    ): List<SettingsRowItem> = buildList {
+        val enabled = ProjectMPresetSets.enabledSetIds(prefs)
+        val userSetIds = ProjectMPresetSets.userSets(prefs).map { it.id }.toSet()
+        add(SettingsRowItem.SectionHeader("sec_projectm_packs", "MilkDrop Preset Sets", isFirst = true))
+        ProjectMPresetSets.allSets(context, prefs).forEach { set ->
+            add(SettingsRowItem.Switch(
+                id = "pack:${set.id}",
+                title = set.label,
+                description = set.dir,
+                checked = set.id in enabled,
+                enabled = set.id !in enabled || enabled.size > 1,
+                onCheckedChange = { checked ->
+                    if (ProjectMPresetSets.setEnabled(prefs, set.id, checked)) onChanged()
+                }
+            ))
+            if (set.id in userSetIds) {
+                add(SettingsRowItem.Navigation(
+                    id = "pack_remove:${set.id}",
+                    title = "Remove preset folder",
+                    showChevron = false,
+                    onClick = {
+                        MaterialAlertDialogBuilder(context)
+                            .setTitle("Remove preset folder?")
+                            .setMessage("The folder will stay on storage and its presets will no longer be sampled.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Remove") { _, _ ->
+                                ProjectMPresetSets.removeUserSet(prefs, set.id)
+                                onChanged()
+                            }.show()
+                    }
+                ))
             }
-        ),
-        SettingsRowItem.Navigation(
+        }
+        add(SettingsRowItem.Navigation(
             id = "pack_import",
             title = "Import preset pack folder or ZIP",
             description = "Add custom .milk preset collections",
             onClick = onImportPack
-        )
-    )
+        ))
+    }
 
     fun buildTrackTicker(prefs: CorePreferences, onChanged: () -> Unit): List<SettingsRowItem> = listOf(
         SettingsRowItem.SectionHeader("sec_ticker", "Fullscreen Track Ticker", isFirst = true),

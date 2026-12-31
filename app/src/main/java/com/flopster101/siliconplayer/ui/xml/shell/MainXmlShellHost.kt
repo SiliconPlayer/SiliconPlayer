@@ -33,11 +33,16 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import com.flopster101.siliconplayer.samePath
 import com.flopster101.siliconplayer.CorePlaybackSession
+import com.flopster101.siliconplayer.PlaylistMetadataRefresher
 import com.flopster101.siliconplayer.RepeatMode
 import com.flopster101.siliconplayer.cycleRepeatModeValue
 import com.flopster101.siliconplayer.effectiveTitle
 import com.flopster101.siliconplayer.resolvePlaylistEntryLocalFile
+import com.flopster101.siliconplayer.PROGRESSIVE_REMOTE_SOURCE_CACHE_DIR
 import com.flopster101.siliconplayer.REMOTE_SOURCE_CACHE_DIR
+import com.flopster101.siliconplayer.clearArchiveCacheNowAction
+import com.flopster101.siliconplayer.clearUrlCacheNowAction
+import com.flopster101.siliconplayer.pluginNameForCoreName
 import com.flopster101.siliconplayer.data.findExistingCachedFileForSource
 import com.flopster101.siliconplayer.AppDefaults
 import com.flopster101.siliconplayer.BrowserNameSortMode
@@ -58,6 +63,9 @@ import com.flopster101.siliconplayer.platform.AudioOutputRouteInfo
 import com.flopster101.siliconplayer.platform.AudioOutputRouteType
 import com.flopster101.siliconplayer.platform.resolveCurrentAudioOutputRoute
 import com.flopster101.siliconplayer.platform.AndroidAudioRouteManager
+import com.flopster101.siliconplayer.platform.AndroidPlaylistRefreshNotifier
+import com.flopster101.siliconplayer.platform.DefaultTrackProbeSupport
+import com.flopster101.siliconplayer.platform.androidArtworkCacheSupport
 import com.flopster101.siliconplayer.formatDisplayArtist
 import com.flopster101.siliconplayer.sanitizeRemoteCachedMetadataTitle
 import com.flopster101.siliconplayer.stripRemoteCacheHashPrefix
@@ -1542,6 +1550,33 @@ class MainXmlShellHost(
 
                     override fun onOpenAudioEffects() {
                         showAudioEffectsDialog()
+                    }
+
+                    override fun onClearCacheRequested(streamingOnly: Boolean) {
+                        if (remoteOpenJob?.isActive == true) {
+                            Toast.makeText(activity, "Try again after the track opens", Toast.LENGTH_SHORT).show()
+                            return
+                        }
+                        val directory = if (streamingOnly) PROGRESSIVE_REMOTE_SOURCE_CACHE_DIR
+                            else REMOTE_SOURCE_CACHE_DIR
+                        clearUrlCacheNowAction(
+                            activity, activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE),
+                            activity.lifecycleScope, File(activity.cacheDir, directory),
+                            activeTrackPath?.let(::File), ::refreshHomeFragment
+                        )
+                    }
+
+                    override fun onClearArchiveCacheRequested() {
+                        clearArchiveCacheNowAction(activity, activity.lifecycleScope, activity.cacheDir)
+                    }
+
+                    override fun onPlaylistPackageImported() {
+                        refreshLibraryFragment()
+                        refreshHomeFragment()
+                    }
+
+                    override fun onRefreshPlaylistMetadata(localOnly: Boolean) {
+                        refreshAllPlaylistMetadata(localOnly)
                     }
 
                     override fun onThemePreferencesChanged(
@@ -3971,6 +4006,38 @@ class MainXmlShellHost(
         pushPlaybackUiState(false)
     }
 
+    private var playlistMetadataRefreshJob: Job? = null
+
+    private fun refreshAllPlaylistMetadata(localOnly: Boolean) {
+        if (playlistMetadataRefreshJob?.isActive == true) return
+        playlistMetadataRefreshJob = activity.lifecycleScope.launch {
+            stopAndClearPlayback()
+            val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            val notifier = AndroidPlaylistRefreshNotifier(activity.applicationContext)
+            try {
+                PlaylistMetadataRefresher.refreshAllPlaylists(
+                    cacheDir = activity.cacheDir,
+                    artworkCache = androidArtworkCacheSupport(activity),
+                    trackProbe = DefaultTrackProbeSupport,
+                    notifier = notifier,
+                    localOnly = localOnly,
+                    onStopPlayback = {},
+                    playlistLibraryStateProvider = { readPlaylistLibraryState(prefs) },
+                    onPlaylistLibraryStateChanged = { writePlaylistLibraryState(prefs, it) }
+                )
+            } catch (error: Exception) {
+                val progress = PlaylistMetadataRefresher.state.value
+                notifier.update(progress.total, progress.total, null)
+                PlaylistMetadataRefresher.resetState()
+                if (error is CancellationException) throw error
+                Toast.makeText(activity, "Metadata refresh failed", Toast.LENGTH_SHORT).show()
+            } finally {
+                refreshLibraryFragment()
+                refreshHomeFragment()
+            }
+        }
+    }
+
     private fun showSubtuneSelectorDialog() {
         if (activeTrackSubtuneCount <= 1) return
         val entries = runCatching { readSubtuneEntries(activeTrackSubtuneCount) }.getOrDefault(emptyList())
@@ -4391,24 +4458,24 @@ class MainXmlShellHost(
         selectDestination(previousNonSettingsView.takeUnless { it == MainView.Settings } ?: MainView.Home)
     }
 
-    private fun openSettingsRoute(route: SettingsRoute) {
+    private fun openSettingsRoute(route: SettingsRoute, coreName: String? = null) {
         setPlayerExpanded(false)
         val fm = activity.supportFragmentManager
         val existing = fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment
         if (existing != null) {
             selectDestination(MainView.Settings)
-            existing.navigateTo(route, resetHistory = true)
+            existing.navigateTo(route, coreName, resetHistory = true)
             return
         }
         selectDestination(MainView.Settings)
         mainHandler.post {
             val settings = fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment
             if (settings != null) {
-                settings.navigateTo(route, resetHistory = true)
+                settings.navigateTo(route, coreName, resetHistory = true)
             } else {
                 mainHandler.postDelayed({
                     (fm.findFragmentByTag(tagFor(MainView.Settings)) as? SettingsHostXmlFragment)
-                        ?.navigateTo(route, resetHistory = true)
+                        ?.navigateTo(route, coreName, resetHistory = true)
                 }, 80L)
             }
         }
@@ -4509,8 +4576,10 @@ class MainXmlShellHost(
             )
         }
 
-        override fun onDecoderSettings() =
-            openSettingsRoute(SettingsRoute.Root)
+        override fun onDecoderSettings() {
+            val coreName = pluginNameForCoreName(activeTrackDecoder) ?: return
+            openSettingsRoute(SettingsRoute.PluginDetail, coreName)
+        }
 
         override fun onExportAudio() {
             val path = activeTrackPath

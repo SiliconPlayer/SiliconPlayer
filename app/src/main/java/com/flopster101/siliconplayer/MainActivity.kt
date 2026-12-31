@@ -375,6 +375,9 @@ class MainActivity : AppCompatActivity() {
         }
         NetworkCredentialStore.configDirProvider = { applicationContext.filesDir }
         DomainStoreDirs.configDir = applicationContext.filesDir
+        com.flopster101.siliconplayer.settings.porting.PortingVersionProvider.appVersion = BuildConfig.VERSION_NAME
+        com.flopster101.siliconplayer.settings.porting.PortingPlatformInfo.runningPlatform =
+            com.flopster101.siliconplayer.settings.porting.PortingPlatformFamily.Android
         pushStoredCoreOptionsToNative(
             com.flopster101.siliconplayer.platform.AndroidPreferencesProvider(applicationContext)
                 .getPreferences(AppPreferenceKeys.PREFS_NAME)
