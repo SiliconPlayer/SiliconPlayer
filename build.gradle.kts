@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.androidApplication) apply false
     alias(libs.plugins.androidLibrary) apply false
     alias(libs.plugins.jetbrainsKotlinAndroid) apply false
+    // Kept temporarily for incremental ComposeView coexistence during XML migration.
     alias(libs.plugins.kotlinCompose) apply false
     alias(libs.plugins.baselineprofile) apply false
-    alias(libs.plugins.composeMultiplatform) apply false
 }

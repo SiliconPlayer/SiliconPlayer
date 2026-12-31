@@ -190,6 +190,8 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") 
         disable += "NewApi"
     }
     buildFeatures {
+        viewBinding = true
+        // Kept temporarily for incremental ComposeView coexistence.
         compose = true
         buildConfig = true
     }
@@ -235,6 +237,18 @@ tasks.named("preBuild").configure {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.activity.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.fragment.ktx)
+    implementation(libs.androidx.recyclerview)
+    implementation(libs.androidx.constraintlayout)
+    implementation(libs.androidx.coordinatorlayout)
+    implementation(libs.androidx.viewpager2)
+    implementation(libs.androidx.swiperefreshlayout)
+    implementation(libs.androidx.dynamicanimation)
+    implementation(libs.androidx.transition)
+    implementation(libs.google.material)
+    // Compose kept temporarily for unmigrated screens hosted via ComposeView.
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
