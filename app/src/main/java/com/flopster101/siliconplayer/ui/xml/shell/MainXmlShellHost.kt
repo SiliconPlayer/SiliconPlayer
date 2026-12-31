@@ -184,6 +184,7 @@ import com.flopster101.siliconplayer.selectableVisualizationModes
 import com.flopster101.siliconplayer.ui.screens.FullscreenTickerPrefs
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import com.flopster101.siliconplayer.ui.xml.common.PlayerAnimations
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScale
 import com.flopster101.siliconplayer.ui.xml.visualization.FullscreenVisualizationXmlController
 import com.flopster101.siliconplayer.ui.xml.visualization.VisualizerXmlRenderer
 import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
@@ -1407,30 +1408,34 @@ class MainXmlShellHost(
         val content = binding.mainContentContainer
         updateKeepScreenOnFlag()
         container.animate().cancel()
-        if (!animated) {
+        if (!animated || XmlAnimationScale.get(activity) == 0f) {
             container.isVisible = expanded
             container.translationY = 0f
             updateMainContentVisibility()
             setMiniOverlayVisible(!expanded && isPlayerSurfaceVisible, animated = false)
+            if (!expanded && (pendingHomeRefresh || pendingLibraryRefresh)) {
+                schedulePlaybackListRefresh(320L)
+            }
             return
         }
+
+        val slideDistance = binding.mainShellRoot.height.takeIf { it > 0 }?.toFloat()
+            ?: activity.resources.displayMetrics.heightPixels.toFloat()
+        content.visibility = android.view.View.VISIBLE
         if (expanded) {
-            content.visibility = android.view.View.VISIBLE
+            if (!container.isVisible) container.translationY = slideDistance
             container.isVisible = true
-            container.translationY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
             container.animate()
                 .translationY(0f)
-                .setDuration(240L)
+                .setDuration(PLAYER_EXPAND_DURATION_MS)
                 .setInterpolator(FastOutSlowInInterpolator())
                 .withEndAction { updateMainContentVisibility() }
                 .start()
             setMiniOverlayVisible(false, animated = false)
         } else {
-            val targetY = container.height.takeIf { it > 0 }?.toFloat() ?: 900f
-            content.visibility = android.view.View.VISIBLE
             container.animate()
-                .translationY(targetY)
-                .setDuration(200L)
+                .translationY(slideDistance)
+                .setDuration(PLAYER_COLLAPSE_DURATION_MS)
                 .setInterpolator(FastOutSlowInInterpolator())
                 .withEndAction {
                     if (!isPlayerExpanded) {
@@ -5521,6 +5526,8 @@ class MainXmlShellHost(
     }
 
     companion object {
+        private const val PLAYER_EXPAND_DURATION_MS = 360L
+        private const val PLAYER_COLLAPSE_DURATION_MS = 320L
         private const val CHANNEL_SCOPE_ACTIVE_OPTION = "visualization.channel_scope_active"
         private val channelScopeExecutor = Executors.newSingleThreadExecutor()
         private var appliedChannelScopeCore: String? = null
