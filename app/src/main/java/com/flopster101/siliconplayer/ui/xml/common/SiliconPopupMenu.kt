@@ -256,22 +256,20 @@ object SiliconPopupMenu {
         val desiredWidth = card.measuredWidth.coerceIn(dp(minWidthDp, density), maxWidthPx)
         val desiredHeight = card.measuredHeight
 
-        val spaceBelow = visibleFrame.bottom - (anchorLoc[1] + anchor.height) - marginPx
-        val spaceAbove = anchorLoc[1] - visibleFrame.top - marginPx
-        val flipUp = desiredHeight > spaceBelow && spaceAbove > spaceBelow
-        val availableHeight = (if (flipUp) spaceAbove else spaceBelow).coerceAtLeast(dp(120, density))
-        val popupHeight = desiredHeight.coerceAtMost(availableHeight)
+        val verticalPlacement = popupVerticalPlacement(
+            top = visibleFrame.top + marginPx,
+            bottom = visibleFrame.bottom - marginPx,
+            anchorTop = anchorLoc[1],
+            anchorBottom = anchorLoc[1] + anchor.height,
+            desiredHeight = desiredHeight,
+            gap = dp(2, density)
+        )
+        val popupHeight = verticalPlacement.height
+        val y = verticalPlacement.y
 
         val maxX = (visibleFrame.right - desiredWidth - marginPx).coerceAtLeast(visibleFrame.left + marginPx)
         val desiredX = if (materialDropdownStyle) anchorLoc[0] + anchor.width - desiredWidth else anchorLoc[0]
         val x = desiredX.coerceIn(visibleFrame.left + marginPx, maxX)
-        val y = if (flipUp) {
-            (anchorLoc[1] - popupHeight - dp(2, density)).coerceAtLeast(visibleFrame.top + marginPx)
-        } else {
-            (anchorLoc[1] + anchor.height + dp(2, density))
-                .coerceAtMost((visibleFrame.bottom - popupHeight - marginPx).coerceAtLeast(visibleFrame.top + marginPx))
-        }
-
         column.layoutParams = column.layoutParams.apply { width = ViewGroup.LayoutParams.MATCH_PARENT }
         actionRows.forEach { row ->
             row.layoutParams = row.layoutParams.apply { width = ViewGroup.LayoutParams.MATCH_PARENT }
@@ -283,8 +281,8 @@ object SiliconPopupMenu {
         anchor.rootView.getLocationOnScreen(rootLoc)
         val anchorCenterX = anchorLoc[0] + anchor.width / 2f
         card.pivotX = (anchorCenterX - x).coerceIn(0f, desiredWidth.toFloat())
-        card.pivotY = if (flipUp) popupHeight.toFloat() else 0f
-        val startOffset = dp(8, density).toFloat() * (if (flipUp) 1f else -1f)
+        card.pivotY = (anchorLoc[1] + anchor.height / 2f - y).coerceIn(0f, popupHeight.toFloat())
+        val startOffset = dp(8, density).toFloat() * (if (verticalPlacement.opensAbove) 1f else -1f)
         card.alpha = 0f
         card.scaleX = 0.82f
         card.scaleY = 0.82f
@@ -319,4 +317,25 @@ object SiliconPopupMenu {
     }.getOrNull()
 
     private fun dp(value: Int, density: Float): Int = (value * density).toInt()
+}
+
+internal data class PopupVerticalPlacement(val y: Int, val height: Int, val opensAbove: Boolean)
+
+internal fun popupVerticalPlacement(
+    top: Int,
+    bottom: Int,
+    anchorTop: Int,
+    anchorBottom: Int,
+    desiredHeight: Int,
+    gap: Int
+): PopupVerticalPlacement {
+    val height = desiredHeight.coerceAtMost((bottom - top).coerceAtLeast(0))
+    val below = anchorBottom + gap
+    val above = anchorTop - gap
+    val spaceBelow = bottom - below
+    val spaceAbove = above - top
+    val opensAbove = height > spaceBelow && spaceAbove > spaceBelow
+    val preferredY = if (opensAbove) above - height else below
+    val y = preferredY.coerceIn(top, (bottom - height).coerceAtLeast(top))
+    return PopupVerticalPlacement(y, height, opensAbove)
 }
