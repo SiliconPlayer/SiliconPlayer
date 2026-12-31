@@ -22,7 +22,7 @@
             app:contentScrim="?android:attr/colorBackground"
             app:expandedTitleGravity="bottom|start"
             app:expandedTitleMarginBottom="26dp"
-            app:expandedTitleMarginStart="24dp"
+            app:expandedTitleMarginStart="@dimen/spacing_xxl"
             app:expandedTitleTextAppearance="@style/TextAppearance.SiliconPlayer.SettingsTitleExpanded"
             app:expandedTitleTextColor="?attr/colorOnSurface"
             app:layout_scrollFlags="scroll|exitUntilCollapsed|snap"
@@ -36,14 +36,15 @@
                 android:background="@android:color/transparent"
                 app:contentInsetStart="0dp"
                 app:contentInsetStartWithNavigation="0dp"
-                app:layout_collapseMode="pin">
+                app:layout_collapseMode="pin"
+                app:titleMarginStart="@dimen/spacing_lg">
 
                 <FrameLayout
                     android:id="@+id/btnLibraryBack"
                     android:layout_width="40dp"
                     android:layout_height="40dp"
                     android:layout_gravity="start|center_vertical"
-                    android:layout_marginStart="24dp"
+                    android:layout_marginStart="@dimen/spacing_xxl"
                     android:background="@drawable/bg_topbar_nav_circle"
                     android:clickable="true"
                     android:contentDescription="Navigate up"
