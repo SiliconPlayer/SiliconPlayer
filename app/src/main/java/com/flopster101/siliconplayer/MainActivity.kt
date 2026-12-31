@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import com.flopster101.siliconplayer.platform.corePreferences
 import com.flopster101.siliconplayer.ui.xml.shell.MainXmlShellHost
 import com.flopster101.siliconplayer.ui.xml.theme.SiliconXmlThemeManager
@@ -21,23 +22,29 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.CreateDocument("*/*")
     ) { uri -> xmlShellHost?.onXmlAudioExportDestinationPicked(uri) }
 
+    override fun attachBaseContext(newBase: Context) {
+        val prefs = newBase.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        delegate.localNightMode = when (ThemeMode.fromStorage(prefs.getString(AppPreferenceKeys.THEME_MODE, null))) {
+            ThemeMode.Auto -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            ThemeMode.Light -> AppCompatDelegate.MODE_NIGHT_NO
+            ThemeMode.Dark -> AppCompatDelegate.MODE_NIGHT_YES
+        }
+        super.attachBaseContext(newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         val bootPrefs = corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        val bootThemeMode = ThemeMode.fromStorage(
-            bootPrefs.getString(AppPreferenceKeys.THEME_MODE, ThemeMode.Auto.storageValue)
-        )
         val bootUseMonet = supportsMonetTheming() && bootPrefs.getBoolean(
             AppPreferenceKeys.THEME_USE_MONET,
             defaultUseMonetForCurrentApi()
         )
         val bootAmoled = bootPrefs.getBoolean("theme_amoled_dark", false)
-        SiliconXmlThemeManager.applyBeforeSuperOnCreate(
+        SiliconXmlThemeManager.applyThemeOverlays(
             activity = this,
-            themeMode = bootThemeMode,
             useMonet = bootUseMonet,
             amoledDark = bootAmoled
         )
-        super.onCreate(savedInstanceState)
         SiliconXmlThemeManager.applySystemBars(this)
         SiliconXmlThemeManager.persistResolvedPaletteForExport(this)
         // Warm the process-cached GPU capability probes off the main thread

@@ -5,12 +5,10 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.R
-import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.platform.corePreferences
 import com.flopster101.siliconplayer.ui.visualization.VisualizationExportTheme
 import com.google.android.material.R.attr as MaterialAttr
@@ -28,19 +26,7 @@ object SiliconXmlThemeManager {
     private const val KEY_ON_SURFACE = "theme_export_cache_on_surface"
     private const val KEY_SURFACE_VARIANT = "theme_export_cache_surface_variant"
 
-    fun applyBeforeSuperOnCreate(
-        activity: Activity,
-        themeMode: ThemeMode,
-        useMonet: Boolean,
-        amoledDark: Boolean = false
-    ) {
-        val nightMode = when (themeMode) {
-            ThemeMode.Auto -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-            ThemeMode.Light -> AppCompatDelegate.MODE_NIGHT_NO
-            ThemeMode.Dark -> AppCompatDelegate.MODE_NIGHT_YES
-        }
-        AppCompatDelegate.setDefaultNightMode(nightMode)
-
+    fun applyThemeOverlays(activity: Activity, useMonet: Boolean, amoledDark: Boolean) {
         if (useMonet && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val options = DynamicColorsOptions.Builder()
                 .setThemeOverlay(com.google.android.material.R.style.ThemeOverlay_Material3_DynamicColors_DayNight)
