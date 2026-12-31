@@ -1,0 +1,1732 @@
+package com.flopster101.siliconplayer.ui.xml.library
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.core.view.doOnLayout
+import androidx.core.view.children
+import com.flopster101.siliconplayer.PlaylistSortMode
+import com.flopster101.siliconplayer.PlaylistEntrySortMode
+import com.flopster101.siliconplayer.sortStoredPlaylists
+import com.flopster101.siliconplayer.sortPlaylistEntries
+import com.flopster101.siliconplayer.resolveFolderPath
+import com.flopster101.siliconplayer.readPlaylistCoverGenerationMode
+import com.flopster101.siliconplayer.PlaylistCoverGenerationMode
+import com.flopster101.siliconplayer.samePath
+import com.flopster101.siliconplayer.buildUpdatedPinnedHomeEntries
+import com.flopster101.siliconplayer.favoritesAsStoredPlaylist
+import com.flopster101.siliconplayer.PlaylistExportFormat
+import com.flopster101.siliconplayer.suggestedPlaylistExportFileName
+import com.flopster101.siliconplayer.platform.exportPlaylistToUri
+import com.flopster101.siliconplayer.platform.sharePlaylist
+import com.flopster101.siliconplayer.removeStoredPlaylistEntries
+import androidx.activity.result.contract.ActivityResultContracts
+import com.flopster101.siliconplayer.appendStoredPlaylistEntries
+import com.flopster101.siliconplayer.upsertFavoriteTrack
+import com.flopster101.siliconplayer.upsertFavoriteTracks
+import com.flopster101.siliconplayer.removeFavoriteTracks
+import com.flopster101.siliconplayer.createPlaylistFolder
+import com.flopster101.siliconplayer.renamePlaylistFolder
+import com.flopster101.siliconplayer.renameStoredPlaylist
+import com.flopster101.siliconplayer.togglePinPlaylistFolder
+import com.flopster101.siliconplayer.setStoredPlaylistPinned
+import com.flopster101.siliconplayer.deletePlaylistFolder
+import com.flopster101.siliconplayer.removeStoredPlaylist
+import com.flopster101.siliconplayer.moveStoredPlaylistEntry
+import com.flopster101.siliconplayer.moveFavoriteTrack
+import com.flopster101.siliconplayer.ui.screens.formatPlaylistInfoDuration
+import com.flopster101.siliconplayer.databinding.ItemLibraryEmptyStateBinding
+import com.flopster101.siliconplayer.library.LibrarySyncState
+import com.flopster101.siliconplayer.library.LibraryAlbumDetail
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
+import androidx.fragment.app.Fragment
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
+import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.DecoderArtworkHint
+import com.flopster101.siliconplayer.DomainStoreDirs
+import com.flopster101.siliconplayer.FAVORITES_PLAYLIST_ID
+import com.flopster101.siliconplayer.HomePinnedEntry
+import com.flopster101.siliconplayer.PINNED_HOME_ENTRIES_LIMIT
+import com.flopster101.siliconplayer.PlaylistFolder
+import com.flopster101.siliconplayer.PlaylistLibraryState
+import com.flopster101.siliconplayer.PlaylistTrackEntry
+import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.StoredPlaylist
+import com.flopster101.siliconplayer.buildDecoderExtensionArtworkHintMap
+import com.flopster101.siliconplayer.databinding.FragmentLibraryBinding
+import com.flopster101.siliconplayer.effectiveTitle
+import com.flopster101.siliconplayer.inferredPrimaryExtensionForName
+import com.flopster101.siliconplayer.library.LibraryAlbum
+import com.flopster101.siliconplayer.library.LibraryArtist
+import com.flopster101.siliconplayer.library.LibraryCollections
+import com.flopster101.siliconplayer.library.LibraryContract
+import com.flopster101.siliconplayer.library.LibraryRepository
+import com.flopster101.siliconplayer.library.LibraryTrackEntity
+import com.flopster101.siliconplayer.placeholderArtworkDrawableResIdForFile
+import com.flopster101.siliconplayer.platform.corePreferences
+import com.flopster101.siliconplayer.readPinnedHomeEntries
+import com.flopster101.siliconplayer.readPlaylistLibraryState
+import com.flopster101.siliconplayer.recentArtworkThumbnailFile
+import com.flopster101.siliconplayer.resolveDecoderArtworkHintForFileName
+import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
+import com.flopster101.siliconplayer.ui.xml.dialogs.TrackInfoXmlDialog
+import com.flopster101.siliconplayer.writePinnedHomeEntries
+import com.flopster101.siliconplayer.writePlaylistLibraryState
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.tabs.TabLayoutMediator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+internal class LibraryXmlFragment : Fragment() {
+
+    interface Callbacks {
+        fun onNavigateBack() {}
+        fun onSearchRequested() {}
+        fun onRefreshRequested() {}
+        fun onSettingsRequested() {}
+        fun onCreatePlaylistRequested() {}
+        fun isCurrentTrack(path: String, subtuneIndex: Int? = null): Boolean
+        fun onPlayTrack(path: String, title: String?, artist: String?) {}
+        fun onAddToPlaylist(path: String, title: String?, artist: String?)
+        fun onToggleFavorite(path: String, title: String?, artist: String?)
+        fun onToggleTrackPin(path: String, title: String?, isFolder: Boolean = false)
+        fun onPlayWithTrack(path: String, title: String?) {}
+        fun onExportTrack(path: String, title: String?) {}
+        fun onOpenLocation(path: String) {}
+        fun onPlaylistSelected(item: LibraryEntryUiItem) {}
+        fun onAlbumSelected(item: LibraryEntryUiItem) {}
+        fun onArtistSelected(item: LibraryEntryUiItem) {}
+        fun onTrackSelected(item: LibraryEntryUiItem) {}
+    }
+
+    private sealed class DetailScreen {
+        data object Favorites : DetailScreen()
+        data class Playlist(val playlistId: String, val title: String) : DetailScreen()
+        data class Album(val albumName: String, val displayTitle: String) : DetailScreen()
+        data class Artist(val artistName: String) : DetailScreen()
+    }
+
+    private var _binding: FragmentLibraryBinding? = null
+    private val binding get() = _binding!!
+
+    var callbacks: Callbacks? = null
+    private var bottomInsetPx: Int = 0
+    private var pagerAdapter: LibraryTabsPagerAdapter? = null
+    private var detailAdapter: LibraryCollectionAdapter? = null
+    private var mediator: TabLayoutMediator? = null
+
+    private var playlistState: PlaylistLibraryState = PlaylistLibraryState()
+    private var collections: LibraryCollections = LibraryCollections.Empty
+    private var allTracks: List<LibraryTrackEntity> = emptyList()
+    private var sortMode: PlaylistSortMode = PlaylistSortMode.RecentlyUpdated
+    private var trackSortMode: PlaylistEntrySortMode = PlaylistEntrySortMode.Custom
+    private var albumsGridMode: Boolean = true
+    private var isSearchActive: Boolean = false
+    private var searchQuery: String = ""
+    private var selectedPlaylistFolderId: String? = null
+    private var activeDetail: DetailScreen? = null
+    private var isPlaylistEditMode: Boolean = false
+    private val selectedEntryIds = mutableSetOf<String>()
+    private var detailTracks: List<LibraryTrackEntity> = emptyList()
+    private var detailAlbum: LibraryAlbum? = null
+    private var detailArtistAlbums: List<LibraryAlbum> = emptyList()
+    private var previousArtist: DetailScreen.Artist? = null
+    private var detailLoadJob: Job? = null
+    private var refreshJob: Job? = null
+    private var syncState = LibrarySyncState()
+    private var coverMode = PlaylistCoverGenerationMode.AtLeastFour
+    private data class LoadedLibrary(
+        val playlists: PlaylistLibraryState,
+        val collections: LibraryCollections,
+        val hints: Map<String, DecoderArtworkHint>
+    )
+    private var extensionArtworkHints: Map<String, DecoderArtworkHint> = emptyMap()
+    private val interpolator = FastOutSlowInInterpolator()
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentLibraryBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        SiliconTypeface.applyToolbarWeights(binding.libraryCollapsingToolbar)
+        val prefs = requireContext().corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        sortMode = PlaylistSortMode.fromStorage(prefs.getString(AppPreferenceKeys.LIBRARY_PLAYLIST_SORT_MODE, null))
+        coverMode = readPlaylistCoverGenerationMode(prefs)
+
+        binding.btnLibraryBack.setOnClickListener {
+            if (!handleBack()) {
+                callbacks?.onNavigateBack()
+            }
+        }
+        binding.btnLibrarySearch.setOnClickListener {
+            setSearchMode(true)
+            callbacks?.onSearchRequested()
+        }
+        binding.etLibrarySearch.doAfterTextChanged { text ->
+            searchQuery = text?.toString()?.trim().orEmpty()
+            rebuildUi()
+        }
+        binding.btnLibraryRefresh.setOnClickListener {
+            val ctx = context ?: return@setOnClickListener
+            LibraryRepository.requestScan(ctx)
+            refreshData()
+            callbacks?.onRefreshRequested()
+        }
+        binding.btnLibrarySettings.setOnClickListener { callbacks?.onSettingsRequested() }
+        binding.fabNewPlaylist.setOnClickListener {
+            showCreateChooserDialog()
+            callbacks?.onCreatePlaylistRequested()
+        }
+
+        pagerAdapter = LibraryTabsPagerAdapter(
+            artworkScope = viewLifecycleOwner.lifecycleScope,
+            onItemClick = { item -> handleEntryClick(item) },
+            onMoreClick = { item, anchor -> handleMoreClick(item, anchor) },
+            onSortClick = { anchor -> showSortMenu(anchor) },
+            onAlbumLayoutToggle = { isGrid ->
+                if (albumsGridMode != isGrid) {
+                    albumsGridMode = isGrid
+                    rebuildUi(animateAlbumLayoutSwap = true)
+                }
+            },
+            onBreadcrumbClick = { targetFolderId ->
+                selectedPlaylistFolderId = targetFolderId
+                rebuildUi()
+            }
+        )
+        binding.libraryViewPager.adapter = pagerAdapter
+        binding.libraryViewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                updateFabVisibility()
+                updateScanBanner()
+            }
+        })
+        mediator = TabLayoutMediator(binding.libraryTabs, binding.libraryViewPager, false) { tab, position ->
+            tab.text = when (position) {
+                0 -> "Playlists"
+                1 -> "Albums"
+                2 -> "Artists"
+                else -> "Tracks"
+            }
+        }.also { it.attach() }
+        binding.libraryTabs.doOnLayout {
+            (binding.libraryTabs.getChildAt(0) as? ViewGroup)?.children?.forEach { tab ->
+                (tab as? ViewGroup)?.children?.filterIsInstance<TextView>()?.forEach { text ->
+                    SiliconTypeface.applyWeight(text, 500, "title-small", 500)
+                    text.includeFontPadding = false
+                }
+            }
+        }
+
+        detailAdapter = LibraryCollectionAdapter(
+            artworkScope = viewLifecycleOwner.lifecycleScope,
+            onClick = { item -> handleEntryClick(item) },
+            onMoreClick = { item, anchor -> handleMoreClick(item, anchor) },
+            onSortClick = { anchor -> showTrackSortMenu(anchor) },
+            heroCallbacks = object : PlaylistHeroCallbacks {
+                override fun onHeroPlay() = playActivePlaylist(shuffle = false)
+                override fun onHeroShuffle() = playActivePlaylist(shuffle = true)
+                override fun onHeroMore(anchor: View) {
+                    val detail = activeDetail
+                    if (detail is DetailScreen.Album || detail is DetailScreen.Artist) {
+                        val item = if (detail is DetailScreen.Album) {
+                            LibraryEntryUiItem(detail.albumName, detail.displayTitle, kind = LibraryEntryKind.Album)
+                        } else {
+                            val artist = detail as DetailScreen.Artist
+                            LibraryEntryUiItem(artist.artistName, artist.artistName, kind = LibraryEntryKind.Artist)
+                        }
+                        showCollectionMenu(item, anchor)
+                    } else showPlaylistDetailHeaderMenu(anchor)
+                }
+                override fun onHeroAdd() {
+                    showAddTracksDialog()
+                }
+                override fun onHeroEdit() {
+                    isPlaylistEditMode = !isPlaylistEditMode
+                    selectedEntryIds.clear()
+                    rebuildUi()
+                }
+                override fun onHeroSort(anchor: View) = showTrackSortMenu(anchor)
+                override fun onSelectAll() {
+                    val entries = activePlaylistEntries()
+                    if (selectedEntryIds.size == entries.size) selectedEntryIds.clear()
+                    else selectedEntryIds.addAll(entries.map { it.id })
+                    rebuildUi()
+                }
+                override fun onRemoveSelected() = confirmRemoveSelectedEntries()
+
+            }
+        )
+        binding.rvLibraryDetail.layoutManager = LinearLayoutManager(requireContext())
+        binding.rvLibraryDetail.adapter = detailAdapter
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            LibraryRepository.scanState.collectLatest { state ->
+                if (_binding == null) return@collectLatest
+                syncState = state
+                updateScanBanner()
+                if (state.isScanning) {
+                    binding.tvScanStatus.text = "Scanning library… · ${state.scannedFiles} files checked · ${state.indexedTracks} tracks indexed"
+                    rebuildUi()
+                } else {
+                    refreshData()
+                }
+            }
+        }
+
+        applyBottomInset(bottomInsetPx)
+        refreshData()
+    }
+
+    override fun onDestroyView() {
+        mediator?.detach()
+        mediator = null
+        pagerAdapter = null
+        detailAdapter = null
+        _binding = null
+        super.onDestroyView()
+    }
+
+    private fun setSearchMode(active: Boolean) {
+        if (_binding == null || isSearchActive == active) return
+        isSearchActive = active
+
+        // Fade nav icon swap matching Compose librarySearchNavigationIcon (180ms/150ms)
+        binding.ivLibraryBackIcon.animate().cancel()
+        binding.ivLibraryBackIcon.animate()
+            .alpha(0f)
+            .setDuration(90L)
+            .withEndAction {
+                if (_binding == null) return@withEndAction
+                binding.ivLibraryBackIcon.setImageResource(
+                    if (active) R.drawable.ic_close else R.drawable.ic_arrow_back
+                )
+                binding.ivLibraryBackIcon.animate().alpha(1f).setDuration(140L).start()
+            }
+            .start()
+
+        binding.btnLibrarySearch.isVisible = !active
+        binding.librarySearchContainer.isVisible = active
+        if (active) {
+            binding.librarySearchContainer.alpha = 0f
+            binding.librarySearchContainer.animate().alpha(1f).setDuration(200L).start()
+        }
+
+        val imm = context?.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        if (active) {
+            binding.etLibrarySearch.requestFocus()
+            binding.etLibrarySearch.post {
+                imm?.showSoftInput(binding.etLibrarySearch, InputMethodManager.SHOW_IMPLICIT)
+            }
+        } else {
+            imm?.hideSoftInputFromWindow(binding.etLibrarySearch.windowToken, 0)
+            if (!binding.etLibrarySearch.text.isNullOrEmpty()) {
+                binding.etLibrarySearch.setText("")
+            }
+            searchQuery = ""
+        }
+        rebuildUi()
+    }
+
+    fun handleBack(): Boolean {
+        if (isSearchActive) {
+            setSearchMode(false)
+            return true
+        }
+        if (isPlaylistEditMode) {
+            isPlaylistEditMode = false
+            selectedEntryIds.clear()
+            rebuildUi()
+            return true
+        }
+        if (activeDetail != null) {
+            val artist = previousArtist
+            if (activeDetail is DetailScreen.Album && artist != null) {
+                previousArtist = null
+                openArtistDetail(artist.artistName)
+                return true
+            }
+            detailLoadJob?.cancel()
+            previousArtist = null
+            exitDetailWithAnimation()
+            return true
+        }
+        val currentFolderId = selectedPlaylistFolderId
+        if (currentFolderId != null) {
+            selectedPlaylistFolderId = playlistState.folders
+                .firstOrNull { it.id == currentFolderId }
+                ?.parentFolderId
+            rebuildUi()
+            return true
+        }
+        return false
+    }
+
+    private fun enterDetailWithAnimation(next: DetailScreen) {
+        activeDetail = next
+        selectedEntryIds.clear()
+        isPlaylistEditMode = false
+        trackSortMode = PlaylistEntrySortMode.Custom
+        rebuildUi()
+        val detailView = _binding?.libraryDetailContainer ?: return
+        val w = detailView.width.takeIf { it > 0 }?.toFloat()
+            ?: resources.displayMetrics.widthPixels.toFloat()
+        detailView.animate().cancel()
+        detailView.translationX = w
+        detailView.alpha = 0f
+        detailView.animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(280L)
+            .setInterpolator(interpolator)
+            .start()
+    }
+
+    private fun exitDetailWithAnimation() {
+        val detailView = _binding?.libraryDetailContainer
+        val pager = _binding?.libraryViewPager
+        if (detailView == null || !detailView.isVisible) {
+            activeDetail = null
+            detailTracks = emptyList()
+            rebuildUi()
+            return
+        }
+        val w = detailView.width.takeIf { it > 0 }?.toFloat()
+            ?: resources.displayMetrics.widthPixels.toFloat()
+        detailView.animate().cancel()
+        detailView.animate()
+            .translationX(w)
+            .alpha(0f)
+            .setDuration(260L)
+            .setInterpolator(interpolator)
+            .withEndAction {
+                if (_binding == null) return@withEndAction
+                detailView.translationX = 0f
+                detailView.alpha = 1f
+                activeDetail = null
+                detailTracks = emptyList()
+                rebuildUi()
+                pager?.let { p ->
+                    p.alpha = 0f
+                    p.animate().alpha(1f).setDuration(210L).start()
+                }
+            }
+            .start()
+    }
+
+    fun refreshData() {
+        val ctx = context ?: return
+        refreshJob?.cancel()
+        refreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val prefs = ctx.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+                val pState = runCatching { readPlaylistLibraryState(prefs) }.getOrDefault(PlaylistLibraryState())
+                val cols = runCatching { LibraryRepository.collections(ctx) }.getOrDefault(LibraryCollections.Empty)
+                val hints = runCatching { buildDecoderExtensionArtworkHintMap() }.getOrDefault(emptyMap())
+                LoadedLibrary(pState, cols, hints)
+            }
+            if (!isAdded || _binding == null) return@launch
+            playlistState = loaded.playlists
+            collections = loaded.collections
+            allTracks = loaded.collections.tracks
+            extensionArtworkHints = loaded.hints
+            rebuildUi()
+        }
+    }
+
+    fun applyBottomInset(bottomPx: Int) {
+        bottomInsetPx = bottomPx
+        if (_binding != null) {
+            binding.fabNewPlaylist.translationY = -bottomPx.toFloat()
+            val density = resources.displayMetrics.density
+            binding.rvLibraryDetail.setPadding((16 * density).toInt(), (8 * density).toInt(), (16 * density).toInt(), bottomPx + (16 * density).toInt())
+        }
+        pagerAdapter?.updateBottomInset(bottomPx)
+    }
+
+    private fun updateScanBanner() {
+        if (_binding == null) return
+        binding.libraryScanBanner.isVisible = syncState.isScanning && !isSearchActive &&
+            activeDetail == null && binding.libraryViewPager.currentItem != 0 &&
+            when (binding.libraryViewPager.currentItem) {
+                1 -> collections.albums.isNotEmpty()
+                2 -> collections.artists.isNotEmpty()
+                else -> allTracks.isNotEmpty()
+            }
+    }
+
+    fun refreshPlayingRows() {
+        if (_binding != null) rebuildUi()
+    }
+
+    private fun updateFabVisibility() {
+        if (_binding == null) return
+        if (isSearchActive || activeDetail != null) {
+            binding.fabNewPlaylist.isVisible = false
+            return
+        }
+        binding.fabNewPlaylist.isVisible = binding.libraryViewPager.currentItem == 0
+    }
+
+    private fun rebuildUi(animateAlbumLayoutSwap: Boolean = false) {
+        if (_binding == null) return
+        updateScanBanner()
+
+        if (isSearchActive) {
+            binding.libraryCollapsingToolbar.title = "Library"
+            binding.btnLibrarySearch.isVisible = false
+            binding.btnLibraryRefresh.isVisible = true
+            binding.btnLibrarySettings.isVisible = true
+            binding.libraryTabs.isVisible = false
+            binding.libraryTabsDivider.isVisible = false
+            binding.libraryViewPager.isVisible = false
+            binding.libraryDetailContainer.isVisible = true
+            val q = searchQuery.lowercase(Locale.ROOT)
+            val results = if (q.isBlank()) emptyList() else buildSearchResults(q).ifEmpty {
+                listOf(LibraryListRow.Empty("search-empty", "No results", "Nothing matches \"$searchQuery\" in the indexed library."))
+            }
+            detailAdapter?.submitList(results)
+            updateFabVisibility()
+            return
+        }
+
+        val detail = activeDetail
+        if (detail != null) {
+            val isPlaylistSurface = detail is DetailScreen.Favorites || detail is DetailScreen.Playlist
+            binding.libraryTabs.isVisible = false
+            binding.libraryTabsDivider.isVisible = false
+            binding.libraryViewPager.isVisible = false
+            binding.libraryDetailContainer.isVisible = true
+            binding.btnLibrarySearch.isVisible = !isPlaylistSurface
+            binding.btnLibraryRefresh.isVisible = !isPlaylistSurface
+            binding.btnLibrarySettings.isVisible = !isPlaylistSurface
+            binding.libraryCollapsingToolbar.title = when (detail) {
+                DetailScreen.Favorites, is DetailScreen.Playlist -> "Playlists"
+                is DetailScreen.Album -> detail.displayTitle
+                is DetailScreen.Artist -> detail.artistName
+            }
+            val rows = buildDetailRows(detail)
+            detailAdapter?.submitList(rows)
+            updateFabVisibility()
+            return
+        }
+
+        binding.libraryCollapsingToolbar.title = "Library"
+        binding.btnLibrarySearch.isVisible = true
+        binding.btnLibraryRefresh.isVisible = true
+        binding.btnLibrarySettings.isVisible = true
+        binding.libraryTabs.isVisible = true
+        binding.libraryTabsDivider.isVisible = true
+        binding.libraryViewPager.isVisible = true
+        binding.libraryDetailContainer.isVisible = false
+        updateFabVisibility()
+
+        val q = searchQuery.lowercase(Locale.ROOT)
+        val playlistRows = buildPlaylistsRootRows(q, folderId = selectedPlaylistFolderId)
+        val albumRows = buildAlbumRows(collections.albums, q)
+        val artistRows = buildArtistRows(collections.artists, q)
+        val trackRows = buildTrackRows(allTracks, q)
+
+        if (animateAlbumLayoutSwap) {
+            binding.libraryViewPager.alpha = 0f
+            binding.libraryViewPager.animate().alpha(1f).setDuration(160L).start()
+        }
+        pagerAdapter?.updateData(playlistRows, albumRows, artistRows, trackRows, albumsGridMode, bottomInsetPx, syncState)
+    }
+
+    private fun buildSearchResults(query: String): List<LibraryListRow> = buildList {
+        fun addSection(title: String, rows: List<LibraryListRow>) {
+            if (rows.isEmpty()) return
+            add(LibraryListRow.SearchSection("search:$title", title))
+            addAll(rows)
+        }
+        addSection("Albums", buildAlbumRows(collections.albums, query, grid = false, showHeader = false, flat = true))
+        addSection("Artists", buildArtistRows(collections.artists, query, flat = true))
+        addSection("Tracks", buildTrackRows(allTracks, query, numbered = true))
+    }
+
+    private fun buildFolderBreadcrumbs(folderId: String): List<BreadcrumbSegment> =
+        listOf(BreadcrumbSegment(null, "All Playlists")) +
+            resolveFolderPath(playlistState.folders, folderId).map { BreadcrumbSegment(it.id, it.title) }
+
+    private fun trackCountLabel(count: Int) = if (count == 0) "No tracks yet" else formatCount(count, "track", "tracks")
+
+    private fun buildPlaylistsRootRows(query: String, folderId: String? = null): List<LibraryListRow> {
+        val rows = mutableListOf<LibraryListRow>()
+        if (folderId != null) {
+            rows.add(
+                LibraryListRow.FolderBreadcrumb(
+                    rowId = "breadcrumb:$folderId",
+                    segments = buildFolderBreadcrumbs(folderId)
+                )
+            )
+        } else if (query.isBlank() || "favorites".contains(query)) {
+            val favCount = playlistState.favorites.size
+            rows.add(
+                LibraryListRow.Entry(
+                    LibraryEntryUiItem(
+                        id = FAVORITES_PLAYLIST_ID,
+                        title = "Favorites",
+                        subtitle = trackCountLabel(favCount),
+                        kind = LibraryEntryKind.Favorites,
+                        presentation = LibraryRowPresentation.PlaylistRow,
+                        iconRes = R.drawable.ic_star_filled,
+                        cover = LibraryPlaylistCover(playlistState.favorites, coverMode)
+                    )
+                )
+            )
+        }
+
+        val childFolders = playlistState.folders
+            .filter { it.parentFolderId == folderId }
+            .filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) }
+            .sortedWith(compareByDescending<PlaylistFolder> { it.isPinned }.thenBy { it.title.lowercase(Locale.ROOT) })
+        val scopedPlaylists = playlistState.playlists
+            .filter { it.folderId == folderId }
+            .filter { query.isBlank() || it.title.lowercase(Locale.ROOT).contains(query) }
+        val childPlaylists = sortStoredPlaylists(scopedPlaylists.filter { it.isPinned }, sortMode) +
+            sortStoredPlaylists(scopedPlaylists.filterNot { it.isPinned }, sortMode)
+
+        if (childFolders.isEmpty() && childPlaylists.isEmpty()) {
+            rows.add(LibraryListRow.Empty(
+                "empty:playlists:${folderId ?: "root"}",
+                if (folderId == null) "No playlists yet" else "Empty folder",
+                if (folderId == null) "Playlists you create will show up here."
+                else "Add playlists or subfolders here using the + button."
+            ))
+            return rows
+        }
+
+        val summaryParts = mutableListOf<String>()
+        if (childFolders.isNotEmpty()) {
+            summaryParts.add(formatCount(childFolders.size, "folder", "folders"))
+        }
+        if (childPlaylists.isNotEmpty() || childFolders.isEmpty()) {
+            summaryParts.add(formatCount(childPlaylists.size, "playlist", "playlists"))
+        }
+        rows.add(
+            LibraryListRow.SectionBar(
+                rowId = "section:playlists:${folderId ?: "root"}",
+                summaryText = summaryParts.joinToString(" • "),
+                sortLabel = "Sort",
+                showSort = true
+            )
+        )
+
+        childFolders.forEach { folder ->
+            val pCount = playlistState.playlists.count { it.folderId == folder.id }
+            rows.add(
+                LibraryListRow.Entry(
+                    LibraryEntryUiItem(
+                        id = folder.id,
+                        title = folder.title,
+                        subtitle = listOfNotNull(
+                            playlistState.folders.count { it.parentFolderId == folder.id }.takeIf { it > 0 }?.let { formatCount(it, "folder", "folders") },
+                            formatCount(pCount, "playlist", "playlists")
+                        ).joinToString(" • "),
+                        isPinned = folder.isPinned,
+                        kind = LibraryEntryKind.Folder,
+                        presentation = LibraryRowPresentation.PlaylistRow,
+                        iconRes = R.drawable.ic_folder,
+                        tintSecondaryContainer = true
+                    )
+                )
+            )
+        }
+
+        childPlaylists.forEach { playlist ->
+            rows.add(
+                LibraryListRow.Entry(
+                    LibraryEntryUiItem(
+                        id = playlist.id,
+                        title = playlist.title,
+                        subtitle = trackCountLabel(playlist.entries.size),
+                        isPinned = playlist.isPinned,
+                        kind = LibraryEntryKind.Playlist,
+                        presentation = LibraryRowPresentation.PlaylistRow,
+                        iconRes = resolveCommonPlaylistFormatIconRes(playlist.entries),
+                        artworkPath = playlist.customArtworkUri,
+                        cover = LibraryPlaylistCover(playlist.entries, coverMode, playlist.autoGenerateCover)
+                    )
+                )
+            )
+        }
+
+        return rows
+    }
+
+    private fun resolveCommonPlaylistFormatIconRes(entries: List<PlaylistTrackEntry>): Int {
+        val exts = entries.mapNotNull { entry ->
+            inferredPrimaryExtensionForName(File(entry.source).name)?.lowercase(Locale.ROOT)
+        }.distinct()
+        if (exts.size == 1) {
+            return placeholderArtworkDrawableResIdForFile(File("dummy.${exts.first()}"), decoderName = null)
+        }
+        return R.drawable.ic_library_music
+    }
+
+    private fun buildAlbumRows(albums: List<LibraryAlbum>, query: String, grid: Boolean = albumsGridMode, showHeader: Boolean = true, flat: Boolean = false): List<LibraryListRow> {
+        val filtered = albums.filter {
+            query.isBlank() ||
+                it.name.lowercase(Locale.ROOT).contains(query) ||
+                it.artist.lowercase(Locale.ROOT).contains(query)
+        }
+        if (filtered.isEmpty()) return emptyList()
+        val rows = mutableListOf<LibraryListRow>()
+        if (showHeader) rows.add(
+            LibraryListRow.AlbumHeader(
+                rowId = "header:albums",
+                summaryText = "",
+                isGridMode = grid
+            )
+        )
+        val presentation = if (grid) {
+            LibraryRowPresentation.AlbumGridCard
+        } else {
+            LibraryRowPresentation.RoundedCard
+        }
+        filtered.forEach { album ->
+            val sub = buildString {
+                if (album.artist.isNotBlank() && album.artist != LibraryContract.UNKNOWN_ARTIST) {
+                    append(album.artist).append(" · ")
+                }
+                append(formatCount(album.trackCount, "track", "tracks"))
+            }
+            rows.add(
+                LibraryListRow.Entry(
+                    LibraryEntryUiItem(
+                        id = album.rawName,
+                        title = album.name,
+                        subtitle = sub,
+                        kind = LibraryEntryKind.Album,
+                        presentation = presentation,
+                        iconRes = album.artworkPath?.let(::resolveLibraryTrackIcon) ?: R.drawable.ic_file_audio,
+                        artworkPath = album.artworkPath,
+                        flat = flat,
+                        showMoreButton = false
+                    )
+                )
+            )
+        }
+        return rows
+    }
+
+    private fun buildArtistRows(artists: List<LibraryArtist>, query: String, flat: Boolean = false): List<LibraryListRow> {
+        val filtered = artists.filter {
+            query.isBlank() || it.name.lowercase(Locale.ROOT).contains(query)
+        }
+        if (filtered.isEmpty()) return emptyList()
+        return filtered.map { artist ->
+            val sub = "${formatCount(artist.albumCount, "album", "albums")} · ${formatCount(artist.trackCount, "track", "tracks")}"
+            LibraryListRow.Entry(
+                LibraryEntryUiItem(
+                    id = artist.name,
+                    title = artist.name,
+                    subtitle = sub,
+                    kind = LibraryEntryKind.Artist,
+                    presentation = LibraryRowPresentation.RoundedCard,
+                    iconRes = artist.artworkPath?.let(::resolveLibraryTrackIcon) ?: R.drawable.ic_file_audio,
+                    artworkPath = artist.artworkPath,
+                    flat = flat,
+                    showMoreButton = false
+                )
+            )
+        }
+    }
+
+    private fun buildTrackRows(tracks: List<LibraryTrackEntity>, query: String, numbered: Boolean = false): List<LibraryListRow> {
+        val filtered = tracks.filter {
+            query.isBlank() ||
+                it.title.lowercase(Locale.ROOT).contains(query) ||
+                it.artist.lowercase(Locale.ROOT).contains(query) ||
+                it.album.lowercase(Locale.ROOT).contains(query)
+        }
+        if (filtered.isEmpty()) return emptyList()
+        return filtered.mapIndexed { index, track ->
+            val durationStr = track.durationMs.takeIf { it > 0 }?.let { formatPlaylistInfoDuration(it / 1000.0) }
+            val artistStr = track.artist.takeIf {
+                it.isNotBlank() && !it.equals(LibraryContract.UNKNOWN_ARTIST, ignoreCase = true)
+            }
+            val sub = listOfNotNull(durationStr, artistStr).joinToString(" · ")
+            LibraryListRow.Entry(
+                LibraryEntryUiItem(
+                    id = track.path,
+                    title = track.title.ifBlank { track.path.substringAfterLast('/') },
+                    subtitle = sub,
+                    kind = LibraryEntryKind.Track,
+                    presentation = LibraryRowPresentation.FlatTrackRow,
+                    iconRes = resolveLibraryTrackIcon(track.path),
+                    sourcePath = track.path,
+                    artworkPath = track.path.takeUnless { numbered },
+                    trackNumber = (index + 1).takeIf { numbered },
+                    isPlaying = callbacks?.isCurrentTrack(track.path) == true,
+                    artistName = track.artist,
+                    showMoreButton = false
+                )
+            )
+        }
+    }
+
+    private fun resolveLibraryTrackIcon(path: String): Int {
+        val hint = resolveDecoderArtworkHintForFileName(File(path).name, extensionArtworkHints)
+        return when (hint) {
+            DecoderArtworkHint.TrackedFile -> R.drawable.ic_file_tracked
+            DecoderArtworkHint.GameFile -> R.drawable.ic_file_game
+            null -> R.drawable.ic_file_audio
+        }
+    }
+
+    private fun activePlaylistEntries(): List<PlaylistTrackEntry> {
+        val raw = when (val detail = activeDetail) {
+            DetailScreen.Favorites -> playlistState.favorites
+            is DetailScreen.Playlist -> playlistState.playlists.firstOrNull { it.id == detail.playlistId }?.entries.orEmpty()
+            else -> emptyList()
+        }
+        return sortPlaylistEntries(raw, trackSortMode)
+    }
+
+    private fun buildDetailRows(detail: DetailScreen): List<LibraryListRow> {
+        val ctx = context
+        return when (detail) {
+            DetailScreen.Favorites, is DetailScreen.Playlist -> {
+                val playlist = (detail as? DetailScreen.Playlist)?.let { selected ->
+                    playlistState.playlists.firstOrNull { it.id == selected.playlistId }
+                        ?: return emptyList()
+                }
+                val entries = activePlaylistEntries()
+                val favorites = detail is DetailScreen.Favorites
+                buildList {
+                    add(LibraryListRow.PlaylistHero(
+                        rowId = "hero:${playlist?.id ?: FAVORITES_PLAYLIST_ID}",
+                        title = playlist?.title ?: "Favorites",
+                        subtitle = trackCountLabel(entries.size),
+                        heroIconRes = if (favorites) R.drawable.ic_star_filled else resolveCommonPlaylistFormatIconRes(entries),
+                        artworkPath = playlist?.customArtworkUri,
+                        cover = LibraryPlaylistCover(entries, coverMode, playlist?.autoGenerateCover ?: true),
+                        isEditMode = isPlaylistEditMode,
+                        selectedCount = selectedEntryIds.size,
+                        entryCount = entries.size,
+                        showAdd = !favorites,
+                        canPlay = entries.isNotEmpty()
+                    ))
+                    if (entries.isEmpty()) add(LibraryListRow.Empty(
+                        "detail-empty", "Nothing here yet",
+                        if (favorites) "Your favorites will show up here." else "This playlist has no tracks."
+                    ))
+                    else entries.forEach { add(buildPlaylistTrackRow(it, ctx)) }
+                }
+            }
+            is DetailScreen.Album -> buildList {
+                val album = detailAlbum
+                if (album != null) {
+                    val subtitle = listOfNotNull(
+                        album.artist.takeIf { it.isNotBlank() && it != LibraryContract.UNKNOWN_ARTIST },
+                        album.year.takeIf { it > 0 }?.toString(),
+                        trackCountLabel(album.trackCount),
+                        album.durationMs.takeIf { it > 0 }?.let { formatPlaylistInfoDuration(it / 1000.0) }
+                    ).joinToString(" · ")
+                    add(LibraryListRow.PlaylistHero("album-hero:${album.rawName}", album.name, subtitle,
+                        R.drawable.ic_file_audio, artworkPath = album.artworkPath, showAdd = false,
+                        canPlay = detailTracks.isNotEmpty(), collectionHero = true))
+                }
+                addAll(buildTrackRows(detailTracks, "", numbered = true))
+            }
+            is DetailScreen.Artist -> buildList {
+                val artist = collections.artists.firstOrNull { it.name == detail.artistName }
+                if (artist != null) add(LibraryListRow.PlaylistHero(
+                    "artist-hero:${artist.name}", artist.name,
+                    "${formatCount(artist.albumCount, "album", "albums")} · ${trackCountLabel(artist.trackCount)}",
+                    R.drawable.ic_file_audio, artworkPath = artist.artworkPath, showAdd = false,
+                    canPlay = detailTracks.isNotEmpty(), collectionHero = true
+                ))
+                if (detailArtistAlbums.isNotEmpty()) {
+                    add(LibraryListRow.SearchSection("artist-albums", "Albums"))
+                    addAll(buildAlbumRows(detailArtistAlbums, "", grid = false, showHeader = false))
+                }
+                if (detailTracks.isNotEmpty()) {
+                    add(LibraryListRow.SearchSection("artist-tracks", "Tracks"))
+                    addAll(buildTrackRows(detailTracks, "", numbered = true))
+                }
+            }
+        }
+    }
+
+    private fun buildPlaylistTrackRow(entry: PlaylistTrackEntry, ctx: Context?): LibraryListRow.Entry {
+        val durationPart = entry.durationSecondsOverride?.takeIf { it > 0 }?.let(::formatPlaylistInfoDuration) ?: "-:--"
+        val artistPart = entry.artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+        val albumPart = entry.album?.takeIf { it.isNotBlank() }
+        val subtitle = listOfNotNull(durationPart, artistPart, albumPart).joinToString(" • ")
+        val thumbPath = ctx?.let { c ->
+            recentArtworkThumbnailFile(c, entry.artworkThumbnailCacheKey)?.absolutePath
+        }
+        return LibraryListRow.Entry(
+            LibraryEntryUiItem(
+                id = entry.id,
+                title = entry.effectiveTitle,
+                subtitle = subtitle,
+                kind = LibraryEntryKind.Track,
+                presentation = LibraryRowPresentation.PlaylistTrackRow,
+                iconRes = placeholderArtworkDrawableResIdForFile(File(entry.source), decoderName = null),
+                artworkPath = thumbPath ?: entry.source,
+                sourcePath = entry.source,
+                isPlaying = callbacks?.isCurrentTrack(entry.source, entry.subtuneIndex) == true,
+                editMode = isPlaylistEditMode,
+                isSelected = entry.id in selectedEntryIds,
+                artistName = entry.artist,
+                showMoreButton = true
+            )
+        )
+    }
+
+    private fun playActivePlaylist(shuffle: Boolean) {
+        val entries = when (activeDetail) {
+            is DetailScreen.Album, is DetailScreen.Artist -> detailTracks.map { it.toPlaylistEntry() }
+            else -> activePlaylistEntries()
+        }
+        if (entries.isEmpty()) {
+            Toast.makeText(requireContext(), "No tracks in playlist", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val target = if (shuffle) entries.random() else entries.first()
+        callbacks?.onPlayTrack(target.source, target.effectiveTitle, target.artist)
+    }
+
+    private fun handleEntryClick(item: LibraryEntryUiItem) {
+        if (isSearchActive && item.kind != LibraryEntryKind.Track) {
+            setSearchMode(false)
+        }
+        when (item.kind) {
+            LibraryEntryKind.Favorites -> {
+                enterDetailWithAnimation(DetailScreen.Favorites)
+                callbacks?.onPlaylistSelected(item)
+            }
+            LibraryEntryKind.Folder -> {
+                selectedPlaylistFolderId = item.id
+                rebuildUi()
+                callbacks?.onPlaylistSelected(item)
+            }
+            LibraryEntryKind.Playlist -> {
+                enterDetailWithAnimation(DetailScreen.Playlist(item.id, item.title))
+                callbacks?.onPlaylistSelected(item)
+            }
+            LibraryEntryKind.Album -> {
+                val ctx = context ?: return
+                previousArtist = activeDetail as? DetailScreen.Artist
+                val next = DetailScreen.Album(item.id, item.title)
+                detailLoadJob?.cancel()
+                detailAlbum = collections.albums.firstOrNull { it.rawName == item.id }
+                    ?: detailArtistAlbums.firstOrNull { it.rawName == item.id }
+                detailTracks = emptyList()
+                enterDetailWithAnimation(next)
+                detailLoadJob = viewLifecycleOwner.lifecycleScope.launch {
+                    val loaded = LibraryRepository.albumDetail(ctx, item.id)
+                    if (_binding == null || activeDetail != next) return@launch
+                    detailAlbum = loaded?.album ?: detailAlbum
+                    detailTracks = loaded?.tracks.orEmpty()
+                    rebuildUi()
+                }
+                callbacks?.onAlbumSelected(item)
+            }
+            LibraryEntryKind.Artist -> openArtistDetail(item.id)
+            LibraryEntryKind.Track -> {
+                if (item.editMode) {
+                    if (!selectedEntryIds.add(item.id)) selectedEntryIds.remove(item.id)
+                    rebuildUi()
+                    return
+                }
+                val path = item.sourcePath ?: item.id
+                callbacks?.onPlayTrack(path, item.title, item.artistName)
+                callbacks?.onTrackSelected(item)
+            }
+        }
+    }
+
+    private fun openArtistDetail(name: String) {
+        val ctx = context ?: return
+        val next = DetailScreen.Artist(name)
+        detailLoadJob?.cancel()
+        detailTracks = emptyList()
+        detailArtistAlbums = emptyList()
+        enterDetailWithAnimation(next)
+        detailLoadJob = viewLifecycleOwner.lifecycleScope.launch {
+            val tracks = LibraryRepository.artistTracks(ctx, name)
+            val albums = LibraryRepository.artistAlbums(ctx, name)
+            if (_binding == null || activeDetail != next) return@launch
+            detailTracks = tracks
+            detailArtistAlbums = albums
+            rebuildUi()
+        }
+    }
+
+    private fun handleMoreClick(item: LibraryEntryUiItem, anchor: View) {
+        when (item.kind) {
+            LibraryEntryKind.Favorites -> {
+                val favorites = favoritesAsStoredPlaylist(playlistState.favorites)
+                SiliconPopupMenu.show(anchor, listOf(
+                    SiliconPopupMenu.Entry.Action("Duplicate playlist", iconRes = R.drawable.ic_content_copy) {
+                        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists +
+                            StoredPlaylist(title = "Favorites (Copy)", entries = favorites.entries)))
+                    },
+                    SiliconPopupMenu.Entry.Action("Export to file…", iconRes = R.drawable.ic_save) {
+                        showPlaylistExport(favorites)
+                    },
+                    SiliconPopupMenu.Entry.Action("Share playlist…", iconRes = R.drawable.ic_share) {
+                        sharePlaylist(requireContext(), favorites)
+                    },
+                    SiliconPopupMenu.Entry.Action("Pin to home", iconRes = R.drawable.ic_push_pin) {
+                        pinPlaylistToHome(FAVORITES_PLAYLIST_ID, "Favorites")
+                    }
+                ))
+            }
+            LibraryEntryKind.Folder -> {
+                val folder = playlistState.folders.firstOrNull { it.id == item.id }
+                SiliconPopupMenu.show(
+                    anchor,
+                    listOf(
+                        SiliconPopupMenu.Entry.Action(
+                            label = if (folder?.isPinned == true) "Unpin from top" else "Pin to top",
+                            iconRes = R.drawable.ic_push_pin
+                        ) { togglePinFolder(item.id) },
+                        SiliconPopupMenu.Entry.Action("Rename", iconRes = R.drawable.ic_edit) {
+                            showRenameDialog(item)
+                        },
+                        SiliconPopupMenu.Entry.Divider,
+                        SiliconPopupMenu.Entry.Action("Delete", iconRes = R.drawable.ic_delete, destructive = true) {
+                            confirmDeleteItem(item)
+                        }
+                    )
+                )
+            }
+            LibraryEntryKind.Playlist -> {
+                val pl = playlistState.playlists.firstOrNull { it.id == item.id }
+                SiliconPopupMenu.show(
+                    anchor,
+                    listOf(
+                        SiliconPopupMenu.Entry.Action(
+                            label = if (pl?.isPinned == true) "Unpin from top" else "Pin to top",
+                            iconRes = R.drawable.ic_push_pin
+                        ) { togglePinPlaylist(item.id) },
+                        SiliconPopupMenu.Entry.Action("Pin to home", iconRes = R.drawable.ic_push_pin) {
+                            pinPlaylistToHome(item.id, item.title)
+                        },
+                        SiliconPopupMenu.Entry.Action("Rename", iconRes = R.drawable.ic_edit) {
+                            showRenameDialog(item)
+                        },
+                        SiliconPopupMenu.Entry.Action("Duplicate", iconRes = R.drawable.ic_content_copy) {
+                            duplicatePlaylist(item.id)
+                        },
+                        SiliconPopupMenu.Entry.Action("Export to file\u2026", iconRes = R.drawable.ic_save) {
+                            pl?.let(::showPlaylistExport)
+                        },
+                        SiliconPopupMenu.Entry.Action("Export audio", iconRes = R.drawable.ic_file_download, enabled = false) {},
+                        SiliconPopupMenu.Entry.Action("Share playlist\u2026", iconRes = R.drawable.ic_share) {
+                            sharePlaylistText(item.title, pl?.entries.orEmpty())
+                        },
+                        SiliconPopupMenu.Entry.Action("Refresh metadata", iconRes = R.drawable.ic_refresh) {
+                            refreshData()
+                        },
+                        SiliconPopupMenu.Entry.Divider,
+                        SiliconPopupMenu.Entry.Action("Delete", iconRes = R.drawable.ic_delete, destructive = true) {
+                            confirmDeleteItem(item)
+                        }
+                    )
+                )
+            }
+            LibraryEntryKind.Track -> if (item.presentation == LibraryRowPresentation.PlaylistTrackRow) {
+                showPlaylistTrackMenu(item, anchor)
+            } else showLibraryTrackMenu(item, anchor)
+            LibraryEntryKind.Album, LibraryEntryKind.Artist -> showCollectionMenu(item, anchor)
+        }
+    }
+
+    private fun LibraryTrackEntity.toPlaylistEntry() = PlaylistTrackEntry(
+        source = path, title = title.ifBlank { path.substringAfterLast('/') },
+        artist = artist, album = album, durationSecondsOverride = durationMs.takeIf { it > 0 }?.div(1000.0)
+    )
+
+    private fun showLibraryTrackMenu(item: LibraryEntryUiItem, anchor: View) {
+        val path = item.sourcePath ?: item.id
+        val favorite = playlistState.favorites.any { samePath(it.source, path) }
+        val ctx = requireContext()
+        val configDir = DomainStoreDirs.configDir ?: ctx.filesDir
+        val pinned = readPinnedHomeEntries(configDir, maxItems = PINNED_HOME_ENTRIES_LIMIT)
+            .any { samePath(it.path, path) }
+        SiliconPopupMenu.show(anchor, listOf(
+            SiliconPopupMenu.Entry.Action(if (favorite) "Remove from favorites" else "Add to favorites",
+                iconRes = R.drawable.ic_star_filled) {
+                callbacks?.onToggleFavorite(path, item.title, item.artistName)
+            },
+            SiliconPopupMenu.Entry.Action(if (pinned) "Unpin from home" else "Pin to home",
+                iconRes = R.drawable.ic_push_pin) { callbacks?.onToggleTrackPin(path, item.title) },
+            SiliconPopupMenu.Entry.Action("Add to playlist…", iconRes = R.drawable.ic_playlist_add) {
+                callbacks?.onAddToPlaylist(path, item.title, item.artistName)
+            }
+        ))
+    }
+
+    private fun showCollectionMenu(item: LibraryEntryUiItem, anchor: View) {
+        val ctx = requireContext()
+        val noun = if (item.kind == LibraryEntryKind.Album) "album" else "artist"
+        fun withTracks(action: (List<PlaylistTrackEntry>) -> Unit) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val tracks = if (item.kind == LibraryEntryKind.Album) LibraryRepository.albumTracks(ctx, item.id)
+                    else LibraryRepository.artistTracks(ctx, item.id)
+                if (_binding != null) action(tracks.map { it.toPlaylistEntry() })
+            }
+        }
+        val actions = buildList {
+            if (item.kind == LibraryEntryKind.Album && activeDetail is DetailScreen.Album) {
+                val artist = collections.albums.firstOrNull { it.rawName == item.id }?.artist
+                if (!artist.isNullOrBlank() && artist != LibraryContract.UNKNOWN_ARTIST) {
+                    add(SiliconPopupMenu.Entry.Action("Go to artist", iconRes = R.drawable.ic_library_music) {
+                        previousArtist = null
+                        openArtistDetail(artist)
+                    })
+                }
+            }
+            add(SiliconPopupMenu.Entry.Action("Add $noun to favorites", iconRes = R.drawable.ic_star_outline) {
+                withTracks { persistPlaylistState(upsertFavoriteTracks(playlistState, it)) }
+            })
+            add(SiliconPopupMenu.Entry.Action("Pin $noun to home", iconRes = R.drawable.ic_push_pin) {
+                withTracks { entries ->
+                    val folders = entries.mapNotNull { File(it.source).parentFile?.takeIf(File::isDirectory) }.distinct()
+                    pinHomeEntries(folders.map { HomePinnedEntry(path = it.absolutePath, isFolder = true,
+                        title = if (noun == "album") item.title else it.name) })
+                }
+            })
+            add(SiliconPopupMenu.Entry.Action("Add to playlist…", iconRes = R.drawable.ic_playlist_add) {
+                withTracks { showPlaylistDestinationDialog(it) }
+            })
+        }
+        SiliconPopupMenu.show(anchor, actions)
+    }
+
+    private fun showPlaylistDestinationDialog(entries: List<PlaylistTrackEntry>) {
+        if (entries.isEmpty()) return
+        val playlists = playlistState.playlists
+        val labels = playlists.map { it.title } + "New playlist"
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Add to playlist")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == playlists.size) {
+                    showNameInputDialog("New playlist", "") { name ->
+                        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists +
+                            StoredPlaylist(title = name, entries = entries, folderId = selectedPlaylistFolderId)))
+                    }
+                } else persistPlaylistState(appendStoredPlaylistEntries(playlistState, playlists[which].id, entries))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showAddTracksDialog() {
+        val playlist = activeDetail as? DetailScreen.Playlist ?: return
+        if (allTracks.isEmpty()) {
+            MaterialAlertDialogBuilder(requireContext()).setTitle("Add tracks")
+                .setMessage("No tracks indexed yet. Refresh the library to add tracks.")
+                .setPositiveButton("Refresh") { _, _ -> LibraryRepository.requestScan(requireContext()) }
+                .setNegativeButton("Cancel", null).show()
+            return
+        }
+        val selected = BooleanArray(allTracks.size)
+        val tracks = allTracks
+        MaterialAlertDialogBuilder(requireContext()).setTitle("Add tracks")
+            .setMultiChoiceItems(tracks.map { it.title.ifBlank { it.path.substringAfterLast('/') } }.toTypedArray(), selected) { _, which, checked ->
+                selected[which] = checked
+            }
+            .setPositiveButton("Add") { _, _ ->
+                val entries = tracks.filterIndexed { index, _ -> selected[index] }.map { it.toPlaylistEntry() }
+                persistPlaylistState(appendStoredPlaylistEntries(playlistState, playlist.playlistId, entries))
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showPlaylistDetailHeaderMenu(anchor: View) {
+        val detail = activeDetail ?: return
+        val isFavorites = detail is DetailScreen.Favorites
+        val playlistId = (detail as? DetailScreen.Playlist)?.playlistId
+        val pl = playlistId?.let { id -> playlistState.playlists.firstOrNull { it.id == id } }
+        val title = if (isFavorites) "Favorites" else pl?.title ?: "Playlist"
+        val entries = activePlaylistEntries()
+
+        val items = buildList {
+            add(SiliconPopupMenu.Entry.Action("Refresh metadata", iconRes = R.drawable.ic_refresh) {
+                refreshData()
+            })
+            if (!isFavorites && pl != null) {
+                add(
+                    SiliconPopupMenu.Entry.Action(
+                        label = if (pl.isPinned) "Unpin from top" else "Pin to top",
+                        iconRes = R.drawable.ic_push_pin
+                    ) { togglePinPlaylist(pl.id) }
+                )
+            }
+            add(SiliconPopupMenu.Entry.Action("Pin to home", iconRes = R.drawable.ic_push_pin) {
+                pinPlaylistToHome(playlistId ?: FAVORITES_PLAYLIST_ID, title)
+            })
+            if (!isFavorites && pl != null) {
+                add(SiliconPopupMenu.Entry.Action("Rename playlist", iconRes = R.drawable.ic_edit) {
+                    showRenameDialog(
+                        LibraryEntryUiItem(id = pl.id, title = pl.title, kind = LibraryEntryKind.Playlist)
+                    )
+                })
+            }
+            add(SiliconPopupMenu.Entry.Action("Export to file\u2026", iconRes = R.drawable.ic_save) {
+                showPlaylistExport(pl ?: favoritesAsStoredPlaylist(entries))
+            })
+            add(SiliconPopupMenu.Entry.Action("Export audio", iconRes = R.drawable.ic_file_download, enabled = false) {})
+            add(SiliconPopupMenu.Entry.Action("Share playlist\u2026", iconRes = R.drawable.ic_share) {
+                sharePlaylistText(title, entries)
+            })
+            add(SiliconPopupMenu.Entry.Action("Duplicate playlist", iconRes = R.drawable.ic_content_copy) {
+                if (isFavorites) {
+                    val copy = StoredPlaylist(title = "Favorites (Copy)", entries = entries)
+                    persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
+                    Toast.makeText(requireContext(), "Duplicated to \"${copy.title}\"", Toast.LENGTH_SHORT).show()
+                } else if (playlistId != null) {
+                    duplicatePlaylist(playlistId)
+                }
+            })
+            if (!isFavorites && pl != null) {
+                add(SiliconPopupMenu.Entry.Action("Delete playlist", iconRes = R.drawable.ic_delete) {
+                    confirmDeleteItem(
+                        LibraryEntryUiItem(id = pl.id, title = pl.title, kind = LibraryEntryKind.Playlist)
+                    )
+                })
+            }
+            add(SiliconPopupMenu.Entry.Action("Delete all entries", iconRes = R.drawable.ic_delete) {
+                confirmDeleteAllEntries(isFavorites, playlistId, title)
+            })
+        }
+        SiliconPopupMenu.show(anchor, items)
+    }
+
+    private fun showPlaylistTrackMenu(item: LibraryEntryUiItem, anchor: View) {
+        val entries = activePlaylistEntries()
+        val index = entries.indexOfFirst { it.id == item.id }
+        val source = item.sourcePath ?: item.id
+        val localFile = File(source).takeIf { it.isFile }
+        val isRemote = source.startsWith("http://", ignoreCase = true) ||
+            source.startsWith("https://", ignoreCase = true) ||
+            source.startsWith("smb://", ignoreCase = true)
+
+        val menuItems = buildList {
+            add(SiliconPopupMenu.Entry.Action("Play", iconRes = R.drawable.ic_play_arrow) {
+                callbacks?.onPlayTrack(source, item.title, item.artistName)
+            })
+            add(SiliconPopupMenu.Entry.Action("Play with\u2026", iconRes = R.drawable.ic_tune) {
+                callbacks?.onPlayWithTrack(source, item.title)
+            })
+            if (!isRemote && localFile != null) {
+                add(SiliconPopupMenu.Entry.Action("Export audio", iconRes = R.drawable.ic_file_download) {
+                    callbacks?.onExportTrack(source, item.title)
+                })
+            }
+            add(SiliconPopupMenu.Entry.Action("Remove from playlist", iconRes = R.drawable.ic_delete) {
+                removeEntryFromActivePlaylist(item.id)
+            })
+            if (!isRemote && localFile != null) {
+                add(SiliconPopupMenu.Entry.Action("Open location", iconRes = R.drawable.ic_folder_open) {
+                    callbacks?.onOpenLocation(source)
+                })
+            }
+            if (isRemote) {
+                add(SiliconPopupMenu.Entry.Action("Copy URL", iconRes = R.drawable.ic_content_copy) {
+                    val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("URL", source))
+                    Toast.makeText(requireContext(), "Copied URL", Toast.LENGTH_SHORT).show()
+                })
+            } else if (localFile != null) {
+                add(SiliconPopupMenu.Entry.Action("Share", iconRes = R.drawable.ic_share) {
+                    runCatching {
+                        val uri = FileProvider.getUriForFile(
+                            requireContext(),
+                            "${requireContext().packageName}.fileprovider",
+                            localFile
+                        )
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "audio/*"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(intent, "Share track"))
+                    }
+                })
+            }
+            add(SiliconPopupMenu.Entry.Action("Info", iconRes = R.drawable.ic_info) {
+                TrackInfoXmlDialog.show(
+                    requireContext(),
+                    listOf(
+                        TrackInfoXmlDialog.InfoSection(
+                            "Track",
+                            listOf(
+                                "Title" to item.title,
+                                "Artist" to (item.artistName?.takeIf { it.isNotBlank() } ?: "Unknown Artist"),
+                                "Source" to source
+                            )
+                        )
+                    )
+                )
+            })
+            add(SiliconPopupMenu.Entry.Action("Refresh metadata", iconRes = R.drawable.ic_refresh) {
+                refreshData()
+            })
+            if (trackSortMode == PlaylistEntrySortMode.Custom && index >= 0) {
+                add(
+                    SiliconPopupMenu.Entry.Action(
+                        label = "Move up",
+                        iconRes = R.drawable.ic_arrow_upward,
+                        enabled = index > 0
+                    ) { moveEntryInActivePlaylist(index, index - 1) }
+                )
+                add(
+                    SiliconPopupMenu.Entry.Action(
+                        label = "Move down",
+                        iconRes = R.drawable.ic_arrow_downward,
+                        enabled = index < entries.lastIndex
+                    ) { moveEntryInActivePlaylist(index, index + 1) }
+                )
+            }
+        }
+        SiliconPopupMenu.show(anchor, menuItems)
+    }
+
+    private fun confirmRemoveSelectedEntries() {
+        val ids = selectedEntryIds.toSet()
+        if (ids.isEmpty()) return
+        MaterialAlertDialogBuilder(requireContext()).setTitle("Remove ${formatCount(ids.size, "track", "tracks")}?")
+            .setPositiveButton("Remove") { _, _ ->
+                val next = when (val detail = activeDetail) {
+                    DetailScreen.Favorites -> removeFavoriteTracks(playlistState, ids)
+                    is DetailScreen.Playlist -> removeStoredPlaylistEntries(playlistState, detail.playlistId, ids)
+                    else -> return@setPositiveButton
+                }
+                selectedEntryIds.clear()
+                persistPlaylistState(next)
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun removeEntryFromActivePlaylist(entryId: String) {
+        val next = when (val detail = activeDetail) {
+            DetailScreen.Favorites -> playlistState.copy(
+                favorites = playlistState.favorites.filterNot { it.id == entryId }
+            )
+            is DetailScreen.Playlist -> playlistState.copy(
+                playlists = playlistState.playlists.map { pl ->
+                    if (pl.id == detail.playlistId) {
+                        pl.copy(entries = pl.entries.filterNot { it.id == entryId }, updatedAtMs = System.currentTimeMillis())
+                    } else pl
+                }
+            )
+            else -> return
+        }
+        persistPlaylistState(next)
+    }
+
+    private fun moveEntryInActivePlaylist(fromIndex: Int, toIndex: Int) {
+        val entries = activePlaylistEntries()
+        val entry = entries.getOrNull(fromIndex) ?: return
+        val offset = toIndex - fromIndex
+        if (toIndex !in entries.indices || offset == 0) return
+        val updated = when (val detail = activeDetail) {
+            DetailScreen.Favorites -> moveFavoriteTrack(playlistState, entry.id, offset)
+            is DetailScreen.Playlist -> moveStoredPlaylistEntry(playlistState, detail.playlistId, entry.id, offset)
+            else -> return
+        }
+        persistPlaylistState(updated)
+    }
+
+    private fun confirmDeleteAllEntries(isFavorites: Boolean, playlistId: String?, title: String) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Delete all entries in $title?")
+            .setPositiveButton("Delete all") { _, _ ->
+                val next = if (isFavorites) {
+                    playlistState.copy(favorites = emptyList())
+                } else {
+                    playlistState.copy(
+                        playlists = playlistState.playlists.map { pl ->
+                            if (pl.id == playlistId) pl.copy(entries = emptyList(), updatedAtMs = System.currentTimeMillis())
+                            else pl
+                        }
+                    )
+                }
+                persistPlaylistState(next)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun togglePinPlaylist(playlistId: String) {
+        val playlist = playlistState.playlists.firstOrNull { it.id == playlistId } ?: return
+        persistPlaylistState(setStoredPlaylistPinned(playlistState, playlistId, !playlist.isPinned))
+    }
+
+    private fun togglePinFolder(folderId: String) {
+        persistPlaylistState(togglePinPlaylistFolder(playlistState, folderId))
+    }
+
+    private fun duplicatePlaylist(playlistId: String) {
+        val src = playlistState.playlists.firstOrNull { it.id == playlistId } ?: return
+        val copy = StoredPlaylist(
+            title = "${src.title} (Copy)",
+            folderId = src.folderId,
+            entries = src.entries,
+            customArtworkUri = src.customArtworkUri
+        )
+        persistPlaylistState(playlistState.copy(playlists = playlistState.playlists + copy))
+        Toast.makeText(requireContext(), "Duplicated playlist", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun pinPlaylistToHome(playlistId: String, title: String) {
+        val ctx = context ?: return
+        val configDir = DomainStoreDirs.configDir ?: ctx.filesDir
+        val path = "playlist://$playlistId"
+        val current = readPinnedHomeEntries(configDir, maxItems = PINNED_HOME_ENTRIES_LIMIT)
+        if (current.any { samePath(it.path, path) }) {
+            writePinnedHomeEntries(configDir, current.filterNot { samePath(it.path, path) }, maxItems = PINNED_HOME_ENTRIES_LIMIT)
+        } else pinHomeEntries(listOf(HomePinnedEntry(path = path, isFolder = true, title = title)))
+    }
+
+    private fun pinHomeEntries(entries: List<HomePinnedEntry>) {
+        if (entries.isEmpty()) return
+        val ctx = requireContext()
+        val configDir = DomainStoreDirs.configDir ?: ctx.filesDir
+        val current = readPinnedHomeEntries(configDir, maxItems = PINNED_HOME_ENTRIES_LIMIT)
+        val updated = entries.fold(current) { state, entry -> buildUpdatedPinnedHomeEntries(state, entry) }
+        val persist = { writePinnedHomeEntries(configDir, updated, maxItems = PINNED_HOME_ENTRIES_LIMIT) }
+        if (current.any { old -> updated.none { samePath(it.path, old.path) } }) {
+            MaterialAlertDialogBuilder(ctx).setTitle("Pin limit reached")
+                .setMessage("Replace older pinned items?")
+                .setPositiveButton("Pin") { _, _ -> persist() }
+                .setNegativeButton("Cancel", null).show()
+        } else persist()
+    }
+
+    private var pendingExport: Pair<StoredPlaylist, PlaylistExportFormat>? = null
+    private val exportDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
+        val pending = pendingExport
+        pendingExport = null
+        if (uri == null || pending == null) return@registerForActivityResult
+        val ctx = requireContext()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val success = withContext(Dispatchers.IO) { exportPlaylistToUri(ctx, uri, pending.first, pending.second) }
+            Toast.makeText(ctx, if (success) "Playlist exported" else "Export failed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showPlaylistExport(playlist: StoredPlaylist) {
+        val formats = PlaylistExportFormat.entries
+        MaterialAlertDialogBuilder(requireContext()).setTitle("Export playlist")
+            .setItems(formats.map { it.displayName }.toTypedArray()) { _, index ->
+                val format = formats[index]
+                pendingExport = playlist to format
+                exportDocument.launch(suggestedPlaylistExportFileName(playlist, format))
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun sharePlaylistText(title: String, entries: List<PlaylistTrackEntry>) {
+        sharePlaylist(requireContext(), StoredPlaylist(title = title, entries = entries))
+    }
+
+    private fun showSortMenu(anchor: View) {
+        val entries = PlaylistSortMode.entries.map { mode ->
+            SiliconPopupMenu.Entry.Action(
+                label = mode.label,
+                iconRes = if (mode == sortMode) R.drawable.ic_check else null,
+                tintIconPrimary = mode == sortMode
+            ) {
+                sortMode = mode
+                requireContext().corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE).edit().putString(AppPreferenceKeys.LIBRARY_PLAYLIST_SORT_MODE, mode.storageValue).apply()
+                rebuildUi()
+            }
+        }
+        SiliconPopupMenu.show(anchor, entries)
+    }
+
+    private fun showTrackSortMenu(anchor: View) {
+        val entries = PlaylistEntrySortMode.entries.map { mode ->
+            SiliconPopupMenu.Entry.Action(
+                label = mode.label,
+                iconRes = if (mode == trackSortMode) R.drawable.ic_check else null,
+                tintIconPrimary = mode == trackSortMode
+            ) {
+                trackSortMode = mode
+                rebuildUi()
+            }
+        }
+        SiliconPopupMenu.show(anchor, entries)
+    }
+
+    private fun showCreateChooserDialog() {
+        val options = arrayOf("New playlist", "New folder")
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Create")
+            .setItems(options) { _, which ->
+                if (which == 0) showNameInputDialog("New playlist", "") { name -> createPlaylist(name) }
+                else showNameInputDialog("New folder", "") { name -> createFolder(name) }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showRenameDialog(item: LibraryEntryUiItem) {
+        showNameInputDialog("Rename", item.title) { newName ->
+            val updated = when (item.kind) {
+                LibraryEntryKind.Folder -> renamePlaylistFolder(playlistState, item.id, newName)
+                LibraryEntryKind.Playlist -> renameStoredPlaylist(playlistState, item.id, newName)
+                else -> return@showNameInputDialog
+            }
+            persistPlaylistState(updated)
+        }
+    }
+
+    private fun confirmDeleteItem(item: LibraryEntryUiItem) {
+        if (item.kind == LibraryEntryKind.Folder) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Delete ${item.title}?")
+                .setMessage("Keep playlists in the parent folder or delete all contained playlists?")
+                .setPositiveButton("Keep playlists") { _, _ ->
+                    persistPlaylistState(deletePlaylistFolder(playlistState, item.id, false))
+                }
+                .setNeutralButton("Delete all") { _, _ ->
+                    persistPlaylistState(deletePlaylistFolder(playlistState, item.id, true))
+                }
+                .setNegativeButton("Cancel", null).show()
+            return
+        }
+        if (item.kind != LibraryEntryKind.Playlist) return
+        MaterialAlertDialogBuilder(requireContext()).setTitle("Delete ${item.title}?")
+            .setPositiveButton("Delete") { _, _ ->
+                if ((activeDetail as? DetailScreen.Playlist)?.playlistId == item.id) activeDetail = null
+                persistPlaylistState(removeStoredPlaylist(playlistState, item.id))
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun createPlaylist(title: String) {
+        val next = playlistState.copy(
+            playlists = playlistState.playlists + StoredPlaylist(title = title, folderId = selectedPlaylistFolderId)
+        )
+        persistPlaylistState(next)
+    }
+
+    private fun createFolder(title: String) {
+        persistPlaylistState(createPlaylistFolder(playlistState, title, selectedPlaylistFolderId).first)
+    }
+
+    private fun persistPlaylistState(next: PlaylistLibraryState) {
+        val ctx = context ?: return
+        playlistState = next
+        rebuildUi()
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val prefs = ctx.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+            runCatching { writePlaylistLibraryState(prefs, next) }
+        }
+    }
+
+    private fun showNameInputDialog(title: String, initial: String, onConfirm: (String) -> Unit) {
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val container = FrameLayout(ctx).apply {
+            setPadding((24 * density).toInt(), (12 * density).toInt(), (24 * density).toInt(), 0)
+        }
+        val edit = EditText(ctx).apply {
+            setText(initial)
+            setSelection(initial.length)
+            hint = "Name"
+            isSingleLine = true
+        }
+        container.addView(edit)
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(title)
+            .setView(container)
+            .setPositiveButton("Save") { _, _ ->
+                val value = edit.text?.toString()?.trim().orEmpty()
+                if (value.isNotEmpty()) {
+                    onConfirm(value)
+                } else {
+                    Toast.makeText(ctx, "Name cannot be empty", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun formatCount(count: Int, singular: String, plural: String): String =
+        "$count ${if (count == 1) singular else plural}"
+
+    private class LibraryTabsPagerAdapter(
+        private val artworkScope: CoroutineScope,
+        private val onItemClick: (LibraryEntryUiItem) -> Unit,
+        private val onMoreClick: (LibraryEntryUiItem, View) -> Unit,
+        private val onSortClick: (View) -> Unit,
+        private val onAlbumLayoutToggle: (Boolean) -> Unit,
+        private val onBreadcrumbClick: (String?) -> Unit
+    ) : RecyclerView.Adapter<LibraryTabsPagerAdapter.PageVH>() {
+
+        private var playlists: List<LibraryListRow> = emptyList()
+        private var albums: List<LibraryListRow> = emptyList()
+        private var artists: List<LibraryListRow> = emptyList()
+        private var tracks: List<LibraryListRow> = emptyList()
+        private var albumsGridMode: Boolean = true
+        private var bottomPadPx: Int = 0
+        private var syncState = LibrarySyncState()
+
+        class PageVH(
+            val container: FrameLayout,
+            val recyclerView: RecyclerView,
+            val emptyView: ItemLibraryEmptyStateBinding,
+            val listAdapter: LibraryCollectionAdapter
+        ) : RecyclerView.ViewHolder(container)
+
+        override fun getItemCount(): Int = 4
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageVH {
+            val ctx = parent.context
+            val container = FrameLayout(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            val rv = RecyclerView(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                clipToPadding = false
+                layoutManager = LinearLayoutManager(ctx)
+            }
+            val empty = ItemLibraryEmptyStateBinding.inflate(LayoutInflater.from(ctx), container, false)
+            empty.root.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER)
+            empty.root.visibility = View.GONE
+            val adapter = LibraryCollectionAdapter(
+                artworkScope = artworkScope,
+                onClick = onItemClick,
+                onMoreClick = onMoreClick,
+                onSortClick = onSortClick,
+                onAlbumLayoutToggle = onAlbumLayoutToggle,
+                onBreadcrumbClick = onBreadcrumbClick
+            )
+            rv.adapter = adapter
+            container.addView(rv)
+            container.addView(empty.root)
+            return PageVH(container, rv, empty, adapter)
+        }
+
+        override fun onBindViewHolder(holder: PageVH, position: Int) {
+            val ctx = holder.recyclerView.context
+            val density = ctx.resources.displayMetrics.density
+            val topPad = ((if (position == 0) 14 else 16) * density).toInt()
+            val bottomPad = bottomPadPx + (16 * density).toInt()
+            val sidePad = ((if (position == 1 && albumsGridMode) 10 else 16) * density).toInt()
+            holder.recyclerView.setPadding(sidePad, topPad, sidePad, bottomPad)
+
+            if (position == 1 && albumsGridMode) {
+                val glm = holder.recyclerView.layoutManager as? GridLayoutManager
+                val width = holder.recyclerView.width.takeIf { it > 0 } ?: ctx.resources.displayMetrics.widthPixels
+                val spans = (((width / density) - 32 + 12) / (156 + 12)).toInt().coerceAtLeast(1)
+                if (glm == null || glm.spanCount != spans) {
+                    holder.recyclerView.layoutManager = GridLayoutManager(ctx, spans).apply {
+                        spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                            override fun getSpanSize(pos: Int): Int =
+                                if (holder.listAdapter.isFullSpan(pos)) spans else 1
+                        }
+                    }
+                }
+            } else if (holder.recyclerView.layoutManager !is LinearLayoutManager ||
+                holder.recyclerView.layoutManager is GridLayoutManager
+            ) {
+                holder.recyclerView.layoutManager = LinearLayoutManager(ctx)
+            }
+
+            val rows = when (position) {
+                0 -> playlists
+                1 -> albums
+                2 -> artists
+                else -> tracks
+            }
+            holder.listAdapter.submitList(rows)
+            val noun = when (position) {
+                1 -> "albums"
+                2 -> "artists"
+                else -> "tracks"
+            }
+            if (rows.isEmpty() && position != 0) {
+                bindLibraryEmptyState(holder.emptyView, LibraryListRow.Empty(
+                    "empty:$noun",
+                    if (syncState.isScanning) "Scanning library…" else "No $noun yet",
+                    if (syncState.isScanning) "Indexing tracks…" else "${noun.replaceFirstChar { it.uppercase() }} from your media library will appear here.",
+                    if (syncState.isScanning) "${syncState.scannedFiles} files · ${syncState.indexedTracks} tracks" else null,
+                    centered = true
+                ))
+            }
+            holder.emptyView.root.isVisible = rows.isEmpty() && position != 0
+            holder.emptyView.root.translationY = -bottomPadPx / 2f
+
+        }
+
+        fun updateData(
+            playlists: List<LibraryListRow>,
+            albums: List<LibraryListRow>,
+            artists: List<LibraryListRow>,
+            tracks: List<LibraryListRow>,
+            albumsGridMode: Boolean,
+            bottomInsetPx: Int,
+            syncState: LibrarySyncState
+        ) {
+            val changed = booleanArrayOf(
+                this.playlists != playlists || this.bottomPadPx != bottomInsetPx,
+                this.albums != albums || this.albumsGridMode != albumsGridMode || this.bottomPadPx != bottomInsetPx || this.syncState != syncState,
+                this.artists != artists || this.bottomPadPx != bottomInsetPx || this.syncState != syncState,
+                this.tracks != tracks || this.bottomPadPx != bottomInsetPx || this.syncState != syncState
+            )
+            this.syncState = syncState
+            this.playlists = playlists
+            this.albums = albums
+            this.artists = artists
+            this.tracks = tracks
+            this.albumsGridMode = albumsGridMode
+            this.bottomPadPx = bottomInsetPx
+            changed.forEachIndexed { position, needsUpdate ->
+                if (needsUpdate) notifyItemChanged(position)
+            }
+
+        }
+
+        fun updateBottomInset(bottomInsetPx: Int) {
+            this.bottomPadPx = bottomInsetPx
+            notifyDataSetChanged()
+        }
+    }
+}
