@@ -54,6 +54,7 @@
             android:id="@+id/storagePermissionContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:clipToPadding="false"
             android:paddingHorizontal="20dp"
             android:paddingVertical="24dp">
 

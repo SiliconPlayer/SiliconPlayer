@@ -290,6 +290,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="?android:attr/colorBackground"
+            android:clipChildren="false"
             android:clipToPadding="false"
             android:paddingHorizontal="12dp"
             android:paddingTop="16dp"
@@ -299,6 +300,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:clipChildren="false"
                 android:orientation="vertical">
 
                 <TextView
@@ -320,7 +322,7 @@
                     android:focusable="true"
                     app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
                     app:cardCornerRadius="12dp"
-                    app:cardElevation="0dp"
+                    app:cardElevation="1dp"
                     app:strokeWidth="0dp">
 
                     <LinearLayout
@@ -372,7 +374,7 @@
                     android:focusable="true"
                     app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
                     app:cardCornerRadius="12dp"
-                    app:cardElevation="0dp"
+                    app:cardElevation="1dp"
                     app:strokeWidth="0dp">
 
                     <LinearLayout
@@ -423,7 +425,7 @@
                     android:focusable="true"
                     app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
                     app:cardCornerRadius="12dp"
-                    app:cardElevation="0dp"
+                    app:cardElevation="1dp"
                     app:strokeWidth="0dp">
 
                     <LinearLayout

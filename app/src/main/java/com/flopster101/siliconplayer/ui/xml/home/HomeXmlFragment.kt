@@ -708,8 +708,11 @@ class HomeXmlFragment : XmlAnimationScaleFragment() {
             return card.root
         }
 
-        fun addRow(cards: List<View>, trailingSpacerCount: Int) {
-            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addRow(cards: List<View>, trailingSpacerCount: Int = 0, topMarginPx: Int = 0) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+            }
             cards.forEachIndexed { index, card ->
                 val lp = LinearLayout.LayoutParams(0, cardHeightPx, 1f)
                 if (index > 0) lp.marginStart = gapPx
@@ -727,30 +730,15 @@ class HomeXmlFragment : XmlAnimationScaleFragment() {
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                )
+                ).apply { topMargin = topMarginPx }
             )
         }
 
         if (availableDp >= 600) {
-            // Compose lays quick actions out on a four-slot grid on wide screens.
             addRow(specs.map(::makeCard), trailingSpacerCount = 1)
         } else {
-            addRow(specs.take(2).map(::makeCard), trailingSpacerCount = 0)
-            val networkRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            networkRow.addView(
-                makeCard(specs[2]),
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    cardHeightPx
-                )
-            )
-            container.addView(
-                networkRow,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = gapPx }
-            )
+            addRow(specs.take(2).map(::makeCard))
+            addRow(listOf(makeCard(specs[2])), topMarginPx = gapPx)
         }
     }
 
