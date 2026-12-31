@@ -203,6 +203,7 @@ internal object LibraryAddTracksXmlDialogs {
         val supportedExtensions = runCatching { NativeBridge.getSupportedExtensions().toSet() }.getOrDefault(emptySet())
         StorageFilePickerXmlSheet.show(
             context = context,
+            sessionKey = StorageFilePickerXmlSheet.SessionKey.PlaylistAddTracks,
             title = "Add from Storage",
             singleSelect = false,
             fileFilter = { fileMatchesSupportedExtensions(it, supportedExtensions) },

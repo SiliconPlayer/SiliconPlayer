@@ -3032,6 +3032,7 @@ internal class LibraryXmlFragment : XmlAnimationScaleFragment() {
         val ctx = context ?: return
         StorageFilePickerXmlSheet.show(
             context = ctx,
+            sessionKey = StorageFilePickerXmlSheet.SessionKey.PlaylistImport,
             title = "Import playlist",
             singleSelect = true,
             fileFilter = { isSupportedPlaylistFile(it) },

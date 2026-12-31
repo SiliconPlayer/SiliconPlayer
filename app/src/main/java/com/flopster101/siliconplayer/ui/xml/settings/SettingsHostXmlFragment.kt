@@ -1157,6 +1157,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 if (isAdded) {
                     StorageFilePickerXmlSheet.show(
                         context = requireContext(),
+                        sessionKey = StorageFilePickerXmlSheet.SessionKey.SoundFonts,
                         title = "Add SoundFont",
                         singleSelect = true,
                         fileFilter = ::isSoundFontFile,

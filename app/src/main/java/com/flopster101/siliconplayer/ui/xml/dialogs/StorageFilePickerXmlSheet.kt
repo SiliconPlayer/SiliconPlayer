@@ -41,6 +41,14 @@ import java.io.File
 
 internal object StorageFilePickerXmlSheet {
 
+    enum class SessionKey {
+        PlaylistAddTracks,
+        PlaylistImport,
+        SoundFonts
+    }
+
+    private val rememberedDirectories = mutableMapOf<SessionKey, String>()
+
     private data class Descriptor(
         val rootPath: String,
         val label: String,
@@ -54,6 +62,7 @@ internal object StorageFilePickerXmlSheet {
 
     fun show(
         context: Context,
+        sessionKey: SessionKey,
         title: String = "Select File",
         initialDirectory: File? = null,
         singleSelect: Boolean = true,
@@ -88,6 +97,13 @@ internal object StorageFilePickerXmlSheet {
             )
         }
         fun chooseInitialDirectory(): File {
+            rememberedDirectories[sessionKey]?.let { path ->
+                val remembered = File(path)
+                if (remembered.exists() && remembered.canRead() && remembered.isDirectory) {
+                    return remembered
+                }
+                rememberedDirectories.remove(sessionKey)
+            }
             if (initialDirectory != null && initialDirectory.exists() && initialDirectory.canRead()) {
                 return if (initialDirectory.isDirectory) initialDirectory else initialDirectory.parentFile ?: initialDirectory
             }
@@ -98,6 +114,7 @@ internal object StorageFilePickerXmlSheet {
         }
 
         var currentDirectory = chooseInitialDirectory()
+        rememberedDirectories[sessionKey] = currentDirectory.absolutePath
         val selectedFiles = LinkedHashMap<String, File>()
         lateinit var adapter: StorageRowsAdapter
         var navigationGeneration = 0
@@ -234,6 +251,7 @@ internal object StorageFilePickerXmlSheet {
             }
             val direction = directoryDirection(currentDirectory, target)
             currentDirectory = target
+            rememberedDirectories[sessionKey] = target.absolutePath
             val generation = ++navigationGeneration
             val content = binding.frameStoragePickerContent
             val header = binding.layoutStoragePickerDirectory
