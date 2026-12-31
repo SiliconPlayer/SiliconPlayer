@@ -232,19 +232,18 @@ data class VisualizationConfigSnapshot(
                     scope.lineColorModeWithArtwork == VisualizationOscColorMode.Artwork
                 else -> false
             }
-            val scrim = if (hasArtwork && visUsesArtworkColor) {
-                0xFF000000.toInt()
-            } else if (theme.isLight) {
-                0xFFFFFFFF.toInt()
-            } else {
-                0xFF000000.toInt()
+            val scrim = when {
+                mode == VisualizationMode.Starfield -> Color.Black
+                hasArtwork && visUsesArtworkColor -> Color.Black
+                theme.isLight -> Color.White
+                else -> Color.Black
             }
             return VisualizationConfigSnapshot(
                 mode = nativeMode(mode),
                 primaryColorArgb = theme.primaryArgb,
                 surfaceColorArgb = surface,
                 contrastMode = contrastMode,
-                contrastScrimColorArgb = scrim,
+                contrastScrimColorArgb = scrim.toArgb(),
                 showArtworkBackground = showArtwork,
                 monochromeBackdrop = star?.monochromeBackdrop == true,
                 channelScopeAntialiasMethod = scope.antialiasMethod.nativeValue,
