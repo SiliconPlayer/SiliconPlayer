@@ -16,8 +16,15 @@ import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
+import androidx.interpolator.view.animation.FastOutLinearInInterpolator
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.SimpleItemAnimator
+import androidx.transition.ChangeBounds
+import androidx.transition.Fade
+import androidx.transition.TransitionManager
+import androidx.transition.TransitionSet
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.databinding.ItemStorageLocationChipBinding
 import com.flopster101.siliconplayer.databinding.SheetStorageFilePickerBinding
@@ -93,6 +100,8 @@ internal object StorageFilePickerXmlSheet {
         var currentDirectory = chooseInitialDirectory()
         val selectedFiles = LinkedHashMap<String, File>()
         lateinit var adapter: StorageRowsAdapter
+        var navigationGeneration = 0
+        var navigatingOut = false
 
         val sheet = BottomSheetDialog(context)
         val height = (context.resources.displayMetrics.heightPixels * 0.88f).toInt()
@@ -105,7 +114,8 @@ internal object StorageFilePickerXmlSheet {
         val chips = mutableListOf<Pair<ItemStorageLocationChipBinding, Descriptor>>()
         var updatingChips = false
         lateinit var updateChips: () -> Unit
-        lateinit var reload: () -> Unit
+        lateinit var applyDirectoryContent: (Boolean) -> Unit
+        lateinit var navigateTo: (File, Boolean) -> Unit
         if (descriptors.size > 1) {
             binding.scrollStoragePickerLocations.isVisible = true
             descriptors.forEach { descriptor ->
@@ -121,10 +131,10 @@ internal object StorageFilePickerXmlSheet {
                 chipBinding.root.isCheckable = true
                 chipBinding.root.isChecked = currentDirectory.absolutePath.startsWith(descriptor.rootPath)
                 chipBinding.root.setOnClickListener {
+                    if (navigatingOut) return@setOnClickListener
                     val root = File(descriptor.rootPath)
                     if (root.exists() && root.canRead()) {
-                        currentDirectory = root
-                        reload()
+                        navigateTo(root, true)
                     } else {
                         updateChips()
                     }
@@ -142,24 +152,49 @@ internal object StorageFilePickerXmlSheet {
             updatingChips = false
         }
 
-        fun updateHeader() {
+        fun updateHeader(animate: Boolean = true) {
             val count = selectedFiles.size
             val showConfirm = !singleSelect && count > 0
-            binding.btnStoragePickerConfirm.isVisible = showConfirm
-            if (showConfirm) binding.btnStoragePickerConfirm.text = "Select ($count)"
+            val confirmText = "Select ($count)"
             val filesInDir = adapter.rows.filterNot { it.isDirectory }
             val allSelected = filesInDir.isNotEmpty() && filesInDir.all { selectedFiles.containsKey(it.file.absolutePath) }
-            binding.btnStoragePickerSelectAll.isVisible = !singleSelect && filesInDir.isNotEmpty()
-            binding.btnStoragePickerSelectAll.text = if (allSelected) "Deselect folder" else "Select all"
+            val showSelectAll = !singleSelect && filesInDir.isNotEmpty()
+            val selectAllText = if (allSelected) "Deselect folder" else "Select all"
+            val changed = binding.btnStoragePickerConfirm.isVisible != showConfirm ||
+                binding.btnStoragePickerSelectAll.isVisible != showSelectAll ||
+                (showConfirm && binding.btnStoragePickerConfirm.text.toString() != confirmText) ||
+                (showSelectAll && binding.btnStoragePickerSelectAll.text.toString() != selectAllText)
+            if (animate && changed && binding.root.isLaidOut) {
+                val transition = TransitionSet()
+                    .addTransition(ChangeBounds())
+                    .addTransition(Fade())
+                    .setDuration(200L)
+                    .setInterpolator(FastOutSlowInInterpolator())
+                TransitionManager.beginDelayedTransition(binding.root, transition)
+            }
+            binding.btnStoragePickerConfirm.isVisible = showConfirm
+            if (showConfirm) binding.btnStoragePickerConfirm.text = confirmText
+            binding.btnStoragePickerSelectAll.isVisible = showSelectAll
+            if (showSelectAll) binding.btnStoragePickerSelectAll.text = selectAllText
         }
 
-        reload = {
+        applyDirectoryContent = { animateHeader ->
             binding.tvStoragePickerDirName.text = currentDirectory.name.ifBlank { currentDirectory.absolutePath }
             binding.tvStoragePickerDirPath.text = currentDirectory.absolutePath
             val parent = currentDirectory.parentFile
             val canGoUp = parent != null && currentDirectory.absolutePath != "/"
             binding.btnStoragePickerUp.isEnabled = canGoUp
-            binding.btnStoragePickerUp.alpha = if (canGoUp) 1f else 0.38f
+            val upAlpha = if (canGoUp) 1f else 0.38f
+            binding.btnStoragePickerUp.animate().cancel()
+            if (animateHeader) {
+                binding.btnStoragePickerUp.animate()
+                    .alpha(upAlpha)
+                    .setDuration(180L)
+                    .setInterpolator(FastOutSlowInInterpolator())
+                    .start()
+            } else {
+                binding.btnStoragePickerUp.alpha = upAlpha
+            }
 
             val raw = runCatching { currentDirectory.listFiles().orEmpty() }.getOrDefault(emptyArray())
             val dirs = raw
@@ -173,8 +208,89 @@ internal object StorageFilePickerXmlSheet {
             binding.rvStoragePickerFiles.isVisible = rows.isNotEmpty()
             binding.tvStoragePickerEmpty.isVisible = rows.isEmpty()
             binding.tvStoragePickerEmpty.text = emptyText
+            (binding.rvStoragePickerFiles.layoutManager as? LinearLayoutManager)
+                ?.scrollToPositionWithOffset(0, 0)
             updateChips()
-            updateHeader()
+            updateHeader(animateHeader)
+        }
+
+        fun directoryDirection(from: File, to: File): Int {
+            val fromPath = from.absolutePath
+            val toPath = to.absolutePath
+            if (fromPath == toPath) return 0
+            val fromPrefix = if (fromPath == "/") "/" else "$fromPath/"
+            val toPrefix = if (toPath == "/") "/" else "$toPath/"
+            return when {
+                toPath.startsWith(fromPrefix) -> 1
+                fromPath.startsWith(toPrefix) -> -1
+                else -> 1
+            }
+        }
+
+        navigateTo = navigateTo@{ target, animate ->
+            if (target.absolutePath == currentDirectory.absolutePath) {
+                updateChips()
+                return@navigateTo
+            }
+            val direction = directoryDirection(currentDirectory, target)
+            currentDirectory = target
+            val generation = ++navigationGeneration
+            val content = binding.frameStoragePickerContent
+            val header = binding.layoutStoragePickerDirectory
+            val upButton = binding.btnStoragePickerUp
+            content.animate().cancel()
+            header.animate().cancel()
+            upButton.animate().cancel()
+            if (!animate || direction == 0 || !binding.root.isLaidOut) {
+                navigatingOut = false
+                content.alpha = 1f
+                content.translationX = 0f
+                header.alpha = 1f
+                header.translationX = 0f
+                applyDirectoryContent(false)
+                return@navigateTo
+            }
+            navigatingOut = true
+            val flow = if (binding.root.layoutDirection == View.LAYOUT_DIRECTION_RTL) -direction else direction
+            val density = context.resources.displayMetrics.density
+            val contentOffset = 24f * density * flow
+            val headerOffset = 12f * density * flow
+            val exitDuration = 110L
+            val enterDuration = 220L
+            val enterEasing = FastOutSlowInInterpolator()
+            content.animate()
+                .alpha(0f)
+                .translationX(-contentOffset)
+                .setDuration(exitDuration)
+                .setInterpolator(FastOutLinearInInterpolator())
+                .withEndAction {
+                    if (generation != navigationGeneration) return@withEndAction
+                    navigatingOut = false
+                    applyDirectoryContent(true)
+                    content.translationX = contentOffset
+                    content.alpha = 0f
+                    header.translationX = headerOffset
+                    header.alpha = 0f
+                    content.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setDuration(enterDuration)
+                        .setInterpolator(enterEasing)
+                        .start()
+                    header.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setDuration(enterDuration)
+                        .setInterpolator(enterEasing)
+                        .start()
+                }
+                .start()
+            header.animate()
+                .alpha(0f)
+                .translationX(-headerOffset)
+                .setDuration(exitDuration)
+                .setInterpolator(FastOutLinearInInterpolator())
+                .start()
         }
 
         adapter = StorageRowsAdapter(
@@ -182,11 +298,11 @@ internal object StorageFilePickerXmlSheet {
             fileIcon = fileIcon,
             singleSelect = singleSelect,
             isSelected = { selectedFiles.containsKey(it.absolutePath) },
-            onClick = { row ->
+            onClick = onClick@{ row ->
+                if (navigatingOut) return@onClick
                 if (row.isDirectory) {
                     if (row.file.canRead()) {
-                        currentDirectory = row.file
-                        reload()
+                        navigateTo(row.file, true)
                     }
                 } else if (singleSelect) {
                     sheet.dismiss()
@@ -194,20 +310,22 @@ internal object StorageFilePickerXmlSheet {
                 } else {
                     val key = row.file.absolutePath
                     if (selectedFiles.containsKey(key)) selectedFiles.remove(key) else selectedFiles[key] = row.file
-                    adapter.notifyDataSetChanged()
+                    adapter.notifyFileSelectionChanged(key)
                     updateHeader()
                 }
             }
         )
         binding.rvStoragePickerFiles.layoutManager = LinearLayoutManager(context)
         binding.rvStoragePickerFiles.adapter = adapter
+        (binding.rvStoragePickerFiles.itemAnimator as? SimpleItemAnimator)
+            ?.supportsChangeAnimations = false
 
         binding.btnStoragePickerClose.setOnClickListener { sheet.dismiss() }
         binding.btnStoragePickerUp.setOnClickListener {
+            if (navigatingOut) return@setOnClickListener
             val parent = currentDirectory.parentFile
             if (parent != null && parent.canRead()) {
-                currentDirectory = parent
-                reload()
+                navigateTo(parent, true)
             }
         }
         binding.btnStoragePickerConfirm.setOnClickListener {
@@ -218,6 +336,7 @@ internal object StorageFilePickerXmlSheet {
             }
         }
         binding.btnStoragePickerSelectAll.setOnClickListener {
+            if (navigatingOut) return@setOnClickListener
             val filesInDir = adapter.rows.filterNot { it.isDirectory }
             val allSelected = filesInDir.isNotEmpty() && filesInDir.all { selectedFiles.containsKey(it.file.absolutePath) }
             if (allSelected) {
@@ -225,16 +344,19 @@ internal object StorageFilePickerXmlSheet {
             } else {
                 filesInDir.forEach { selectedFiles[it.file.absolutePath] = it.file }
             }
-            adapter.notifyDataSetChanged()
+            adapter.notifyFileSelectionsChanged()
             updateHeader()
         }
 
-        sheet.setOnDismissListener { onDismiss() }
+        sheet.setOnDismissListener {
+            navigationGeneration++
+            onDismiss()
+        }
         sheet.setContentView(binding.root)
         sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         sheet.behavior.skipCollapsed = true
         sheet.show()
-        reload()
+        applyDirectoryContent(false)
         return sheet
     }
 
@@ -250,6 +372,17 @@ internal object StorageFilePickerXmlSheet {
                 field = value
                 notifyDataSetChanged()
             }
+
+        fun notifyFileSelectionChanged(path: String) {
+            val index = rows.indexOfFirst { !it.isDirectory && it.file.absolutePath == path }
+            if (index >= 0) notifyItemChanged(index)
+        }
+
+        fun notifyFileSelectionsChanged() {
+            rows.forEachIndexed { index, row ->
+                if (!row.isDirectory) notifyItemChanged(index)
+            }
+        }
 
         class VH(
             val root: LinearLayout,
