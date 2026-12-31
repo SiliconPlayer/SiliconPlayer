@@ -41,13 +41,6 @@ internal class Color(
     }
 }
 
-internal fun lerp(a: Color, b: Color, fraction: Float): Color = Color(
-    red = a.red + (b.red - a.red) * fraction,
-    green = a.green + (b.green - a.green) * fraction,
-    blue = a.blue + (b.blue - a.blue) * fraction,
-    alpha = a.alpha + (b.alpha - a.alpha) * fraction
-)
-
 internal fun lerpOklab(from: Color, to: Color, fraction: Float): Color {
     val start = from.toOklab()
     val end = to.toOklab()

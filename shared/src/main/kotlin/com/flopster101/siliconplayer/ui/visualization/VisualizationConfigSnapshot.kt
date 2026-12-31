@@ -451,7 +451,8 @@ data class VisualizationConfigSnapshot(
                 artworkVisualizationColorArgb?.let { Color(it).copy(alpha = accentAlpha) }
             )
             val fillColor = Color(fill)
-            val track = lerp(fillColor, if (fillColor.luminance() > 0.56f) Color.Black else Color.White, 0.72f)
+            val neutral = if (fillColor.luminance() > 0.56f) Color.Black else Color.White
+            val track = lerpOklab(fillColor, neutral, 0.72f)
                 .copy(alpha = 0.62f)
             return common.copy(
                 mode = nativeMode,

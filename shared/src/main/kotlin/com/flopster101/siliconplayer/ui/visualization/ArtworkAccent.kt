@@ -133,7 +133,7 @@ internal fun extractArtworkColorProfile(artwork: Bitmap?): ArtworkColorProfile? 
     if (vividSat > 0.24f && vividBestScore > 0.22) {
         val t = ((vividSat - 0.24f) / 0.56f).coerceIn(0f, 1f)
         val vividBlend = (0.42f + (t * 0.38f)).coerceIn(0.42f, 0.80f)
-        accent = lerp(accent, vividBestColor, vividBlend)
+        accent = lerpOklab(accent, vividBestColor, vividBlend)
     }
     val averageColor = Color(
         red = (avgR / sampleCount.toDouble()).toFloat().coerceIn(0f, 1f),
@@ -254,7 +254,7 @@ internal fun deriveReadableArtworkVisualizationColor(profile: ArtworkColorProfil
             else -> 0.16f
         }
         while (t >= 0.02f) {
-            val candidate = lerp(readableBase, preferred, t)
+            val candidate = lerpOklab(readableBase, preferred, t)
             if (minContrastAcross(candidate) >= minAllowedContrast) {
                 tinted = candidate
                 if (colorSaturation(candidate) >= saturationFloor) break
@@ -263,7 +263,7 @@ internal fun deriveReadableArtworkVisualizationColor(profile: ArtworkColorProfil
         }
     }
     if (accentSaturation >= 0.30f && colorSaturation(tinted) < 0.18f) {
-        val boosted = lerp(tinted, preferred, 0.24f)
+        val boosted = lerpOklab(tinted, preferred, 0.24f)
         if (minContrastAcross(boosted) >= 3.2f) {
             tinted = boosted
         }
@@ -286,7 +286,7 @@ private fun forceMinimumContrast(
     val toward = if (background.luminance() < 0.5f) Color.White else Color.Black
     var t = 0.08f
     while (t <= 1f) {
-        val candidate = lerp(color, toward, t)
+        val candidate = lerpOklab(color, toward, t)
         if (contrastRatio(candidate, background) >= minContrast) {
             return candidate
         }
@@ -303,7 +303,7 @@ private fun retargetLuminance(color: Color, targetLuminance: Float): Color {
     var best = color
     repeat(10) {
         val t = (low + high) * 0.5f
-        val candidate = lerp(color, toward, t)
+        val candidate = lerpOklab(color, toward, t)
         val l = candidate.luminance()
         best = candidate
         if (l < target) {
