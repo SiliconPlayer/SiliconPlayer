@@ -1,0 +1,278 @@
+package com.flopster101.siliconplayer.ui.xml.common
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.PopupWindow
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.annotation.DrawableRes
+import androidx.core.widget.ImageViewCompat
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
+
+/**
+ * Rounded MD3 popup menu with leading vector icons, section labels, dividers,
+ * automatic vertical flip above anchor when near screen bottom, and scroll clamping.
+ */
+object SiliconPopupMenu {
+
+    sealed class Entry {
+        data class SectionHeader(val title: String) : Entry()
+        data object Divider : Entry()
+        data class Action(
+            val label: String,
+            val subtitle: String? = null,
+            @DrawableRes val iconRes: Int? = null,
+            @DrawableRes val trailingIconRes: Int? = null,
+            val tintIconPrimary: Boolean = false,
+            val destructive: Boolean = false,
+            val enabled: Boolean = true,
+            val onClick: () -> Unit
+        ) : Entry()
+    }
+
+    fun show(anchor: View, entries: List<Entry>, minWidthDp: Int = 216): PopupWindow {
+        val context = anchor.context
+        val density = context.resources.displayMetrics.density
+        val surfaceContainer = MaterialColors.getColor(
+            anchor,
+            com.google.android.material.R.attr.colorSurfaceContainer
+        )
+        val onSurface = MaterialColors.getColor(
+            anchor,
+            com.google.android.material.R.attr.colorOnSurface
+        )
+        val onSurfaceVariant = MaterialColors.getColor(
+            anchor,
+            com.google.android.material.R.attr.colorOnSurfaceVariant
+        )
+        val primaryColor = MaterialColors.getColor(
+            anchor,
+            androidx.appcompat.R.attr.colorPrimary
+        )
+        val outlineVariant = MaterialColors.getColor(
+            anchor,
+            com.google.android.material.R.attr.colorOutlineVariant
+        )
+        val errorColor = MaterialColors.getColor(
+            anchor,
+            androidx.appcompat.R.attr.colorError
+        )
+
+        val card = MaterialCardView(context).apply {
+            setCardBackgroundColor(surfaceContainer)
+            radius = 16f * density
+            cardElevation = 6f * density
+            strokeWidth = 0
+            useCompatPadding = true
+        }
+
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumWidth = (minWidthDp * density).toInt()
+            setPadding(0, dp(6, density), 0, dp(6, density))
+        }
+
+        val scrollView = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(
+                column,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        val popup = PopupWindow(
+            card,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true
+        ).apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+            isClippingEnabled = true
+            elevation = 8f * density
+        }
+
+        entries.forEach { entry ->
+            when (entry) {
+                is Entry.SectionHeader -> {
+                    val header = TextView(context).apply {
+                        text = entry.title
+                        setTextAppearance(resolveAttr(context, com.google.android.material.R.attr.textAppearanceLabelSmall))
+                        setTextColor(onSurfaceVariant)
+                        setPadding(dp(16, density), dp(8, density), dp(16, density), dp(6, density))
+                    }
+                    column.addView(header)
+                }
+
+                Entry.Divider -> {
+                    val divider = View(context).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            dp(1, density).coerceAtLeast(1)
+                        ).apply {
+                            topMargin = dp(4, density)
+                            bottomMargin = dp(4, density)
+                            marginStart = dp(12, density)
+                            marginEnd = dp(12, density)
+                        }
+                        setBackgroundColor(outlineVariant)
+                        alpha = 0.45f
+                    }
+                    column.addView(divider)
+                }
+
+                is Entry.Action -> {
+                    val row = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = dp(46, density)
+                        setPadding(dp(16, density), dp(9, density), dp(16, density), dp(9, density))
+                        background = resolveSelectableItemBackground(context)
+                        isClickable = entry.enabled
+                        isFocusable = entry.enabled
+                        alpha = if (entry.enabled) 1f else 0.38f
+                        if (entry.enabled) {
+                            setOnClickListener {
+                                popup.dismiss()
+                                entry.onClick()
+                            }
+                        }
+                    }
+
+                    val contentColor = if (entry.destructive) errorColor else onSurface
+                    val iconColor = when {
+                        entry.destructive -> errorColor
+                        entry.tintIconPrimary -> primaryColor
+                        else -> onSurfaceVariant
+                    }
+
+                    if (entry.iconRes != null) {
+                        val iv = ImageView(context).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(20, density), dp(20, density)).apply {
+                                marginEnd = dp(14, density)
+                            }
+                            setImageResource(entry.iconRes)
+                            ImageViewCompat.setImageTintList(this, ColorStateList.valueOf(iconColor))
+                        }
+                        row.addView(iv)
+                    }
+
+                    val textCol = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f
+                        )
+                    }
+                    val titleView = TextView(context).apply {
+                        text = entry.label
+                        setTextAppearance(resolveAttr(context, com.google.android.material.R.attr.textAppearanceBodyLarge))
+                        setTextColor(contentColor)
+                        maxLines = 1
+                    }
+                    textCol.addView(titleView)
+
+                    if (!entry.subtitle.isNullOrBlank()) {
+                        val subView = TextView(context).apply {
+                            text = entry.subtitle
+                            setTextAppearance(resolveAttr(context, com.google.android.material.R.attr.textAppearanceBodySmall))
+                            setTextColor(onSurfaceVariant)
+                            maxLines = 1
+                        }
+                        textCol.addView(subView)
+                    }
+
+                    row.addView(textCol)
+
+                    if (entry.trailingIconRes != null) {
+                        val trailing = ImageView(context).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(18, density), dp(18, density)).apply {
+                                marginStart = dp(10, density)
+                            }
+                            setImageResource(entry.trailingIconRes)
+                            ImageViewCompat.setImageTintList(this, ColorStateList.valueOf(onSurfaceVariant))
+                        }
+                        row.addView(trailing)
+                    }
+
+                    column.addView(row)
+                }
+            }
+        }
+
+        card.addView(scrollView)
+
+        val visibleFrame = Rect()
+        anchor.rootView.getWindowVisibleDisplayFrame(visibleFrame)
+        val anchorLoc = IntArray(2)
+        anchor.getLocationOnScreen(anchorLoc)
+        val marginPx = dp(8, density)
+        val maxWidthPx = (visibleFrame.width() - marginPx * 2).coerceAtLeast(dp(minWidthDp, density))
+
+        card.measure(
+            View.MeasureSpec.makeMeasureSpec(maxWidthPx, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val desiredWidth = card.measuredWidth.coerceIn(dp(minWidthDp, density), maxWidthPx)
+        val desiredHeight = card.measuredHeight
+
+        val spaceBelow = visibleFrame.bottom - (anchorLoc[1] + anchor.height) - marginPx
+        val spaceAbove = anchorLoc[1] - visibleFrame.top - marginPx
+        val flipUp = desiredHeight > spaceBelow && spaceAbove > spaceBelow
+        val availableHeight = (if (flipUp) spaceAbove else spaceBelow).coerceAtLeast(dp(120, density))
+        val popupHeight = desiredHeight.coerceAtMost(availableHeight)
+
+        val maxX = (visibleFrame.right - desiredWidth - marginPx).coerceAtLeast(visibleFrame.left + marginPx)
+        val x = anchorLoc[0].coerceIn(visibleFrame.left + marginPx, maxX)
+        val y = if (flipUp) {
+            (anchorLoc[1] - popupHeight - dp(2, density)).coerceAtLeast(visibleFrame.top + marginPx)
+        } else {
+            (anchorLoc[1] + anchor.height + dp(2, density))
+                .coerceAtMost((visibleFrame.bottom - popupHeight - marginPx).coerceAtLeast(visibleFrame.top + marginPx))
+        }
+
+        popup.width = desiredWidth
+        popup.height = popupHeight
+
+        card.alpha = 0f
+        card.scaleX = 0.94f
+        card.scaleY = 0.94f
+        popup.showAtLocation(anchor.rootView, Gravity.NO_GRAVITY, x, y)
+        card.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(150L)
+            .start()
+        return popup
+    }
+
+    private fun resolveAttr(context: Context, attr: Int): Int {
+        val tv = TypedValue()
+        context.theme.resolveAttribute(attr, tv, true)
+        return tv.resourceId
+    }
+
+    private fun resolveSelectableItemBackground(context: Context) = runCatching {
+        val tv = TypedValue()
+        context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+        context.getDrawable(tv.resourceId)
+    }.getOrNull()
+
+    private fun dp(value: Int, density: Float): Int = (value * density).toInt()
+}
