@@ -8977,7 +8977,7 @@ private fun buildPlaylistTrackInfoDialogState(
     return PlaylistTrackInfoDialogState(fields = fields)
 }
 
-private fun formatPlaylistInfoDuration(seconds: Double): String {
+internal fun formatPlaylistInfoDuration(seconds: Double): String {
     val totalSeconds = seconds.toInt().coerceAtLeast(0)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60

@@ -142,61 +142,62 @@ internal fun rememberAndroidLibrarySettingsSupport(): LibrarySettingsSupport {
 @Composable
 internal fun rememberAndroidArtworkCacheSupport(): ArtworkCacheSupport {
     val context = LocalContext.current
-    return remember(context) {
-        object : ArtworkCacheSupport {
-            override suspend fun ensureThumbnailCached(sourceId: String, requestUrlHint: String?): String? {
-                return ensureRecentArtworkThumbnailCached(
-                    context = context,
-                    sourceId = sourceId,
-                    requestUrlHint = requestUrlHint
-                )
-            }
-
-            override suspend fun ensureArtworkCached(sourceId: String, requireLarge: Boolean): String? {
-                return ensureRecentArtworkCached(
-                    context = context,
-                    sourceId = sourceId,
-                    requireLarge = requireLarge
-                )
-            }
-
-            override fun peekGeneratedKey(sourceId: String): String? {
-                val key = recentArtworkCacheKeyForSource(sourceId) ?: return null
-                val cacheRoot = File(context.cacheDir, RECENT_ARTWORK_CACHE_DIR)
-                return key.takeIf { File(cacheRoot, it).exists() }
-            }
-
-            override fun cacheFile(cacheKey: String, preferLarge: Boolean): File? {
-                return recentArtworkFile(context, cacheKey, preferLarge = preferLarge)
-            }
-
-            override suspend fun loadImageFile(file: File): ImageBitmap? {
-                return withContext(Dispatchers.IO) {
-                    runCatching {
-                        BitmapFactory.decodeFile(file.absolutePath)
-                            ?.apply { setHasMipMap(true) }
-                            ?.asImageBitmap()
-                    }.getOrNull()
-                }
-            }
-
-            override suspend fun loadArtworkForSource(sourceId: String, requestUrl: String?): ImageBitmap? {
-                return withContext(Dispatchers.IO) {
-                    peekCachedArtworkBitmapForSource(
-                        displayFile = null,
-                        sourceId = sourceId,
-                        requestUrl = requestUrl
-                    )?.asImageBitmap()
-                }
-            }
-
-            override fun peekLibraryArtwork(path: String?): ImageBitmap? = peekLibraryThumbnail(path)
-
-            override suspend fun loadLibraryArtwork(path: String): ImageBitmap? =
-                loadLibraryThumbnail(context, path)
-        }
-    }
+    return remember(context) { androidArtworkCacheSupport(context) }
 }
+
+internal fun androidArtworkCacheSupport(context: Context): ArtworkCacheSupport =
+    object : ArtworkCacheSupport {
+        override suspend fun ensureThumbnailCached(sourceId: String, requestUrlHint: String?): String? {
+            return ensureRecentArtworkThumbnailCached(
+                context = context,
+                sourceId = sourceId,
+                requestUrlHint = requestUrlHint
+            )
+        }
+
+        override suspend fun ensureArtworkCached(sourceId: String, requireLarge: Boolean): String? {
+            return ensureRecentArtworkCached(
+                context = context,
+                sourceId = sourceId,
+                requireLarge = requireLarge
+            )
+        }
+
+        override fun peekGeneratedKey(sourceId: String): String? {
+            val key = recentArtworkCacheKeyForSource(sourceId) ?: return null
+            val cacheRoot = File(context.cacheDir, RECENT_ARTWORK_CACHE_DIR)
+            return key.takeIf { File(cacheRoot, it).exists() }
+        }
+
+        override fun cacheFile(cacheKey: String, preferLarge: Boolean): File? {
+            return recentArtworkFile(context, cacheKey, preferLarge = preferLarge)
+        }
+
+        override suspend fun loadImageFile(file: File): ImageBitmap? {
+            return withContext(Dispatchers.IO) {
+                runCatching {
+                    BitmapFactory.decodeFile(file.absolutePath)
+                        ?.apply { setHasMipMap(true) }
+                        ?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+
+        override suspend fun loadArtworkForSource(sourceId: String, requestUrl: String?): ImageBitmap? {
+            return withContext(Dispatchers.IO) {
+                peekCachedArtworkBitmapForSource(
+                    displayFile = null,
+                    sourceId = sourceId,
+                    requestUrl = requestUrl
+                )?.asImageBitmap()
+            }
+        }
+
+        override fun peekLibraryArtwork(path: String?): ImageBitmap? = peekLibraryThumbnail(path)
+
+        override suspend fun loadLibraryArtwork(path: String): ImageBitmap? =
+            loadLibraryThumbnail(context, path)
+    }
 
 @Composable
 internal fun rememberAndroidPlaylistPlatformSupport(): PlaylistPlatformSupport {
@@ -534,7 +535,7 @@ private fun decodePickedPlaylistTextWithCharset(bytes: ByteArray, charset: Chars
     }
 }
 
-private fun exportPlaylistToUri(
+internal fun exportPlaylistToUri(
     context: Context,
     targetUri: Uri,
     playlist: StoredPlaylist,
@@ -552,7 +553,7 @@ private fun exportPlaylistToUri(
     }.getOrDefault(false)
 }
 
-private fun sharePlaylist(
+internal fun sharePlaylist(
     context: Context,
     playlist: StoredPlaylist,
     format: PlaylistExportFormat = PlaylistExportFormat.M3U8
