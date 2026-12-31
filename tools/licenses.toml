@@ -159,7 +159,7 @@ license_dir = "external/libxmp/docs"
 id = "lib.json"
 spdx = "LicenseRef-JSON"
 override = "20240303"
-note = "Desktop bundles org.json:json; Android uses the framework copy."
+note = "Android uses the framework copy."
 
 [[dep]]
 id = "lib.projectm"
@@ -268,7 +268,7 @@ source = "external/ufmod_c"
 [[dep]]
 id = "lib.roboto"
 spdx = "Apache-2.0"
-note = "Bundled Roboto Medium; VU meter typeface on Android and desktop."
+note = "Bundled Roboto Medium; VU meter typeface."
 
 [[dep]]
 id = "lib.tiny5mono"

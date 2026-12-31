@@ -6,8 +6,7 @@ ABSOLUTE_PATH="$SCRIPT_DIR"
 
 source "$SCRIPT_DIR/build_deps_common.sh"
 
-DESKTOP_DIR="$ABSOLUTE_PATH/../desktop"
-PREBUILT_BASE="$DESKTOP_DIR/prebuilt"
+PREBUILT_BASE="$ABSOLUTE_PATH/prebuilt/desktop"
 
 usage() {
     echo "Usage: $0 <arch|all> <lib|all[,lib2,...]> [clean]"
@@ -336,7 +335,7 @@ build_ffmpeg() {
     (
         cd "$PROJECT_PATH"
         make clean >/dev/null 2>&1 || true
-        "$CC" -fPIC -c "$ABSOLUTE_PATH/../desktop/src/native/LibmCompatWrappers.c" -o "$BUILD_DIR/wrap_libm.o"
+        "$CC" -fPIC -c "$ABSOLUTE_PATH/native/LibmCompatWrappers.c" -o "$BUILD_DIR/wrap_libm.o"
         if [ -f "$INSTALL_DIR/lib/libmbedtls.a" ] && [ -f "$INSTALL_DIR/include/mbedtls/ssl.h" ]; then
             echo "mbedTLS detected -> enabling FFmpeg HTTPS/TLS support"
             MBEDTLS_ENABLE_FLAG="--enable-mbedtls --enable-version3"

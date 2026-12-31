@@ -23,12 +23,9 @@ rust/target/
 app/build/
 app/src/main/cpp/prebuilt/
 
-# Desktop Module Build
-desktop/build/
-desktop/build_native/
-desktop/prebuilt/
 
 # Native Build Artifacts
+/external/prebuilt/
 external/libopenmpt/obj/
 external/libopenmpt/libs/
 external/libopenmpt/Android.mk
@@ -55,8 +52,6 @@ external/sc68/as68/as68
 
 # JVM crash logs and core dumps
 /hs_err_pid*.log
-desktop/hs_err_pid*.log
-desktop/core.*
 core.*
 tools/bin/
 
