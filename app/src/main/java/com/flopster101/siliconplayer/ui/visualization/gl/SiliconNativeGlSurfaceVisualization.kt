@@ -170,9 +170,9 @@ internal class SiliconNativeGlSurfaceView(
 
     private fun startRenderThread(holder: SurfaceHolder, width: Int, height: Int) {
         if (!holder.surface.isValid) return
-        applySurfaceFrameRate(holder)
         // One render thread per surface; skip if the previous outlived the join.
         if (!stopRenderThread()) return
+        applySurfaceFrameRate(holder)
         val thread = SiliconNativeTextureRenderThread(
             context = context,
             outputSurface = holder.surface,

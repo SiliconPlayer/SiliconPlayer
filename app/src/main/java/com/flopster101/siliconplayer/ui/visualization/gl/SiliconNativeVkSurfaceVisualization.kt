@@ -221,13 +221,13 @@ internal class SiliconNativeVkSurfaceView(
 
     private fun startRenderThread(holder: SurfaceHolder, width: Int, height: Int) {
         if (!holder.surface.isValid) return
-        applySurfaceFrameRate(holder)
         if (!stopRenderThread()) return
         if (width <= 1 || height <= 1) {
             SpLog.w("SiliconVisVk", "deferring start until settled size (got ${width}x${height})")
             return
         }
         SpLog.i("SiliconVisVk", "startRenderThread ${width}x${height} valid=${holder.surface.isValid}")
+        applySurfaceFrameRate(holder)
         val thread = SiliconNativeVkRenderThread(
             context = context,
             outputSurface = holder.surface,
