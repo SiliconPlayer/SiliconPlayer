@@ -232,14 +232,7 @@ internal fun browserRemoteEntryVisualKind(
         null -> Unit
     }
     val extension = inferredPrimaryExtensionForName(name)?.lowercase(Locale.ROOT)
-    val mimeType = extension
-        ?.let { ext -> runCatching { URLConnection.guessContentTypeFromName("file.$ext") }.getOrNull() }
-        .orEmpty()
-        .lowercase(Locale.ROOT)
-    return if (
-        mimeType.startsWith("video/") ||
-        (extension != null && extension in REMOTE_FALLBACK_VIDEO_EXTENSIONS)
-    ) {
+    return if (extension != null && isBrowserVideoExtension(extension)) {
         BrowserRemoteEntryVisualKind.VideoFile
     } else if (fileMatchesSupportedExtensions(File(name), supportedExtensions)) {
         BrowserRemoteEntryVisualKind.AudioFile
@@ -252,7 +245,12 @@ internal fun browserPreviewKindForName(name: String): FilePreviewKind? {
     return detectFilePreviewKind(name)
 }
 
-private val REMOTE_FALLBACK_VIDEO_EXTENSIONS = setOf(
+internal fun isBrowserVideoExtension(extension: String): Boolean =
+    extension in BROWSER_VIDEO_EXTENSIONS ||
+        runCatching { URLConnection.guessContentTypeFromName("file.$extension") }
+            .getOrNull()?.startsWith("video/", ignoreCase = true) == true
+
+private val BROWSER_VIDEO_EXTENSIONS = setOf(
     "3g2", "3gp", "asf", "avi", "divx", "f4v", "flv", "m2ts", "m2v", "m4v",
     "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogm", "ogv", "rm", "rmvb",
     "ts", "vob", "webm", "wmv"

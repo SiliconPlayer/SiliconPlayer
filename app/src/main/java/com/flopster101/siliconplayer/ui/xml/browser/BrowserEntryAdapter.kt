@@ -12,6 +12,8 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import androidx.core.widget.TextViewCompat
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -20,9 +22,18 @@ import com.flopster101.siliconplayer.databinding.ItemBrowserEntryBinding
 import com.flopster101.siliconplayer.databinding.ItemBrowserSkeletonBinding
 import com.flopster101.siliconplayer.databinding.ItemBrowserSearchEmptyBinding
 import com.flopster101.siliconplayer.isSupportedPlaylistFileName
+import com.flopster101.siliconplayer.resolveLocalBrowserThumbnailPreview
+import com.flopster101.siliconplayer.ui.xml.common.PlayerAnimations
 import com.flopster101.siliconplayer.ui.xml.common.SiliconPopupMenu
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.google.android.material.color.MaterialColors
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class BrowserEntryKind {
     PARENT_DIRECTORY, DIRECTORY, ARCHIVE, SMB_SHARE, HTTP_SOURCE,
@@ -39,7 +50,8 @@ data class BrowserEntryUiItem(
     val isRemote: Boolean = false,
     val subtitleIconRes: Int? = null,
     val styledSubtitle: CharSequence? = null,
-    val isLoadingMetadata: Boolean = false
+    val isLoadingMetadata: Boolean = false,
+    val thumbnailFile: File? = null
 )
 
 class BrowserEntryAdapter(
@@ -185,7 +197,41 @@ class BrowserEntryAdapter(
         holder.itemView.translationY = 0f
     }
 
+    private val thumbnailScrollListener = object : RecyclerView.OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            for (index in 0 until recyclerView.childCount) {
+                val holder = recyclerView.getChildViewHolder(recyclerView.getChildAt(index)) as? EntryVH
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    holder?.loadThumbnail()
+                } else {
+                    holder?.cancelThumbnailLoad()
+                }
+            }
+        }
+    }
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        super.onAttachedToRecyclerView(recyclerView)
+        if (!isNetworkSourceList) recyclerView.addOnScrollListener(thumbnailScrollListener)
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        recyclerView.removeOnScrollListener(thumbnailScrollListener)
+        super.onDetachedFromRecyclerView(recyclerView)
+    }
+
+    override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
+        super.onViewAttachedToWindow(holder)
+        (holder as? EntryVH)?.loadThumbnail()
+    }
+
+    override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
+        (holder as? EntryVH)?.cancelThumbnailLoad()
+        super.onViewDetachedFromWindow(holder)
+    }
+
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        (holder as? EntryVH)?.bindThumbnail(null)
         holder.itemView.animate().cancel()
         holder.itemView.alpha = 1f
         holder.itemView.translationY = 0f
@@ -228,6 +274,54 @@ class BrowserEntryAdapter(
         private var colorOverflow = 0
         private var colorRipple = 0
         private var colorSelectedFill = 0
+
+        private var thumbnailFile: File? = null
+        private var thumbnailJob: Job? = null
+        private var thumbnailLoaded = false
+
+        fun bindThumbnail(file: File?) {
+            if (thumbnailFile != file) {
+                cancelThumbnailLoad()
+                thumbnailFile = file
+                thumbnailLoaded = false
+                binding.ivEntryThumbnail.animate().cancel()
+                binding.ivEntryThumbnail.setImageDrawable(null)
+                binding.ivEntryThumbnail.isVisible = false
+                binding.ivEntryIcon.isVisible = true
+            }
+            loadThumbnail()
+        }
+
+        fun loadThumbnail() {
+            val file = thumbnailFile ?: return
+            val recyclerView = itemView.parent as? RecyclerView ?: return
+            if (thumbnailLoaded || thumbnailJob != null || recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE) return
+            val owner = recyclerView.findViewTreeLifecycleOwner() ?: return
+            val context = itemView.context.applicationContext
+            thumbnailJob = owner.lifecycleScope.launch {
+                delay(36L + (file.absolutePath.hashCode().toLong() and Long.MAX_VALUE) % 120L)
+                val thumbnail = withContext(thumbnailDispatcher) {
+                    resolveLocalBrowserThumbnailPreview(context, file)
+                }
+                thumbnailJob = null
+                thumbnailLoaded = true
+                if (thumbnail != null) {
+                    binding.ivEntryIcon.isVisible = false
+                    binding.ivEntryThumbnail.apply {
+                        setImageBitmap(thumbnail)
+                        alpha = 0f
+                        isVisible = true
+                        animate().alpha(1f).setDuration(220L)
+                            .setInterpolator(PlayerAnimations.LINEAR_OUT_SLOW_IN).start()
+                    }
+                }
+            }
+        }
+
+        fun cancelThumbnailLoad() {
+            thumbnailJob?.cancel()
+            thumbnailJob = null
+        }
 
         private fun ensureColors(ctx: android.content.Context) {
             if (cachedColorsCtx === ctx) return
@@ -350,6 +444,7 @@ class BrowserEntryAdapter(
                 if (lastChipRadius != chipRadius) {
                     lastChipRadius = chipRadius
                     chipDrawable!!.cornerRadius = chipRadius
+                    binding.iconChipContainer.invalidateOutline()
                 }
             }
             ImageViewCompat.setImageTintList(
@@ -374,6 +469,9 @@ class BrowserEntryAdapter(
                     BrowserEntryKind.SKELETON -> R.drawable.ic_folder
                 }
             )
+
+            binding.iconChipContainer.clipToOutline = true
+            bindThumbnail(item.thumbnailFile)
 
             val showFavoriteToggle = selectionMode &&
                 (item.kind == BrowserEntryKind.AUDIO ||
@@ -492,6 +590,8 @@ class BrowserEntryAdapter(
     }
 
     private companion object ViewTypes {
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val thumbnailDispatcher = Dispatchers.IO.limitedParallelism(1)
         const val VIEW_TYPE_ENTRY = 0
         const val VIEW_TYPE_SEARCH_EMPTY = 1
         const val VIEW_TYPE_SKELETON = 2

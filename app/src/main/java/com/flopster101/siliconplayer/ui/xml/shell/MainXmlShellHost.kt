@@ -62,6 +62,8 @@ import com.flopster101.siliconplayer.data.FileItem
 import com.flopster101.siliconplayer.data.FileRepository
 import com.flopster101.siliconplayer.data.ensureArchiveMounted
 import com.flopster101.siliconplayer.data.readZipEntrySizesForDirectory
+import com.flopster101.siliconplayer.extensionCandidatesForName
+import com.flopster101.siliconplayer.ui.screens.isBrowserVideoExtension
 import com.flopster101.siliconplayer.ui.screens.browserPreviewKindForName
 import com.flopster101.siliconplayer.ui.screens.buildTrackTechnicalInfo
 import com.flopster101.siliconplayer.ui.screens.formatBitrate
@@ -338,6 +340,12 @@ class MainXmlShellHost(
     private var browserLoadGeneration: Int = 0
     private var currentBrowserListingDir: String? = null
     private var currentBrowserListing: List<FileItem> = emptyList()
+    private var browserListingThumbnailPreference = AppDefaults.Browser.showLocalThumbnailPreviews
+    private val showLocalBrowserThumbnails: Boolean
+        get() = shellPrefs.getBoolean(
+            AppPreferenceKeys.BROWSER_SHOW_LOCAL_THUMBNAIL_PREVIEWS,
+            AppDefaults.Browser.showLocalThumbnailPreviews
+        )
     private var visiblePlayableFiles: List<File> = emptyList()
     private var visiblePlayableDirPath: String? = null
     private var playableContextGeneration: Int = 0
@@ -1570,6 +1578,14 @@ class MainXmlShellHost(
                             browserFragment()?.isShowingStorageLocations() == true
                         ) {
                             loadDirectoryIntoBrowser(currentBrowserDir, restoreScroll = true)
+                        } else if (browserListingThumbnailPreference != showLocalBrowserThumbnails) {
+                            submitBrowserListing(
+                                dir = currentBrowserDir,
+                                allFiles = currentBrowserListing,
+                                restoreScroll = true,
+                                transition = BrowserTransitionDirection.NONE,
+                                forceAppearAnimation = false
+                            )
                         }
                     }
                 }
@@ -3207,6 +3223,11 @@ class MainXmlShellHost(
             AppPreferenceKeys.BROWSER_SHOW_FILE_ICON_CHIP_BACKGROUND,
             AppDefaults.Browser.showFileIconChipBackground
         )
+        val thumbnailLimit = if (Runtime.getRuntime().availableProcessors() <= 4 ||
+            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+        ) 72 else 180
+        browserListingThumbnailPreference = showLocalBrowserThumbnails
+        val showThumbnails = filtered.size <= thumbnailLimit && browserListingThumbnailPreference
         val generation = browserLoadGeneration
 
         val items = buildList {
@@ -3266,7 +3287,11 @@ class MainXmlShellHost(
                         subtitle = subtitle,
                         kind = kind,
                         isPlaying = activeTrackPath == f.absolutePath,
-                        isFavorite = favorites.contains(f.absolutePath)
+                        isFavorite = favorites.contains(f.absolutePath),
+                        thumbnailFile = f.takeIf {
+                            showThumbnails && item.kind == FileItem.Kind.AudioFile && !item.isDirectory &&
+                                previewKind == null && extensionCandidatesForName(f.name).none(::isBrowserVideoExtension)
+                        }
                     )
                 )
             }

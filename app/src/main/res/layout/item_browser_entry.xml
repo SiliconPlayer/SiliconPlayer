@@ -32,6 +32,14 @@
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_folder"
                 app:tint="?attr/colorOnSurfaceVariant" />
+
+            <ImageView
+                android:id="@+id/ivEntryThumbnail"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
         </FrameLayout>
 
         <FrameLayout
