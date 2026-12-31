@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <group android:id="@+id/group_playlist">
+        <item
+            android:id="@+id/action_add_to_playlist"
+            android:icon="@drawable/ic_add"
+            android:title="@string/player_menu_add_to_playlist" />
+    </group>
+    <group android:id="@+id/group_audio">
+        <item
+            android:id="@+id/action_audio_effects"
+            android:icon="@android:drawable/ic_menu_preferences"
+            android:title="@string/player_menu_audio_effects" />
+        <item
+            android:id="@+id/action_channel_controls"
+            android:icon="@drawable/ic_airwave"
+            android:title="@string/player_menu_channel_controls" />
+    </group>
+    <group android:id="@+id/group_inspect">
+        <item
+            android:id="@+id/action_visualizations"
+            android:icon="@android:drawable/ic_menu_gallery"
+            android:title="@string/player_menu_visualizations" />
+        <item
+            android:id="@+id/action_track_info"
+            android:icon="@android:drawable/ic_menu_info_details"
+            android:title="@string/player_menu_track_info" />
+        <item
+            android:id="@+id/action_decoder_settings"
+            android:icon="@drawable/ic_settings"
+            android:title="@string/player_menu_decoder_settings" />
+    </group>
+    <group android:id="@+id/group_export">
+        <item
+            android:id="@+id/action_export_audio"
+            android:icon="@android:drawable/ic_menu_save"
+            android:title="@string/player_menu_export_audio" />
+    </group>
+</menu>
