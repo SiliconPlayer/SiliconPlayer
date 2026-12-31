@@ -144,6 +144,9 @@ class HomeXmlFragment : Fragment() {
     private var homeIntroPlayed: Boolean = false
     private var lastTitleOffset: Int = 0
     private var reloadJob: kotlinx.coroutines.Job? = null
+    private var lastPinnedSignature: Any? = null
+    private var lastFoldersSignature: Any? = null
+    private var lastFilesSignature: Any? = null
     private val cachedPrefs by lazy {
         requireContext().applicationContext.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
     }
@@ -431,6 +434,9 @@ class HomeXmlFragment : Fragment() {
     }
 
     private fun renderPinnedSection(entries: List<HomePinnedEntry>) {
+        val sig = Triple(entries, favoriteSources, entries.map { host?.isCurrentTrack(it.path) == true })
+        if (sig == lastPinnedSignature && binding.containerPinnedColumns.childCount > 0) return
+        lastPinnedSignature = sig
         binding.sectionPinned.isVisible = entries.isNotEmpty()
         val ctx = binding.root.context
         populateColumns(binding.containerPinnedColumns, entries) { parent, rowIndex, _, entry ->
@@ -487,6 +493,9 @@ class HomeXmlFragment : Fragment() {
     }
 
     private fun renderRecentFoldersSection(entries: List<RecentPathEntry>) {
+        val sig = entries
+        if (sig == lastFoldersSignature && binding.containerRecentFolderColumns.childCount > 0) return
+        lastFoldersSignature = sig
         binding.sectionRecentFolders.isVisible = entries.isNotEmpty()
         val ctx = binding.root.context
         val keys = entries.map { "${it.locationId.orEmpty()}|${it.path}" }
@@ -533,12 +542,18 @@ class HomeXmlFragment : Fragment() {
         perSubtune: Boolean,
         recentFolderCount: Int
     ) {
-        binding.sectionRecentFiles.isVisible = entries.isNotEmpty()
-        val ctx = binding.root.context
         val playback = host?.currentPlaybackMetadata()
         val liveTitle = playback?.first.orEmpty().trim()
         val liveArtist = playback?.second.orEmpty().trim()
         val liveMetadataReady = liveTitle.isNotBlank() || liveArtist.isNotBlank()
+        val currentFlags = entries.map {
+            host?.isCurrentTrack(it.path, if (perSubtune) it.subtuneIndex ?: 0 else null) == true
+        }
+        val sig = listOf(entries, perSubtune, favoriteSources, currentFlags, liveTitle, liveArtist)
+        if (sig == lastFilesSignature && binding.containerRecentFileColumns.childCount > 0) return
+        lastFilesSignature = sig
+        binding.sectionRecentFiles.isVisible = entries.isNotEmpty()
+        val ctx = binding.root.context
         val now = SystemClock.uptimeMillis()
         val keys = entries.map { recentFileRowKey(it, perSubtune) }
         if (fileInsertState.update(keys)) scheduleInsertFlagClear(fileInsertState)
