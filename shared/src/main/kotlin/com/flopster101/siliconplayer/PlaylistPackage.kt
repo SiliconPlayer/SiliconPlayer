@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val PLAYLIST_PACKAGE_EXTENSION = "sppl"
-internal const val PLAYLIST_PACKAGE_MIME_TYPE = "application/zip"
+internal const val PLAYLIST_PACKAGE_MIME_TYPE = "application/x-siliconplayer-playlists"
 
 private const val PLAYLIST_PACKAGE_INDEX = "index.json"
 private const val PLAYLIST_PACKAGE_COVERS = "covers/"
@@ -84,7 +84,7 @@ internal fun restorePlaylistPackageCovers(
     coversDirectory.mkdirs()
     val playlists = imported.state.playlists.map { playlist ->
         val cover = imported.covers[playlist.id] ?: return@map playlist
-        val destination = File(coversDirectory, playlist.id)
+        val destination = File.createTempFile("cover-", ".img", coversDirectory)
         destination.writeBytes(cover)
         playlist.copy(customArtworkUri = destination.absolutePath)
     }
