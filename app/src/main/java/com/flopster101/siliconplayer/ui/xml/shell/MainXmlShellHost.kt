@@ -465,6 +465,7 @@ class MainXmlShellHost(
     private var fullscreenVisualizerRenderer: VisualizerXmlRenderer? = null
     private var isVisualizationFullscreen: Boolean = false
     private var visualizerHostPaused: Boolean = false
+    private var previousWindowRefreshRate: Float? = null
     private var channelScopeRequestCore: String? = null
     private val channelScopeSupportedByDecoder = HashMap<String, Boolean>()
     private var preferredRepeatMode: RepeatMode = RepeatMode.None
@@ -711,6 +712,7 @@ class MainXmlShellHost(
 
     fun onPause() {
         visualizerHostPaused = true
+        updateVisualizerRefreshRate(false)
         visualizerRenderer?.setLifecyclePaused(true)
         fullscreenVisualizerRenderer?.setLifecyclePaused(true)
         if (hasTrackLoaded) {
@@ -870,6 +872,7 @@ class MainXmlShellHost(
     }
 
     private fun bindVisualizerRenderer() {
+        updateVisualizerRefreshRate(false)
         visualizerRenderer?.release()
         visualizerRenderer = VisualizerXmlRenderer(
             context = activity,
@@ -1042,6 +1045,34 @@ class MainXmlShellHost(
             visualizerActiveFlag = active
             fullscreenVisualizerRenderer?.update(offInput)
             visualizerRenderer?.update(input)
+        }
+        val renderer = if (isVisualizationFullscreen) fullscreenVisualizerRenderer else visualizerRenderer
+        updateVisualizerRefreshRate(active && !visualizerHostPaused && renderer?.usesTextureView == true)
+    }
+
+    private fun updateVisualizerRefreshRate(requestHighRate: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val previousRate = previousWindowRefreshRate
+        if (requestHighRate == (previousRate != null)) return
+
+        val window = activity.window
+        val attributes = window.attributes
+        val rate = if (requestHighRate) {
+            val display = window.decorView.display ?: return
+            val currentMode = display.mode
+            val maxRate = display.supportedModes.asSequence()
+                .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+                .maxOfOrNull { it.refreshRate } ?: return
+            previousWindowRefreshRate = attributes.preferredRefreshRate
+            maxRate
+        } else {
+            previousWindowRefreshRate = null
+            previousRate ?: return
+        }
+
+        if (attributes.preferredRefreshRate != rate) {
+            attributes.preferredRefreshRate = rate
+            window.attributes = attributes
         }
     }
 
@@ -1275,6 +1306,7 @@ class MainXmlShellHost(
         audioExportDialogController?.forceClose()
         audioExportDialogController = null
         updateChannelScopeCapture(null)
+        updateVisualizerRefreshRate(false)
         visualizerRenderer?.release()
         visualizerRenderer = null
         if (::playerController.isInitialized) playerController.release()

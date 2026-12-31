@@ -83,6 +83,7 @@ internal class VisualizerXmlRenderer(
     )
 
     private var host: XmlVisualizerNativeHost? = null
+    val usesTextureView: Boolean get() = host?.view is TextureView
     private var mountedBackend: VisualizationRenderBackend? = null
     private var effectiveBackend: VisualizationRenderBackend? = null
     private var mountedMode: VisualizationMode = VisualizationMode.Off
