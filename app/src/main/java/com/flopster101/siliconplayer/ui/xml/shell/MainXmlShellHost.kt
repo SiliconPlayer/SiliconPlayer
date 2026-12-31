@@ -296,6 +296,26 @@ class MainXmlShellHost(
     private val audioRouteManager: AndroidAudioRouteManager by lazy { AndroidAudioRouteManager(activity) }
     private var lastAppliedExtraBottomPx: Int = -1
     private var fullscreenVizWasVisible: Boolean = false
+    private val cachedSupportedExtensions: Set<String> by lazy {
+        runCatching {
+            (activity as? MainActivity)?.getSupportedExtensions()
+                ?.map { it.lowercase(Locale.ROOT) }
+                ?.toSet()
+                .orEmpty()
+        }.getOrDefault(emptySet())
+    }
+    private data class DirectNavKey(
+        val anchorPath: String,
+        val dirPath: String?,
+        val fileCount: Int,
+        val wrap: Boolean
+    )
+    private var lastDirectNavKey: DirectNavKey? = null
+    private var cachedDirectNavPrev: Boolean = false
+    private var cachedDirectNavNext: Boolean = false
+    private var lastSwipeKeysKey: Triple<String, String?, Int>? = null
+    private var cachedSwipePrevKey: String? = null
+    private var cachedSwipeNextKey: String? = null
     private var cachedBrowserFavorites: Set<String> = emptySet()
     private var activeView: MainView = MainView.Home
     private var previousNonSettingsView: MainView = MainView.Home
@@ -2552,12 +2572,7 @@ class MainXmlShellHost(
 
     private fun createLocalRepository(): FileRepository {
         val prefs = activity.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        val supportedExts = runCatching {
-            (activity as? MainActivity)?.getSupportedExtensions()
-                ?.map { it.lowercase(Locale.ROOT) }
-                ?.toSet()
-                .orEmpty()
-        }.getOrDefault(emptySet())
+        val supportedExts = cachedSupportedExtensions
         val sortArchivesBeforeFiles = prefs.getBoolean(
             AppPreferenceKeys.BROWSER_SORT_ARCHIVES_BEFORE_FILES,
             true
@@ -2586,9 +2601,7 @@ class MainXmlShellHost(
 
         val archiveMount = findXmlArchiveMount(dir)
         val prefs = shellPrefs
-        val supportedExts = runCatching {
-            (activity as? MainActivity)?.getSupportedExtensions()?.map { it.lowercase(Locale.ROOT) }?.toSet().orEmpty()
-        }.getOrDefault(emptySet())
+        val supportedExts = cachedSupportedExtensions
         val sortArchivesBeforeFiles = prefs.getBoolean(
             AppPreferenceKeys.BROWSER_SORT_ARCHIVES_BEFORE_FILES,
             true
@@ -3607,18 +3620,25 @@ class MainXmlShellHost(
 
     private fun swipeAdjacentFileKey(offset: Int): String? {
         val anchorPath = activeTrackPath ?: return null
-        if (isRemoteQueuePlaybackSource(activeTrackSourceId ?: anchorPath)) return null
-        val anchorFile = File(anchorPath)
-        if (visiblePlayableDirPath != anchorFile.parentFile?.absolutePath ||
-            visiblePlayableFiles.isEmpty()
-        ) {
-            return null
+        val key = Triple(anchorPath, visiblePlayableDirPath, visiblePlayableFiles.size)
+        if (key != lastSwipeKeysKey) {
+            lastSwipeKeysKey = key
+            cachedSwipePrevKey = null
+            cachedSwipeNextKey = null
+            if (!isRemoteQueuePlaybackSource(activeTrackSourceId ?: anchorPath) &&
+                visiblePlayableDirPath == File(anchorPath).parentFile?.absolutePath &&
+                visiblePlayableFiles.isNotEmpty()
+            ) {
+                val index = visiblePlayableFiles.indexOfFirst { samePath(it.absolutePath, anchorPath) }
+                if (index >= 0) {
+                    cachedSwipePrevKey = resolveAdjacentIndex(index, -1, visiblePlayableFiles.size, wrap = false)
+                        ?.let { visiblePlayableFiles.getOrNull(it)?.absolutePath }
+                    cachedSwipeNextKey = resolveAdjacentIndex(index, 1, visiblePlayableFiles.size, wrap = false)
+                        ?.let { visiblePlayableFiles.getOrNull(it)?.absolutePath }
+                }
+            }
         }
-        val index = visiblePlayableFiles.indexOfFirst { samePath(it.absolutePath, anchorPath) }
-        if (index < 0) return null
-        val target = resolveAdjacentIndex(index, offset, visiblePlayableFiles.size, wrap = false)
-            ?: return null
-        return visiblePlayableFiles.getOrNull(target)?.absolutePath
+        return if (offset < 0) cachedSwipePrevKey else cachedSwipeNextKey
     }
 
     private fun scheduleSwipeArtworkLoads(prevKey: String?, nextKey: String?) {
@@ -3667,28 +3687,23 @@ class MainXmlShellHost(
             return canNavigatePlaylist(playlist, offset)
         }
         val anchorPath = activeTrackPath ?: return false
-        val sourceId = activeTrackSourceId ?: anchorPath
-        if (isRemoteQueuePlaybackSource(sourceId)) return false
-        val anchorFile = File(anchorPath)
-        if (visiblePlayableDirPath != anchorFile.parentFile?.absolutePath ||
-            visiblePlayableFiles.isEmpty()
-        ) {
-            return false
+        val key = DirectNavKey(anchorPath, visiblePlayableDirPath, visiblePlayableFiles.size, playlistWrapNavigation)
+        if (key != lastDirectNavKey) {
+            lastDirectNavKey = key
+            val sourceId = activeTrackSourceId ?: anchorPath
+            if (isRemoteQueuePlaybackSource(sourceId) ||
+                visiblePlayableDirPath != File(anchorPath).parentFile?.absolutePath ||
+                visiblePlayableFiles.isEmpty()
+            ) {
+                cachedDirectNavPrev = false
+                cachedDirectNavNext = false
+            } else {
+                val idx = visiblePlayableFiles.indexOfFirst { samePath(it.absolutePath, anchorPath) }
+                cachedDirectNavPrev = if (playlistWrapNavigation) idx >= 0 && visiblePlayableFiles.size > 1 else idx > 0
+                cachedDirectNavNext = if (playlistWrapNavigation) idx >= 0 && visiblePlayableFiles.size > 1 else idx in 0 until (visiblePlayableFiles.size - 1)
+            }
         }
-        val candidates = visiblePlayableFiles
-        val filtered = candidates.filter { file ->
-            samePath(file.absolutePath, anchorPath) ||
-                (activePlaylist?.entries.orEmpty().none { entry ->
-                    val local = resolvePlaylistEntryLocalFile(entry.source)
-                    local != null && samePath(local.absolutePath, file.absolutePath)
-                })
-        }
-        val currentIndex = filtered.indexOfFirst { samePath(it.absolutePath, anchorPath) }
-        return if (playlistWrapNavigation) {
-            currentIndex >= 0 && filtered.size > 1
-        } else {
-            if (offset < 0) currentIndex > 0 else currentIndex in 0 until (filtered.size - 1)
-        }
+        return if (offset < 0) cachedDirectNavPrev else cachedDirectNavNext
     }
 
     private fun canNavigatePlaylist(playlist: StoredPlaylist, offset: Int): Boolean {
