@@ -20,7 +20,7 @@ object SiliconTypeface {
         weight: Int,
         expressiveRole: String? = null,
         baseWeight: Int = weight,
-        plainFamily: String = "roboto"
+        plainFamily: String = "sans-serif"
     ): Typeface {
         val key = Key(weight, expressiveRole, baseWeight, plainFamily)
         cache[key]?.let { return it }
@@ -67,7 +67,7 @@ object SiliconTypeface {
         weight: Int,
         expressiveRole: String? = null,
         baseWeight: Int = weight,
-        plainFamily: String = "roboto"
+        plainFamily: String = "sans-serif"
     ) {
         val target = resolve(weight, expressiveRole, baseWeight, plainFamily)
         if (view.typeface === target && !view.paint.isFakeBoldText) return
