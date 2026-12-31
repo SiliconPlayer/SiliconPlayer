@@ -15,7 +15,7 @@ import com.flopster101.siliconplayer.ui.screens.StarfieldPrefsSupport
 import com.flopster101.siliconplayer.ui.theme.AccentHarmony
 import com.flopster101.siliconplayer.ui.visualization.channel.GlChannelScopeTextPalette
 
-/** Theme colors used when an export cannot read the live Compose palette. */
+/** Theme colors used for playback and visualization export. */
 data class VisualizationExportTheme(
     val primaryArgb: Int,
     val tertiaryArgb: Int,
@@ -262,21 +262,14 @@ data class VisualizationConfigSnapshot(
             VisualizationChannelScopeBackgroundMode.Custom -> scope.customBackgroundColorArgb
             VisualizationChannelScopeBackgroundMode.Black -> Color.Black.toArgb()
             VisualizationChannelScopeBackgroundMode.AutoDarkAccent -> {
-                val dim = theme.surfaceDimArgb
-                val bright = theme.surfaceBrightArgb
-                if (dim == null || bright == null) {
+                val surfaceArgb = if (theme.isLight) theme.surfaceBrightArgb else theme.surfaceDimArgb
+                if (surfaceArgb == null) {
                     theme.surfaceArgb
                 } else {
-                    val accent = artworkAccentArgb?.let(::Color) ?: Color(theme.primaryArgb)
-                    if (theme.isLight) {
-                        lerp(
-                            Color(bright), lerp(accent, Color.White, 0.62f), 0.70f
-                        ).toArgb()
-                    } else {
-                        lerp(
-                            Color(dim), lerp(accent, Color.Black, 0.62f), 0.70f
-                        ).toArgb()
-                    }
+                    val accent = Color(artworkAccentArgb ?: theme.primaryArgb).copy(alpha = 1f)
+                    val neutral = if (theme.isLight) Color.White else Color.Black
+                    val tint = Color(lerpOklab(accent, neutral, 0.62f).toArgb())
+                    lerpOklab(Color(surfaceArgb), tint, 0.70f).copy(alpha = 1f).toArgb()
                 }
             }
         }

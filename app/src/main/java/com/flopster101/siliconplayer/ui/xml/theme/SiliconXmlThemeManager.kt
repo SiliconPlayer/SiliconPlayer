@@ -3,13 +3,17 @@ package com.flopster101.siliconplayer.ui.xml.theme
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.R
 import com.flopster101.siliconplayer.ThemeMode
 import com.flopster101.siliconplayer.platform.corePreferences
+import com.flopster101.siliconplayer.ui.visualization.VisualizationExportTheme
+import com.google.android.material.R.attr as MaterialAttr
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.DynamicColorsOptions
 import com.google.android.material.color.MaterialColors
@@ -65,22 +69,36 @@ object SiliconXmlThemeManager {
         }
     }
 
-    fun persistResolvedPaletteForExport(context: Context) {
+    internal fun resolveVisualizationTheme(context: Context): VisualizationExportTheme {
         val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
-        val secondary = MaterialColors.getColor(context, com.google.android.material.R.attr.colorSecondary, 0)
-        val tertiary = MaterialColors.getColor(context, com.google.android.material.R.attr.colorTertiary, 0)
-        val surface = MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurface, 0)
-        val onSurface = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, 0)
-        val surfaceVariant = MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurfaceVariant, 0)
+        val surface = MaterialColors.getColor(context, MaterialAttr.colorSurface, Color.BLACK)
+        return VisualizationExportTheme(
+            primaryArgb = primary,
+            tertiaryArgb = MaterialColors.getColor(context, MaterialAttr.colorTertiary, primary),
+            surfaceArgb = surface,
+            isLight = ColorUtils.calculateLuminance(surface) > 0.5,
+            surfaceDimArgb = MaterialColors.getColor(context, MaterialAttr.colorSurfaceDim, surface),
+            surfaceBrightArgb = MaterialColors.getColor(context, MaterialAttr.colorSurfaceBright, surface),
+            surfaceVariantArgb = MaterialColors.getColor(context, MaterialAttr.colorSurfaceVariant, surface)
+        )
+    }
+
+    fun persistResolvedPaletteForExport(context: Context) {
+        val theme = resolveVisualizationTheme(context)
+        val secondary = MaterialColors.getColor(context, MaterialAttr.colorSecondary, 0)
+        val onSurface = MaterialColors.getColor(context, MaterialAttr.colorOnSurface, 0)
 
         context.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_PRIMARY, primary)
+            .putInt(KEY_PRIMARY, theme.primaryArgb)
             .putInt(KEY_SECONDARY, secondary)
-            .putInt(KEY_TERTIARY, tertiary)
-            .putInt(KEY_SURFACE, surface)
+            .putInt(KEY_TERTIARY, theme.tertiaryArgb)
+            .putInt(KEY_SURFACE, theme.surfaceArgb)
             .putInt(KEY_ON_SURFACE, onSurface)
-            .putInt(KEY_SURFACE_VARIANT, surfaceVariant)
+            .putInt(KEY_SURFACE_VARIANT, theme.surfaceVariantArgb ?: theme.surfaceArgb)
+            .putInt(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE_DIM, theme.surfaceDimArgb ?: theme.surfaceArgb)
+            .putInt(AppPreferenceKeys.THEME_EXPORT_CACHE_SURFACE_BRIGHT, theme.surfaceBrightArgb ?: theme.surfaceArgb)
+            .putBoolean(AppPreferenceKeys.THEME_EXPORT_CACHE_IS_LIGHT, theme.isLight)
             .apply()
     }
 }

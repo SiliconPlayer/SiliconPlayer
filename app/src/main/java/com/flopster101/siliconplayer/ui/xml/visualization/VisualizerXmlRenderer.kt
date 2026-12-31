@@ -37,7 +37,6 @@ import com.flopster101.siliconplayer.supportsVulkanRendering
 import com.flopster101.siliconplayer.ui.screens.ChannelScopePrefsSupport
 import com.flopster101.siliconplayer.ui.visualization.AndroidChannelScopeNameSource
 import com.flopster101.siliconplayer.ui.visualization.VisualizationConfigSnapshot
-import com.flopster101.siliconplayer.ui.visualization.VisualizationExportTheme
 import com.flopster101.siliconplayer.ui.visualization.basic.BARS_FREQUENCY_MID_SHIFT_BIAS
 import com.flopster101.siliconplayer.ui.visualization.basic.computeBarsFrequencyGuideTicks
 import com.flopster101.siliconplayer.ui.visualization.basic.formatBarsFrequencyLabel
@@ -51,8 +50,8 @@ import com.flopster101.siliconplayer.ui.visualization.gl.SiliconNativeGlFrame
 import com.flopster101.siliconplayer.ui.visualization.gl.SiliconVisNativeBridge
 import com.flopster101.siliconplayer.ui.visualization.gl.XmlVisualizerNativeHost
 import com.flopster101.siliconplayer.ui.visualization.gl.toSiliconNativeGlFrame
+import com.flopster101.siliconplayer.ui.xml.theme.SiliconXmlThemeManager
 import com.flopster101.siliconplayer.ui.xml.common.PlayerAnimations
-import com.google.android.material.color.MaterialColors
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -206,7 +205,7 @@ internal class VisualizerXmlRenderer(
             cachedArtworkAccent = runCatching { extractArtworkAccentColor(image)?.toArgb() }.getOrNull()
             cachedArtworkVizColor = runCatching { deriveArtworkVisualizationColor(image)?.toArgb() }.getOrNull()
         }
-        val theme = resolveTheme()
+        val theme = SiliconXmlThemeManager.resolveVisualizationTheme(context)
         val scopePrefs = ChannelScopePrefsSupport.from(prefs)
         val channelCount = input.channelCount.takeIf { it > 0 }
             ?: runCatching { NativeBridge.getVisualizationChannelCount() }.getOrDefault(2).coerceAtLeast(1)
@@ -694,41 +693,6 @@ internal class VisualizerXmlRenderer(
             )
             VisualizationMode.Off -> barsDefault
         }
-    }
-
-    private fun resolveTheme(): VisualizationExportTheme {
-        val primary = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0)
-        val tertiary = MaterialColors.getColor(context, com.google.android.material.R.attr.colorTertiary, primary)
-        val surface = MaterialColors.getColor(
-            context,
-            com.google.android.material.R.attr.colorSurface,
-            AndroidColor.BLACK
-        )
-        val surfaceVariant = MaterialColors.getColor(
-            context,
-            com.google.android.material.R.attr.colorSurfaceVariant,
-            surface
-        )
-        val isLight = ColorUtils.calculateLuminance(surface) > 0.5
-        val dim = if (isLight) {
-            blend(surface, AndroidColor.BLACK, 0.16f)
-        } else {
-            blend(surface, AndroidColor.BLACK, 0.32f)
-        }
-        val bright = blend(surface, AndroidColor.WHITE, 0.34f)
-        return VisualizationExportTheme(
-            primaryArgb = primary,
-            tertiaryArgb = tertiary,
-            surfaceArgb = surface,
-            isLight = isLight,
-            surfaceDimArgb = dim,
-            surfaceBrightArgb = bright,
-            surfaceVariantArgb = surfaceVariant
-        )
-    }
-
-    private fun blend(from: Int, to: Int, fraction: Float): Int {
-        return ColorUtils.blendARGB(from, to, fraction.coerceIn(0f, 1f))
     }
 
     companion object {
