@@ -16,13 +16,10 @@ object DesktopProjectMPresetSets {
     private const val INTERNAL_TEST_ID = "internal_projectm_tests"
 
     private fun findInternalTestDir(): String? {
-        val home = System.getProperty("user.home") ?: ""
-        val candidates = listOfNotNull(
+        val candidates = listOf(
             File("external/projectm/presets/tests"),
             File("../external/projectm/presets/tests"),
-            File("SiliconPlayer/external/projectm/presets/tests"),
-            File("/mnt/nvme_build/projects/drdsnd_alt/SiliconPlayer/external/projectm/presets/tests"),
-            if (home.isNotEmpty()) File(home, "projects/drdsnd_alt/SiliconPlayer/external/projectm/presets/tests") else null
+            File("SiliconPlayer/external/projectm/presets/tests")
         )
         return candidates.firstOrNull { it.isDirectory }?.absolutePath
     }

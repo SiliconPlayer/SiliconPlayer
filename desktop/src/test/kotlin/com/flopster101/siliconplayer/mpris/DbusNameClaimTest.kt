@@ -24,7 +24,7 @@ class DbusNameClaimTest {
         assertTrue(isSiliconPlayerCmdline("SiliconPlayer-0.1.0-x86_64.AppImage"))
         assertTrue(
             isSiliconPlayerCmdline(
-                "java -cp /mnt/nvme_build/projects/drdsnd_alt/SiliconPlayer/desktop/build/classes"
+                "java -cp /workspace/SiliconPlayer/desktop/build/classes"
             )
         )
         assertFalse(isSiliconPlayerCmdline("firefox"))
