@@ -1,18 +1,22 @@
 package com.flopster101.siliconplayer.ui.xml.settings
 
 import android.Manifest
+import android.animation.Animator
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.ColorStateList
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -25,6 +29,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.os.BundleCompat
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.view.updatePaddingRelative
 import androidx.core.widget.ImageViewCompat
@@ -1824,7 +1829,34 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         startSlideFadeTransition(incoming, outgoing, enterOffset, exitOffset, generation) {}
     }
 
-    private fun animatePageLayout(showLanding: Boolean, direction: Int) {
+    private data class ExpandedTitlePosition(val start: Int, val bottom: Int, val expansion: Float)
+
+    private fun expandedTitlePosition(): ExpandedTitlePosition? {
+        val range = binding.appBarLayout.totalScrollRange
+        if (range <= 0) return null
+        val expansion = (1f + appBarVerticalOffset.toFloat() / range).coerceIn(0f, 1f)
+        if (expansion == 0f) return null
+        val toolbar = binding.collapsingToolbar
+        val bounds = Rect(0, 0, toolbar.width, toolbar.height)
+        binding.root.offsetDescendantRectToMyCoords(toolbar, bounds)
+        val start = if (toolbar.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+            bounds.right - toolbar.expandedTitleMarginStart
+        } else {
+            bounds.left + toolbar.expandedTitleMarginStart
+        }
+        return ExpandedTitlePosition(start, bounds.bottom - toolbar.expandedTitleMarginBottom, expansion)
+    }
+
+    private fun animatePageLayout(
+        showLanding: Boolean,
+        direction: Int,
+        wide: Boolean,
+        expandedTitle: ExpandedTitlePosition?
+    ) {
+        if (wide) {
+            animateSplitLayout(showLanding, expandedTitle)
+            return
+        }
         cancelRouteAnimator()
         val generation = ++routeTransitionGeneration
         val incoming = if (showLanding) binding.settingsLanding else binding.settingsPages
@@ -1836,18 +1868,144 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
             width,
             binding.root.layoutDirection == View.LAYOUT_DIRECTION_RTL
         )
-        binding.settingsSections.translationX = 0f
-        binding.settingsDetail.translationX = 0f
         startSlideFadeTransition(incoming, outgoing, incomingOffset, outgoingOffset, generation) {
             finishPageTransition(showLanding)
         }
     }
 
+    private fun animateSplitLayout(showLanding: Boolean, expandedTitle: ExpandedTitlePosition?) {
+        val generation = ++routeTransitionGeneration
+        cancelRouteAnimator()
+        val landing = binding.settingsLanding
+        val pages = binding.settingsPages
+        val sections = binding.settingsSections
+        val divider = binding.settingsPaneDivider
+        val detail = binding.settingsDetail
+        val outgoing = if (showLanding) pages else landing
+        val originalTop = outgoing.top
+        if (XmlAnimationScale.get(requireContext()) <= 0f) {
+            finishPageTransition(showLanding)
+            return
+        }
+
+        landing.alpha = if (showLanding) 0f else 1f
+        binding.root.doOnPreDraw {
+            if (_binding == null || generation != routeTransitionGeneration) return@doOnPreDraw
+            val direction = if (pages.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1f else 1f
+            val sectionsOffset = direction * (detail.width - pages.width)
+            val detailOffset = direction * detail.width
+            outgoing.translationY = (originalTop - outgoing.top).toFloat()
+
+            fun slide(view: View, offset: Float): ObjectAnimator {
+                val start = if (showLanding) 0f else offset
+                val end = if (showLanding) offset else 0f
+                view.translationX = start
+                return ObjectAnimator.ofFloat(view, View.TRANSLATION_X, start, end).apply {
+                    duration = 300L
+                    interpolator = FastOutSlowInInterpolator()
+                }
+            }
+
+            val fade = ObjectAnimator.ofFloat(
+                landing, View.ALPHA, landing.alpha, if (showLanding) 1f else 0f
+            ).apply {
+                duration = 180L
+                startDelay = if (showLanding) 120L else 0L
+                interpolator = FastOutSlowInInterpolator()
+            }
+            val animations = mutableListOf<Animator>(
+                slide(sections, sectionsOffset),
+                slide(divider, sectionsOffset),
+                slide(detail, detailOffset),
+                fade
+            )
+            expandedTitle?.let { animations.add(floatTitleAnimator(it)) }
+            routeAnimator = AnimatorSet().apply {
+                playTogether(animations)
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (generation != routeTransitionGeneration) return
+                        routeAnimator = null
+                        finishPageTransition(showLanding)
+                    }
+                })
+                start()
+            }
+        }
+    }
+
+    private fun floatTitleAnimator(position: ExpandedTitlePosition): Animator {
+        val root = binding.root
+        val title = binding.compactTitle
+        val bounds = Rect(0, 0, title.width, title.height)
+        root.offsetDescendantRectToMyCoords(title, bounds)
+        val rtl = title.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val floating = TextView(title.context).apply {
+            text = title.text
+            typeface = title.typeface
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, title.textSize)
+            setTextColor(title.currentTextColor)
+            letterSpacing = title.letterSpacing
+            includeFontPadding = title.includeFontPadding
+            gravity = title.gravity
+            textDirection = title.textDirection
+            layoutDirection = title.layoutDirection
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            measure(
+                View.MeasureSpec.makeMeasureSpec(bounds.width(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(bounds.height(), View.MeasureSpec.EXACTLY)
+            )
+            layout(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            pivotX = if (rtl) width.toFloat() else 0f
+            pivotY = baseline.toFloat()
+        }
+        val attrs = title.context.obtainStyledAttributes(
+            R.style.TextAppearance_SiliconPlayer_SettingsTitleExpanded,
+            intArrayOf(android.R.attr.textSize)
+        )
+        val expandedScale = attrs.getDimension(0, title.textSize) / title.textSize
+        attrs.recycle()
+        val scale = 1f + (expandedScale - 1f) * position.expansion
+        val targetStart = if (rtl) bounds.right else bounds.left
+        val dx = (position.start - targetStart) * position.expansion
+        val dy = (position.bottom - floating.paint.descent() * scale - bounds.top - floating.baseline) *
+            position.expansion
+        floating.translationX = dx
+        floating.translationY = dy
+        floating.scaleX = scale
+        floating.scaleY = scale
+        root.overlay.add(floating)
+        title.alpha = 0f
+        return AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(floating, View.TRANSLATION_X, dx, 0f),
+                ObjectAnimator.ofFloat(floating, View.TRANSLATION_Y, dy, 0f),
+                ObjectAnimator.ofFloat(floating, View.SCALE_X, scale, 1f),
+                ObjectAnimator.ofFloat(floating, View.SCALE_Y, scale, 1f)
+            )
+            duration = 300L
+            interpolator = FastOutSlowInInterpolator()
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    root.overlay.remove(floating)
+                    title.alpha = 1f
+                }
+            })
+        }
+    }
+
     private fun finishPageTransition(showLanding: Boolean) {
         binding.settingsLanding.translationX = 0f
+        binding.settingsLanding.translationY = 0f
         binding.settingsLanding.alpha = 1f
         binding.settingsPages.translationX = 0f
+        binding.settingsPages.translationY = 0f
         binding.settingsPages.alpha = 1f
+        binding.settingsSections.translationX = 0f
+        binding.settingsPaneDivider.translationX = 0f
+        binding.settingsDetail.translationX = 0f
         binding.settingsLanding.isVisible = showLanding
         binding.settingsPages.isVisible = !showLanding
         binding.settingsRecyclerViewTransition.visibility = View.GONE
@@ -1860,17 +2018,11 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
             it.animate().cancel()
         }
         binding.settingsRecyclerView.animate().cancel()
-        binding.settingsLanding.translationX = 0f
-        binding.settingsLanding.alpha = 1f
-        binding.settingsPages.translationX = 0f
-        binding.settingsPages.alpha = 1f
         binding.settingsRecyclerView.translationX = 0f
         binding.settingsRecyclerView.alpha = 1f
         binding.settingsRecyclerViewTransition.translationX = 0f
         binding.settingsRecyclerViewTransition.alpha = 1f
-        binding.settingsRecyclerViewTransition.visibility = View.GONE
-        binding.settingsLanding.isVisible = showLanding
-        binding.settingsPages.isVisible = !showLanding
+        finishPageTransition(showLanding)
     }
 
     private fun renderCurrentRoute(restoreScroll: Boolean, animateDirection: Int) {
@@ -1883,6 +2035,12 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
             if (!showLanding && animateRoute) restoreSettingsSectionsScrollPosition()
         }
 
+        val wide = resources.configuration.screenWidthDp >= SETTINGS_TWO_PANE_MIN_WIDTH.value
+        val expandedTitle = if (wide && changesPageLayout && !showLanding && animateRoute) {
+            expandedTitlePosition()
+        } else {
+            null
+        }
         val title = settingsSecondaryTitle(current.route, current.selectedCoreName) ?: "Settings"
         updatePaneLayout(current.route)
         binding.collapsingToolbar.title = title
@@ -1890,7 +2048,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         updateToolbarAction(current.route)
 
         if (animateRoute) {
-            applyAppBarState(current, animate = true)
+            applyAppBarState(current, animate = !(wide && changesPageLayout))
         }
 
         val detailList = binding.settingsRecyclerView
@@ -1911,6 +2069,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 }
                 return
             }
+            resetPageTransition(!showLanding)
             binding.settingsLanding.visibility = View.VISIBLE
             binding.settingsPages.visibility = View.VISIBLE
             transitionList.visibility = View.GONE
@@ -1918,7 +2077,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 adapter.submitListNow(buildRowsFor(current))
                 detailList.scrollToPosition(0)
             }
-            animatePageLayout(showLanding, animateDirection)
+            animatePageLayout(showLanding, animateDirection, wide, expandedTitle)
             if (showLanding && restoreScroll) {
                 restoreScrollPosition(landingList, current)
             }
