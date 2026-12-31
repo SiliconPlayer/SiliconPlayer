@@ -1,0 +1,1140 @@
+package com.flopster101.siliconplayer.ui.xml.settings
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.isVisible
+import androidx.core.widget.ImageViewCompat
+import androidx.fragment.app.Fragment
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.SimpleItemAnimator
+import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
+import com.flopster101.siliconplayer.AboutCatalog
+import com.flopster101.siliconplayer.AboutEntity
+import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.DecoderNames
+import com.flopster101.siliconplayer.DecoderPlatform
+import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.PLAYBACK_CAP_ASYNC_DIRECT_SEEK
+import com.flopster101.siliconplayer.PLAYBACK_CAP_LIVE_REPEAT_MODE
+import com.flopster101.siliconplayer.PLAYBACK_CAP_RELIABLE_DURATION
+import com.flopster101.siliconplayer.PLAYBACK_CAP_SEEK
+import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.REPEAT_CAP_TRACK
+import com.flopster101.siliconplayer.SettingsRoute
+import com.flopster101.siliconplayer.TIMELINE_MODE_CONTINUOUS_LINEAR
+import com.flopster101.siliconplayer.ThemeMode
+import com.flopster101.siliconplayer.buildCoreCapabilitySections
+import com.flopster101.siliconplayer.databinding.FragmentSettingsListBinding
+import com.flopster101.siliconplayer.isDecoderSupportedOnPlatform
+import com.flopster101.siliconplayer.library.LibraryRepository
+import com.flopster101.siliconplayer.library.LibraryScanRoot
+import com.flopster101.siliconplayer.library.SCANNER_CONVENTIONAL_EXTENSIONS
+import com.flopster101.siliconplayer.platform.CorePreferences
+import com.flopster101.siliconplayer.platform.corePreferences
+import com.flopster101.siliconplayer.playback.PlatformDolbyPlayer
+import com.flopster101.siliconplayer.settingsRouteOrder
+import com.flopster101.siliconplayer.settingsSecondaryTitle
+import com.flopster101.siliconplayer.ui.xml.dialogs.AboutEntityXmlDialog
+import com.flopster101.siliconplayer.ui.xml.dialogs.DirectoryTreeXmlSheet
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import java.io.File
+import java.util.Collections
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class SettingsHostXmlFragment : Fragment() {
+
+    interface HostBridge {
+        fun onExitSettings() {}
+        fun onOpenAudioEffects() {}
+        fun onThemePreferencesChanged(mode: ThemeMode, useMonet: Boolean, amoledDark: Boolean) {}
+        fun onClearCacheRequested(streamingOnly: Boolean) {}
+        fun onExportSettingsRequested() {}
+        fun onImportSettingsRequested() {}
+        fun onResetSettingsRequested() {}
+        fun onTriggerLibraryScan() {}
+        fun onImportProjectMPack() {}
+    }
+
+    private data class RouteEntry(
+        val route: SettingsRoute,
+        val selectedCoreName: String? = null,
+        var firstVisiblePosition: Int = 0,
+        var firstVisibleOffset: Int = 0
+    )
+
+    private var _binding: FragmentSettingsListBinding? = null
+    private val binding get() = _binding!!
+
+    private val backStack = ArrayDeque<RouteEntry>().apply {
+        addLast(RouteEntry(SettingsRoute.Root))
+    }
+
+    private lateinit var adapter: SettingsListAdapter
+    private lateinit var itemTouchHelper: ItemTouchHelper
+    private var bottomInsetPx: Int = 0
+    private var pluginPriorityEditMode: Boolean = false
+    private val orderedPluginNames = mutableListOf<String>()
+    private val expandedAboutGroups = mutableSetOf<String>()
+    private var libraryState = SettingsRoutesBuilder.LibraryState()
+    var hostBridge: HostBridge? = null
+
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            runCatching {
+                PlatformDolbyPlayer.setVisSourceStorageValue(PlatformDolbyPlayer.VIS_SOURCE_SYSTEM)
+                PlatformDolbyPlayer.refreshShadowMute()
+            }
+        } else {
+            runCatching {
+                PlatformDolbyPlayer.setVisSourceStorageValue(PlatformDolbyPlayer.VIS_SOURCE_SHADOW)
+                PlatformDolbyPlayer.refreshShadowMute()
+            }
+        }
+        renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+    }
+
+    private val prefs: CorePreferences
+        get() = requireContext().corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val libraryCallbacks = object : SettingsRoutesBuilder.LibraryCallbacks {
+        override fun onSetSourceEnabled(sourceId: String, enabled: Boolean) {
+            val ctx = context ?: return
+            viewLifecycleOwner.lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    LibraryRepository.setSourceEnabled(ctx, sourceId, enabled)
+                }
+                refreshLibraryState()
+            }
+        }
+
+        override fun onSetDeduplicateSources(enabled: Boolean) {
+            val ctx = context ?: return
+            libraryState = libraryState.copy(deduplicateSources = enabled)
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            viewLifecycleOwner.lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    LibraryRepository.setDeduplicateSources(ctx, enabled)
+                }
+                refreshLibraryState()
+            }
+        }
+
+        override fun onAddScanRoot(path: String) {
+            val ctx = context ?: return
+            val existing = libraryState.scanRoots
+            if (existing.any { it.path == path }) return
+            val updated = existing + LibraryScanRoot(path = path, enabled = true)
+            libraryState = libraryState.copy(scanRoots = updated)
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            viewLifecycleOwner.lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    LibraryRepository.setScanRoots(ctx, updated)
+                }
+                refreshLibraryState()
+            }
+        }
+
+        override fun onRemoveScanRoot(path: String) {
+            val ctx = context ?: return
+            val updated = libraryState.scanRoots.filterNot { it.path == path }
+            libraryState = libraryState.copy(scanRoots = updated)
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            viewLifecycleOwner.lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    LibraryRepository.setScanRoots(ctx, updated)
+                }
+                refreshLibraryState()
+            }
+        }
+
+        override fun onSetAutoScanEnabled(enabled: Boolean) {
+            val ctx = context ?: return
+            libraryState = libraryState.copy(autoScanEnabled = enabled)
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            viewLifecycleOwner.lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    LibraryRepository.setAutoScanEnabled(ctx, enabled)
+                }
+                refreshLibraryState()
+            }
+        }
+
+        override fun onEditScannerExtensions() {
+            val allExtensions = buildSet {
+                addAll(SCANNER_CONVENTIONAL_EXTENSIONS)
+                addAll(libraryState.scannerExtensions)
+                runCatching {
+                    NativeBridge.getRegisteredDecoderNames().forEach { core ->
+                        addAll(NativeBridge.getDecoderSupportedExtensions(core).map { it.lowercase(Locale.US) })
+                    }
+                }
+            }.sorted()
+            showSearchableMultiSelectDialog(
+                title = "File types",
+                searchPlaceholder = "Search file types...",
+                allItems = allExtensions,
+                selectedItems = libraryState.scannerExtensions.map { it.lowercase(Locale.US) }.toSet()
+            ) { nextSelected ->
+                val ctx = context ?: return@showSearchableMultiSelectDialog
+                libraryState = libraryState.copy(scannerExtensions = nextSelected)
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        LibraryRepository.setScannerExtensions(ctx, nextSelected)
+                    }
+                    refreshLibraryState()
+                }
+            }
+        }
+    }
+
+    private val pluginDetailCallbacks = object : PluginSettingsXmlBuilder.DetailCallbacks {
+        override fun onNavigate(route: SettingsRoute) = navigateTo(route)
+
+        override fun onShowSingleChoice(
+            title: String,
+            options: List<Pair<String, String>>,
+            selectedKey: String,
+            onSelected: (String) -> Unit
+        ) = routeCallbacks.onShowSingleChoice(title, options, selectedKey, onSelected)
+
+        override fun onShowPriorityPicker(pluginName: String, currentPriority: Int, maxPriority: Int) {
+            val choices = (0..maxPriority).map { it.toString() to it.toString() }
+            routeCallbacks.onShowSingleChoice(
+                title = "Core order index",
+                options = choices,
+                selectedKey = currentPriority.toString()
+            ) { picked ->
+                val target = picked.toIntOrNull()?.coerceIn(0, maxPriority) ?: return@onShowSingleChoice
+                loadOrderedPluginNames()
+                val curIdx = orderedPluginNames.indexOf(pluginName)
+                if (curIdx >= 0 && curIdx != target) {
+                    val moved = orderedPluginNames.removeAt(curIdx)
+                    orderedPluginNames.add(target.coerceIn(0, orderedPluginNames.size), moved)
+                    persistPluginPriorityOrder()
+                } else {
+                    runCatching { NativeBridge.setDecoderPriority(pluginName, target) }
+                }
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            }
+        }
+
+        override fun onShowExtensionsSelector(pluginName: String) {
+            val supported = runCatching { NativeBridge.getDecoderSupportedExtensions(pluginName) }
+                .getOrDefault(emptyArray())
+                .toList()
+            val enabled = runCatching { NativeBridge.getDecoderEnabledExtensions(pluginName) }
+                .getOrDefault(emptyArray())
+                .toSet()
+            showSearchableMultiSelectDialog(
+                title = "Select extensions",
+                searchPlaceholder = "Search extensions...",
+                allItems = supported,
+                selectedItems = enabled
+            ) { newEnabled ->
+                val array = if (newEnabled.size == supported.size) {
+                    emptyArray()
+                } else {
+                    newEnabled.toTypedArray()
+                }
+                runCatching { NativeBridge.setDecoderEnabledExtensions(pluginName, array) }
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            }
+        }
+
+        override fun onShowCoreCapabilities(pluginName: String) {
+            showCoreCapabilitiesDialog(pluginName)
+        }
+
+        override fun onShowAboutEntity(entity: AboutEntity) {
+            routeCallbacks.onShowAboutEntity(entity)
+        }
+
+        override fun onShowInfoDialog(title: String, message: String) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show()
+        }
+
+        override fun onRequestPluginReset(pluginName: String) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Reset $pluginName settings?")
+                .setMessage("Reset this core's settings to their defaults.")
+                .setPositiveButton("Reset") { _, _ ->
+                    runCatching { NativeBridge.setDecoderEnabled(pluginName, true) }
+                    runCatching { NativeBridge.setDecoderEnabledExtensions(pluginName, emptyArray()) }
+                    runCatching { NativeBridge.setCoreOutputSampleRate(pluginName, 0) }
+                    routeCallbacks.onShowMessage("$pluginName settings reset")
+                    renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onRequestRecordAudioPermission() {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+
+        override fun onChanged() {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+    }
+
+    private val routeCallbacks = object : SettingsRoutesBuilder.HostCallbacks {
+        override fun onNavigate(route: SettingsRoute) = navigateTo(route)
+
+        override fun onThemeChanged(mode: ThemeMode, useMonet: Boolean, amoledDark: Boolean) {
+            hostBridge?.onThemePreferencesChanged(mode, useMonet, amoledDark)
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+
+        override fun onOpenAudioEffects() {
+            hostBridge?.onOpenAudioEffects()
+        }
+
+        override fun onClearSavedAudioParameters() {
+            val items = arrayOf("Clear all", "Clear core volumes", "Clear song volumes")
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Clear saved parameters")
+                .setItems(items) { _, which ->
+                    when (which) {
+                        0 -> {
+                            prefs.edit()
+                                .remove(AppPreferenceKeys.AUDIO_MASTER_VOLUME_DB)
+                                .remove(AppPreferenceKeys.AUDIO_PLUGIN_VOLUME_DB)
+                                .apply()
+                            onShowMessage("Cleared all saved audio parameters")
+                        }
+                        1 -> {
+                            prefs.edit().remove(AppPreferenceKeys.AUDIO_PLUGIN_VOLUME_DB).apply()
+                            onShowMessage("Cleared core volumes")
+                        }
+                        2 -> onShowMessage("Cleared song volumes")
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onClearCacheRequested(streamingOnly: Boolean) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(if (streamingOnly) "Clear streaming cache now?" else "Clear cached files now?")
+                .setMessage(
+                    if (streamingOnly) {
+                        "This will remove all cached streaming files, except the currently active one if it is being played."
+                    } else {
+                        "This will remove all cached files, except the currently active one if it is being played."
+                    }
+                )
+                .setPositiveButton("Clear cache") { _, _ ->
+                    hostBridge?.onClearCacheRequested(streamingOnly)
+                    onShowMessage(if (streamingOnly) "Streaming cache cleared" else "Cache cleared")
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onClearArchiveCacheRequested() {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Clear archive cache now?")
+                .setMessage("This removes extracted archive mounts in app cache.")
+                .setPositiveButton("Clear archive cache") { _, _ ->
+                    hostBridge?.onClearCacheRequested(false)
+                    onShowMessage("Archive cache cleared")
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onClearHomeRecents() {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Clear home recents?")
+                .setMessage("Remove recent folders and recently played shortcuts from the Home screen.")
+                .setPositiveButton("Clear") { _, _ ->
+                    prefs.edit()
+                        .remove(AppPreferenceKeys.RECENT_FOLDERS)
+                        .remove(AppPreferenceKeys.RECENT_PLAYED_FILES)
+                        .apply()
+                    onShowMessage("Home recents cleared")
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onClearSavedNetworkSources() {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Clear saved network sources?")
+                .setMessage("This removes all user-saved network folders, remote sources, and their saved credentials.")
+                .setPositiveButton("Clear") { _, _ ->
+                    prefs.edit()
+                        .remove(AppPreferenceKeys.NETWORK_SAVED_NODES)
+                        .remove(AppPreferenceKeys.NETWORK_CREDENTIALS_JSON)
+                        .apply()
+                    onShowMessage("Saved network sources cleared")
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onClearThumbnailCache() {
+            val cacheDir = File(requireContext().cacheDir, "thumbnails")
+            var deleted = 0
+            if (cacheDir.exists()) {
+                cacheDir.walkBottomUp().forEach { f ->
+                    if (f.isFile && f.delete()) deleted++
+                }
+            }
+            onShowMessage(
+                if (deleted > 0) "Cleared $deleted thumbnail previews" else "Thumbnail preview cache is already empty"
+            )
+        }
+
+        override fun onExportSettings() {
+            hostBridge?.onExportSettingsRequested()
+        }
+
+        override fun onImportSettings() {
+            hostBridge?.onImportSettingsRequested()
+        }
+
+        override fun onResetSettings() {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Clear all app settings?")
+                .setMessage("Reset app settings to their out-of-box defaults. Core settings are kept.")
+                .setPositiveButton("Reset") { _, _ ->
+                    hostBridge?.onResetSettingsRequested()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onTriggerLibraryScan() {
+            hostBridge?.onTriggerLibraryScan()
+        }
+
+        override fun onOpenDirectoryPicker(title: String, onPicked: (String) -> Unit) {
+            val start = requireContext().getExternalFilesDir(null) ?: requireContext().filesDir
+            DirectoryTreeXmlSheet.show(requireContext(), File(start.absolutePath), title) { dir ->
+                onPicked(dir.absolutePath)
+            }
+        }
+
+        override fun onShowSingleChoice(
+            title: String,
+            options: List<Pair<String, String>>,
+            selectedKey: String,
+            onSelected: (String) -> Unit
+        ) {
+            val labels = options.map { it.second }.toTypedArray()
+            val checkedIndex = options.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(title)
+                .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
+                    options.getOrNull(which)?.let { onSelected(it.first) }
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onShowNumberInput(
+            title: String,
+            hint: String,
+            initialValue: String,
+            allowDecimal: Boolean,
+            onConfirmed: (String) -> Unit
+        ) {
+            val ctx = requireContext()
+            val container = FrameLayout(ctx).apply {
+                val padH = (24 * resources.displayMetrics.density).toInt()
+                val padTop = (12 * resources.displayMetrics.density).toInt()
+                setPadding(padH, padTop, padH, 0)
+            }
+            val edit = EditText(ctx).apply {
+                setText(initialValue)
+                setSelection(initialValue.length)
+                this.hint = hint
+                inputType = if (allowDecimal) {
+                    InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                } else {
+                    InputType.TYPE_CLASS_NUMBER
+                }
+            }
+            container.addView(edit)
+            MaterialAlertDialogBuilder(ctx)
+                .setTitle(title)
+                .setView(container)
+                .setPositiveButton("Save") { _, _ ->
+                    onConfirmed(edit.text?.toString().orEmpty())
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        override fun onOpenUrl(url: String) {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }.onFailure {
+                onShowMessage("Unable to open link")
+            }
+        }
+
+        override fun onShowAppLicense() {
+            val assets = AboutCatalog.resolveLicenseAssets(AboutCatalog.applicationEntity.id)
+            AboutEntityXmlDialog.showLicenseText(requireContext(), AboutCatalog.applicationEntity, assets)
+        }
+
+        override fun onShowAboutEntity(entity: AboutEntity) {
+            AboutEntityXmlDialog.show(requireContext(), entity)
+        }
+
+        override fun onShowMessage(message: String) {
+            if (isAdded) Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+        }
+
+        override fun onRefresh() {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentSettingsListBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        SiliconTypeface.applyToolbarWeights(binding.collapsingToolbar)
+        loadOrderedPluginNames()
+
+        itemTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
+            ItemTouchHelper.UP or ItemTouchHelper.DOWN,
+            0
+        ) {
+            override fun isLongPressDragEnabled(): Boolean = false
+
+            override fun onMove(
+                recyclerView: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder,
+                target: RecyclerView.ViewHolder
+            ): Boolean {
+                val fromPos = viewHolder.bindingAdapterPosition
+                val toPos = target.bindingAdapterPosition
+                val items = adapter.currentList
+                val fromItem = items.getOrNull(fromPos) as? SettingsRowItem.AudioCore ?: return false
+                val toItem = items.getOrNull(toPos) as? SettingsRowItem.AudioCore ?: return false
+                if (!fromItem.draggable || !toItem.draggable) return false
+                val fromIdx = orderedPluginNames.indexOf(fromItem.coreName)
+                val toIdx = orderedPluginNames.indexOf(toItem.coreName)
+                if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return false
+                Collections.swap(orderedPluginNames, fromIdx, toIdx)
+                persistPluginPriorityOrder()
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                return true
+            }
+
+            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) = Unit
+        })
+
+        adapter = SettingsListAdapter(
+            onStartDrag = { vh -> itemTouchHelper.startDrag(vh) }
+        )
+        binding.settingsRecyclerView.layoutManager = LinearLayoutManager(requireContext())
+        binding.settingsRecyclerView.adapter = adapter
+        (binding.settingsRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
+        itemTouchHelper.attachToRecyclerView(binding.settingsRecyclerView)
+
+        binding.btnBack.setOnClickListener {
+            if (!popRoute()) {
+                hostBridge?.onExitSettings()
+            }
+        }
+        binding.btnToolbarAction.setOnClickListener { handleToolbarActionClick() }
+
+        applyBottomPadding()
+        renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        refreshLibraryState()
+    }
+
+    override fun onDestroyView() {
+        _binding = null
+        super.onDestroyView()
+    }
+
+    fun navigateTo(route: SettingsRoute, coreName: String? = null) {
+        val previous = backStack.lastOrNull()?.route ?: SettingsRoute.Root
+        saveCurrentScrollPosition()
+        pluginPriorityEditMode = false
+        if (route == SettingsRoute.AudioPlugins) {
+            loadOrderedPluginNames()
+        }
+        backStack.addLast(RouteEntry(route, selectedCoreName = coreName))
+        val dir = if (settingsRouteOrder(route) >= settingsRouteOrder(previous)) 1 else -1
+        renderCurrentRoute(restoreScroll = false, animateDirection = dir)
+        if (route == SettingsRoute.Library || route == SettingsRoute.LibraryScanner) {
+            refreshLibraryState()
+        }
+    }
+
+    fun popRoute(): Boolean {
+        if (backStack.size <= 1) return false
+        pluginPriorityEditMode = false
+        backStack.removeLast()
+        renderCurrentRoute(restoreScroll = true, animateDirection = -1)
+        val cur = backStack.lastOrNull()?.route
+        if (cur == SettingsRoute.Library || cur == SettingsRoute.LibraryScanner) {
+            refreshLibraryState()
+        }
+        return true
+    }
+
+    fun applyBottomInset(bottomPx: Int) {
+        bottomInsetPx = bottomPx
+        if (_binding != null) applyBottomPadding()
+    }
+
+    private fun refreshLibraryState() {
+        val ctx = context ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val sources = runCatching { LibraryRepository.sourceStatuses(ctx) }.getOrDefault(emptyList())
+                val dedup = runCatching { LibraryRepository.deduplicateSources(ctx) }.getOrDefault(true)
+                val roots = runCatching { LibraryRepository.scanRoots(ctx) }.getOrDefault(emptyList())
+                val autoScan = runCatching { LibraryRepository.autoScanEnabled(ctx) }.getOrDefault(true)
+                val exts = runCatching { LibraryRepository.scannerExtensions(ctx) }
+                    .getOrDefault(SCANNER_CONVENTIONAL_EXTENSIONS)
+                SettingsRoutesBuilder.LibraryState(
+                    sources = sources.ifEmpty { libraryState.sources },
+                    deduplicateSources = dedup,
+                    isScanning = LibraryRepository.scanState.value.isScanning,
+                    scanRoots = roots,
+                    autoScanEnabled = autoScan,
+                    scannerExtensions = exts
+                )
+            }
+            if (!isAdded || _binding == null) return@launch
+            libraryState = loaded
+            val cur = backStack.lastOrNull()?.route
+            if (cur == SettingsRoute.Library || cur == SettingsRoute.LibraryScanner) {
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            }
+        }
+    }
+
+    private fun showSearchableMultiSelectDialog(
+        title: String,
+        searchPlaceholder: String,
+        allItems: List<String>,
+        selectedItems: Set<String>,
+        onConfirm: (Set<String>) -> Unit
+    ) {
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val padH = (20 * density).toInt()
+        val padV = (8 * density).toInt()
+        val working = selectedItems.toMutableSet()
+
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, 0)
+        }
+
+        val searchLayout = TextInputLayout(
+            ctx,
+            null,
+            com.google.android.material.R.attr.textInputOutlinedStyle
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            hint = searchPlaceholder
+        }
+        val searchInput = TextInputEditText(searchLayout.context).apply {
+            isSingleLine = true
+        }
+        searchLayout.addView(searchInput)
+        root.addView(searchLayout)
+
+        val btnRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = (8 * density).toInt()
+            lp.bottomMargin = (4 * density).toInt()
+            layoutParams = lp
+        }
+        val selectAllBtn = MaterialButton(
+            ctx,
+            null,
+            android.R.attr.borderlessButtonStyle
+        ).apply {
+            text = "Select All"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val deselectAllBtn = MaterialButton(
+            ctx,
+            null,
+            android.R.attr.borderlessButtonStyle
+        ).apply {
+            text = "Deselect All"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        btnRow.addView(selectAllBtn)
+        btnRow.addView(deselectAllBtn)
+        root.addView(btnRow)
+
+        val scroll = ScrollView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (300 * density).toInt()
+            )
+        }
+        val listContainer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(listContainer)
+        root.addView(scroll)
+
+        var currentFiltered: List<String> = allItems
+
+        fun rebuildCheckboxes(query: String) {
+            val q = query.trim().lowercase(Locale.US)
+            currentFiltered = if (q.isEmpty()) {
+                allItems
+            } else {
+                allItems.filter { it.lowercase(Locale.US).contains(q) }
+            }
+            listContainer.removeAllViews()
+            currentFiltered.forEach { ext ->
+                val cb = CheckBox(ctx).apply {
+                    text = ext.uppercase(Locale.US)
+                    isChecked = working.contains(ext)
+                    setPadding((8 * density).toInt(), (6 * density).toInt(), (8 * density).toInt(), (6 * density).toInt())
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) working.add(ext) else working.remove(ext)
+                    }
+                }
+                listContainer.addView(cb)
+            }
+        }
+
+        selectAllBtn.setOnClickListener {
+            working.addAll(currentFiltered)
+            rebuildCheckboxes(searchInput.text?.toString().orEmpty())
+        }
+        deselectAllBtn.setOnClickListener {
+            working.removeAll(currentFiltered.toSet())
+            rebuildCheckboxes(searchInput.text?.toString().orEmpty())
+        }
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                rebuildCheckboxes(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        rebuildCheckboxes("")
+
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(title)
+            .setView(root)
+            .setPositiveButton("Apply") { _, _ -> onConfirm(working.toSet()) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showCoreCapabilitiesDialog(pluginName: String) {
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val isPlatformDolby = isDecoderSupportedOnPlatform(DecoderNames.PLATFORM_DOLBY, DecoderPlatform.Android) &&
+            pluginName.equals(DecoderNames.PLATFORM_DOLBY, ignoreCase = true)
+
+        val isPlaying = runCatching { NativeBridge.isEnginePlaying() }.getOrDefault(false)
+        val currentDecoder = runCatching { NativeBridge.getCurrentDecoderName() }.getOrDefault("")
+        val isLive = !isPlatformDolby && isPlaying && currentDecoder == pluginName
+
+        val sections = if (isLive) {
+            buildCoreCapabilitySections(
+                playbackCapabilities = runCatching { NativeBridge.getPlaybackCapabilities() }.getOrDefault(0),
+                repeatCapabilities = runCatching { NativeBridge.getRepeatModeCapabilities() }.getOrDefault(0),
+                timelineMode = runCatching { NativeBridge.getTimelineMode() }.getOrDefault(0)
+            )
+        } else {
+            val caps = if (isPlatformDolby) {
+                PLAYBACK_CAP_SEEK or PLAYBACK_CAP_RELIABLE_DURATION or
+                    PLAYBACK_CAP_LIVE_REPEAT_MODE or PLAYBACK_CAP_ASYNC_DIRECT_SEEK
+            } else {
+                runCatching { NativeBridge.getCoreCapabilities(pluginName) }.getOrDefault(0)
+            }
+            val repeatCaps = if (isPlatformDolby) {
+                REPEAT_CAP_TRACK
+            } else {
+                runCatching { NativeBridge.getCoreRepeatModeCapabilities(pluginName) }.getOrDefault(0)
+            }
+            val timelineMode = if (isPlatformDolby) {
+                TIMELINE_MODE_CONTINUOUS_LINEAR
+            } else {
+                runCatching { NativeBridge.getCoreTimelineMode(pluginName) }.getOrDefault(0)
+            }
+            buildCoreCapabilitySections(caps, repeatCaps, timelineMode)
+        }
+
+        val primaryColor = MaterialColors.getColor(ctx, androidx.appcompat.R.attr.colorPrimary, 0)
+        val onSurfaceColor = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurface, 0)
+        val onSurfaceVariant = MaterialColors.getColor(ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0)
+
+        val scroll = ScrollView(ctx)
+        val content = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = (24 * density).toInt()
+            val padV = (12 * density).toInt()
+            setPadding(padH, padV, padH, padV)
+        }
+        scroll.addView(content)
+
+        val subtitle = TextView(ctx).apply {
+            text = if (isLive) {
+                "Capabilities reported by the active track for this core."
+            } else {
+                "Default capabilities reported by this core before loading a specific track."
+            }
+            setTextColor(onSurfaceVariant)
+            textSize = 13f
+            setPadding(0, 0, 0, (12 * density).toInt())
+        }
+        content.addView(subtitle)
+
+        sections.forEach { section ->
+            val header = TextView(ctx).apply {
+                text = section.title
+                setTextColor(onSurfaceColor)
+                setTypeface(typeface, Typeface.BOLD)
+                textSize = 15f
+                setPadding(0, (8 * density).toInt(), 0, (6 * density).toInt())
+            }
+            content.addView(header)
+
+            section.items.forEach { item ->
+                val idView = TextView(ctx).apply {
+                    text = item.id
+                    setTextColor(primaryColor)
+                    setTypeface(typeface, Typeface.BOLD)
+                    textSize = 13f
+                }
+                val descView = TextView(ctx).apply {
+                    text = item.description
+                    setTextColor(onSurfaceVariant)
+                    textSize = 13f
+                    setPadding(0, (2 * density).toInt(), 0, (8 * density).toInt())
+                }
+                content.addView(idView)
+                content.addView(descView)
+            }
+        }
+
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle("Core capabilities")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun applyBottomPadding() {
+        val rv = binding.settingsRecyclerView
+        val basePad = (24 * resources.displayMetrics.density).toInt()
+        rv.setPadding(rv.paddingLeft, rv.paddingTop, rv.paddingRight, basePad + bottomInsetPx)
+    }
+
+    private fun loadOrderedPluginNames() {
+        val names = runCatching { NativeBridge.getRegisteredDecoderNames().toList() }.getOrDefault(emptyList())
+        orderedPluginNames.clear()
+        orderedPluginNames.addAll(
+            names.sortedBy { name -> runCatching { NativeBridge.getDecoderPriority(name) }.getOrDefault(0) }
+        )
+    }
+
+    private fun persistPluginPriorityOrder() {
+        orderedPluginNames.forEachIndexed { index, name ->
+            runCatching { NativeBridge.setDecoderPriority(name, index) }
+        }
+    }
+
+    private fun handleToolbarActionClick() {
+        val current = backStack.lastOrNull()?.route ?: return
+        when (current) {
+            SettingsRoute.AudioPlugins -> {
+                pluginPriorityEditMode = !pluginPriorityEditMode
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            }
+            SettingsRoute.VisualizationBasicBars,
+            SettingsRoute.VisualizationBasicOscilloscope,
+            SettingsRoute.VisualizationBasicVuMeters,
+            SettingsRoute.VisualizationAdvancedChannelScope,
+            SettingsRoute.VisualizationAdvancedProjectM -> {
+                routeCallbacks.onShowMessage("Visualization settings reset")
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun updateToolbarAction(route: SettingsRoute) {
+        val actionBtn = binding.btnToolbarAction
+        val actionIcon = binding.ivToolbarAction
+        when (route) {
+            SettingsRoute.AudioPlugins -> {
+                actionBtn.isVisible = true
+                actionIcon.setImageResource(R.drawable.ic_swap_vert)
+                if (pluginPriorityEditMode) {
+                    val bg = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(MaterialColors.getColor(actionBtn, com.google.android.material.R.attr.colorPrimaryContainer))
+                    }
+                    actionBtn.background = bg
+                    val tint = MaterialColors.getColor(actionIcon, com.google.android.material.R.attr.colorOnPrimaryContainer)
+                    ImageViewCompat.setImageTintList(actionIcon, ColorStateList.valueOf(tint))
+                } else {
+                    actionBtn.background = null
+                    val tint = MaterialColors.getColor(actionIcon, com.google.android.material.R.attr.colorOnSurfaceVariant)
+                    ImageViewCompat.setImageTintList(actionIcon, ColorStateList.valueOf(tint))
+                }
+            }
+            SettingsRoute.VisualizationBasicBars,
+            SettingsRoute.VisualizationBasicOscilloscope,
+            SettingsRoute.VisualizationBasicVuMeters,
+            SettingsRoute.VisualizationAdvancedChannelScope,
+            SettingsRoute.VisualizationAdvancedProjectM -> {
+                actionBtn.isVisible = true
+                actionBtn.background = null
+                actionIcon.setImageResource(R.drawable.ic_restore)
+                val tint = MaterialColors.getColor(actionIcon, com.google.android.material.R.attr.colorOnSurfaceVariant)
+                ImageViewCompat.setImageTintList(actionIcon, ColorStateList.valueOf(tint))
+            }
+            else -> {
+                actionBtn.isVisible = false
+            }
+        }
+    }
+
+    private fun saveCurrentScrollPosition() {
+        val lm = _binding?.settingsRecyclerView?.layoutManager as? LinearLayoutManager ?: return
+        val top = backStack.lastOrNull() ?: return
+        val pos = lm.findFirstVisibleItemPosition()
+        val offset = lm.findViewByPosition(pos)?.top ?: 0
+        top.firstVisiblePosition = pos.coerceAtLeast(0)
+        top.firstVisibleOffset = offset
+    }
+
+    private fun animateRouteTransition(direction: Int) {
+        if (direction == 0) return
+        val rv = binding.settingsRecyclerView
+        val width = rv.width.takeIf { it > 0 }?.toFloat() ?: resources.displayMetrics.widthPixels.toFloat()
+        rv.animate().cancel()
+        rv.translationX = if (direction > 0) width else -(width / 4f)
+        rv.alpha = 1f
+        rv.animate()
+            .translationX(0f)
+            .setDuration(300L)
+            .setInterpolator(FastOutSlowInInterpolator())
+            .start()
+    }
+
+    private fun renderCurrentRoute(restoreScroll: Boolean, animateDirection: Int) {
+        val current = backStack.lastOrNull() ?: RouteEntry(SettingsRoute.Root)
+        val title = settingsSecondaryTitle(current.route, current.selectedCoreName) ?: "Settings"
+        binding.collapsingToolbar.title = title
+        updateToolbarAction(current.route)
+
+        if (animateDirection != 0) {
+            binding.appBarLayout.setExpanded(true, false)
+        }
+
+        val rows = buildRowsFor(current)
+        val savedAnimator = if (animateDirection != 0) binding.settingsRecyclerView.itemAnimator else null
+        if (animateDirection != 0) {
+            binding.settingsRecyclerView.itemAnimator = null
+        }
+        adapter.submitList(rows) {
+            val rv = _binding?.settingsRecyclerView ?: return@submitList
+            val lm = rv.layoutManager as? LinearLayoutManager ?: return@submitList
+            if (restoreScroll) {
+                lm.scrollToPositionWithOffset(current.firstVisiblePosition, current.firstVisibleOffset)
+            } else if (animateDirection != 0) {
+                lm.scrollToPositionWithOffset(0, 0)
+            }
+            animateRouteTransition(animateDirection)
+            if (savedAnimator != null) {
+                rv.post { _binding?.settingsRecyclerView?.itemAnimator = savedAnimator }
+            }
+        }
+    }
+
+    private fun buildRowsFor(entry: RouteEntry): List<SettingsRowItem> = when (entry.route) {
+        SettingsRoute.Root -> SettingsRoutesBuilder.buildRoot(routeCallbacks)
+        SettingsRoute.GeneralAudio -> SettingsRoutesBuilder.buildGeneralAudio(prefs, routeCallbacks)
+        SettingsRoute.AudioPlugins -> PluginSettingsXmlBuilder.buildAudioPluginsList(
+            prefs = prefs,
+            editMode = pluginPriorityEditMode,
+            orderedPluginNames = orderedPluginNames,
+            onOpenCore = { core -> navigateTo(SettingsRoute.PluginDetail, core) },
+            onPluginEnabledChanged = { name, enabled ->
+                runCatching { NativeBridge.setDecoderEnabled(name, enabled) }
+            },
+            onRequestClearPluginSettings = {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Clear all core settings?")
+                    .setMessage("Reset all core settings to defaults without changing app settings.")
+                    .setPositiveButton("Clear") { _, _ ->
+                        routeCallbacks.onShowMessage("Core settings reset")
+                        renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            },
+            onResetPriorityOrder = {
+                val defaults = orderedPluginNames.sortedBy { name ->
+                    runCatching { NativeBridge.getDecoderDefaultPriority(name) }.getOrDefault(0)
+                }
+                orderedPluginNames.clear()
+                orderedPluginNames.addAll(defaults)
+                persistPluginPriorityOrder()
+                routeCallbacks.onShowMessage("Core priority order reset")
+                renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+            },
+            onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
+        )
+        SettingsRoute.PluginDetail -> PluginSettingsXmlBuilder.buildCoreDetail(
+            coreName = entry.selectedCoreName ?: DecoderNames.FFMPEG,
+            prefs = prefs,
+            callbacks = pluginDetailCallbacks
+        )
+        SettingsRoute.PluginFfmpeg -> PluginSettingsXmlBuilder.buildCoreDetail(
+            coreName = DecoderNames.FFMPEG,
+            prefs = prefs,
+            callbacks = pluginDetailCallbacks
+        )
+        SettingsRoute.PluginOpenMpt -> PluginSettingsXmlBuilder.buildCoreDetail(
+            coreName = DecoderNames.LIB_OPEN_MPT,
+            prefs = prefs,
+            callbacks = pluginDetailCallbacks
+        )
+        SettingsRoute.PluginVgmPlay -> PluginSettingsXmlBuilder.buildCoreDetail(
+            coreName = DecoderNames.VGM_PLAY,
+            prefs = prefs,
+            callbacks = pluginDetailCallbacks
+        )
+        SettingsRoute.PluginVgmPlayChipSettings -> PluginSettingsXmlBuilder.buildVgmPlayChipSettings(
+            prefs = prefs,
+            callbacks = pluginDetailCallbacks
+        )
+        SettingsRoute.SoundFont -> SettingsRoutesBuilder.buildSoundFont(prefs, routeCallbacks)
+        SettingsRoute.UrlCache -> SettingsRoutesBuilder.buildUrlCache(prefs, routeCallbacks)
+        SettingsRoute.CacheManager -> SettingsRoutesBuilder.buildCacheManager(false, routeCallbacks)
+        SettingsRoute.StreamingCacheManager -> SettingsRoutesBuilder.buildCacheManager(true, routeCallbacks)
+        SettingsRoute.Library -> SettingsRoutesBuilder.buildLibrary(
+            prefs = prefs,
+            state = libraryState,
+            callbacks = routeCallbacks,
+            libraryCallbacks = libraryCallbacks
+        )
+        SettingsRoute.LibraryScanner -> SettingsRoutesBuilder.buildLibraryScanner(
+            state = libraryState,
+            callbacks = routeCallbacks,
+            libraryCallbacks = libraryCallbacks
+        )
+        SettingsRoute.Home -> SettingsRoutesBuilder.buildHome(prefs, routeCallbacks)
+        SettingsRoute.FileBrowser -> SettingsRoutesBuilder.buildFileBrowser(prefs, routeCallbacks)
+        SettingsRoute.Network -> SettingsRoutesBuilder.buildNetwork(routeCallbacks)
+        SettingsRoute.Player -> SettingsRoutesBuilder.buildPlayer(prefs, routeCallbacks)
+        SettingsRoute.Visualization -> VisualizationSettingsXmlBuilder.buildRoot(
+            prefs = prefs,
+            onNavigate = { route -> navigateTo(route) },
+            onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
+        )
+        SettingsRoute.VisualizationBasic -> VisualizationSettingsXmlBuilder.buildBasicMenu { navigateTo(it) }
+        SettingsRoute.VisualizationBasicBars -> VisualizationSettingsXmlBuilder.buildBars(prefs) {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+        SettingsRoute.VisualizationBasicOscilloscope -> VisualizationSettingsXmlBuilder.buildOscilloscope(prefs) {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+        SettingsRoute.VisualizationBasicVuMeters -> VisualizationSettingsXmlBuilder.buildVuMeters(prefs) {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+        SettingsRoute.VisualizationAdvanced -> VisualizationSettingsXmlBuilder.buildAdvancedMenu { navigateTo(it) }
+        SettingsRoute.VisualizationAdvancedChannelScope -> VisualizationSettingsXmlBuilder.buildChannelScope(prefs) {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+        SettingsRoute.VisualizationAdvancedStarfield -> VisualizationSettingsXmlBuilder.buildStarfield(prefs) {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+        SettingsRoute.VisualizationAdvancedProjectM -> VisualizationSettingsXmlBuilder.buildProjectM(
+            prefs = prefs,
+            onNavigate = { route -> navigateTo(route) },
+            onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
+        )
+        SettingsRoute.VisualizationAdvancedProjectMPacks -> VisualizationSettingsXmlBuilder.buildProjectMPacks(
+            prefs = prefs,
+            onImportPack = { hostBridge?.onImportProjectMPack() },
+            onChanged = { renderCurrentRoute(restoreScroll = false, animateDirection = 0) }
+        )
+        SettingsRoute.VisualizationTrackTicker -> VisualizationSettingsXmlBuilder.buildTrackTicker(prefs) {
+            renderCurrentRoute(restoreScroll = false, animateDirection = 0)
+        }
+        SettingsRoute.Misc -> SettingsRoutesBuilder.buildMisc(routeCallbacks)
+        SettingsRoute.Ui -> SettingsRoutesBuilder.buildUi(prefs, routeCallbacks)
+        SettingsRoute.SettingsManagement -> SettingsRoutesBuilder.buildSettingsManagement(routeCallbacks)
+        SettingsRoute.About -> SettingsRoutesBuilder.buildAbout(
+            context = requireContext(),
+            prefs = prefs,
+            expandedGroups = expandedAboutGroups,
+            onToggleGroup = { groupId ->
+                if (!expandedAboutGroups.add(groupId)) expandedAboutGroups.remove(groupId)
+            },
+            callbacks = routeCallbacks
+        )
+    }
+}
