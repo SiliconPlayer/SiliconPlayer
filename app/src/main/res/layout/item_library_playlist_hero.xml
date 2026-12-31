@@ -9,8 +9,7 @@
     android:paddingTop="8dp"
     android:paddingBottom="12dp">
 
-    <!-- 220dp Hero Artwork / Icon Box -->
-    <com.google.android.material.card.MaterialCardView
+        <com.google.android.material.card.MaterialCardView
         android:id="@+id/heroArtworkCard"
         android:layout_width="220dp"
         android:layout_height="220dp"
@@ -50,8 +49,7 @@
         </FrameLayout>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- Centered Bold Title -->
-    <TextView
+        <TextView
         android:id="@+id/tvHeroTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -62,8 +60,7 @@
         android:textAppearance="@style/TextAppearance.SiliconPlayer.HeadlineMediumBold"
         android:textColor="?attr/colorOnSurface" />
 
-    <!-- Centered Track Count -->
-    <TextView
+        <TextView
         android:id="@+id/tvHeroSubtitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -74,8 +71,7 @@
         android:textAppearance="?attr/textAppearanceBodyMedium"
         android:textColor="?attr/colorOnSurfaceVariant" />
 
-    <!-- Action Bar: Left MoreVert, Right Shuffle + 64dp Circular Play FAB -->
-    <LinearLayout
+        <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="18dp"
@@ -86,7 +82,7 @@
             android:id="@+id/btnHeroMore"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:contentDescription="Playlist options"
             android:padding="12dp"
             android:scaleType="fitCenter"
@@ -103,7 +99,7 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginEnd="10dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:contentDescription="Shuffle play"
             android:padding="11dp"
             android:scaleType="fitCenter"
@@ -132,8 +128,7 @@
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
-    <!-- Action Pills Row: + Add, Edit, Sort -->
-    <HorizontalScrollView
+        <HorizontalScrollView
         android:id="@+id/heroPillsScroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

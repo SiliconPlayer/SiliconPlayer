@@ -22,7 +22,7 @@
             android:id="@+id/player_btn_collapse"
             android:layout_width="32dp"
             android:layout_height="32dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:contentDescription="@string/player_collapse_cd"
             android:nextFocusDown="@id/player_seek_slider"
             android:nextFocusRight="@id/player_output_route_pill"
@@ -84,7 +84,7 @@
             android:layout_width="32dp"
             android:layout_height="32dp"
             android:layout_marginEnd="8dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:contentDescription="@string/player_open_playlist_cd"
             android:nextFocusDown="@id/player_seek_slider"
             android:nextFocusLeft="@id/player_output_route_pill"
@@ -97,7 +97,7 @@
             android:id="@+id/player_btn_overflow"
             android:layout_width="32dp"
             android:layout_height="32dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:contentDescription="@string/player_more_options_cd"
             android:nextFocusDown="@id/player_seek_slider"
             android:nextFocusLeft="@id/player_btn_playlist"
@@ -117,8 +117,7 @@
         android:paddingEnd="17dp"
         android:paddingBottom="28dp">
 
-    <!-- Square artwork bounded by available width and height -->
-    <FrameLayout
+        <FrameLayout
         android:id="@+id/player_artwork_stage"
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -381,7 +380,7 @@
                     android:id="@+id/player_switcher_prev"
                     android:layout_width="36dp"
                     android:layout_height="36dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_icon_ripple"
                     android:contentDescription="Previous visualization"
                     android:padding="7dp"
                     android:scaleType="fitCenter"
@@ -394,7 +393,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="2dp"
                     android:layout_marginEnd="2dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
@@ -423,7 +422,7 @@
                     android:id="@+id/player_switcher_next"
                     android:layout_width="36dp"
                     android:layout_height="36dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_icon_ripple"
                     android:contentDescription="Next visualization"
                     android:padding="7dp"
                     android:scaleType="fitCenter"
@@ -460,8 +459,7 @@
         </androidx.constraintlayout.widget.ConstraintLayout>
     </FrameLayout>
 
-    <!-- Track & subtune metadata -->
-    <LinearLayout
+        <LinearLayout
         android:id="@+id/player_metadata_text"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -504,7 +502,7 @@
                 android:layout_width="32dp"
                 android:layout_height="32dp"
                 android:layout_marginStart="8dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_icon_ripple"
                 android:contentDescription="Add to favorites"
                 android:padding="6dp"
                 android:src="@drawable/ic_star_outline"
@@ -583,8 +581,7 @@
             android:textColor="?attr/colorOnSurface" />
     </LinearLayout>
 
-    <!-- 5-button transport dock: Stop, Prev, Play/Pause, Next, Repeat -->
-    <LinearLayout
+        <LinearLayout
         android:id="@+id/player_transport_dock"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -596,7 +593,7 @@
             android:id="@+id/player_btn_stop"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:contentDescription="@string/action_stop"
             android:nextFocusRight="@id/player_btn_prev"
             android:nextFocusUp="@id/player_seek_slider"
@@ -705,7 +702,7 @@
                 android:id="@+id/player_btn_repeat"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_icon_ripple"
                 android:contentDescription="@string/action_repeat"
                 android:nextFocusLeft="@id/player_btn_next"
                 android:nextFocusUp="@id/player_seek_slider"

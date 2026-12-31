@@ -62,7 +62,7 @@
             android:layout_height="48dp"
             android:layout_marginStart="12dp"
             android:padding="12dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:visibility="gone"
             app:tint="?attr/colorOnSurfaceVariant" />
 </LinearLayout>

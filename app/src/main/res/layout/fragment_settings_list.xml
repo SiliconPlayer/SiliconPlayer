@@ -49,8 +49,7 @@
                     android:background="@drawable/bg_topbar_nav_circle"
                     android:clickable="true"
                     android:contentDescription="@string/settings_back"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackgroundBorderless">
+                    android:focusable="true">
 
                     <ImageView
                         android:layout_width="24dp"
@@ -69,7 +68,7 @@
                     android:layout_marginEnd="12dp"
                     android:clickable="true"
                     android:focusable="true"
-                    android:foreground="?attr/selectableItemBackgroundBorderless"
+                    android:foreground="@drawable/bg_icon_ripple"
                     android:visibility="gone">
 
                     <ImageView

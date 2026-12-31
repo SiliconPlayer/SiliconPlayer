@@ -36,7 +36,7 @@
             android:id="@+id/btnVisGear"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:contentDescription="Visualizer settings"
             android:padding="12dp"
             android:scaleType="fitCenter"

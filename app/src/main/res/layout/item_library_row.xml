@@ -111,7 +111,7 @@
             android:layout_width="28dp"
             android:layout_height="28dp"
             android:layout_marginEnd="2dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_icon_ripple"
             android:contentDescription="More options"
             android:padding="3dp"
             android:scaleType="fitCenter"

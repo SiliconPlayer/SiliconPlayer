@@ -34,7 +34,7 @@
                     android:id="@+id/btnBrowserHome"
                     android:layout_width="42dp"
                     android:layout_height="42dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_icon_ripple"
                     android:contentDescription="Go to app home"
                     android:padding="9dp"
                     android:scaleType="fitCenter"
@@ -45,7 +45,7 @@
                     android:id="@+id/btnBrowserUrl"
                     android:layout_width="42dp"
                     android:layout_height="42dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_icon_ripple"
                     android:contentDescription="Open URL or path"
                     android:padding="9dp"
                     android:scaleType="fitCenter"
@@ -56,7 +56,7 @@
                     android:id="@+id/btnBrowserSettings"
                     android:layout_width="42dp"
                     android:layout_height="42dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_icon_ripple"
                     android:contentDescription="Open settings"
                     android:padding="9dp"
                     android:scaleType="fitCenter"
@@ -65,8 +65,7 @@
             </LinearLayout>
         </com.google.android.material.appbar.MaterialToolbar>
 
-        <!-- Sub-header: Storage location dropdown + path on left, Refresh & Search on right -->
-        <LinearLayout
+                <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="58dp"
             android:gravity="center_vertical"
@@ -150,7 +149,7 @@
                     android:id="@+id/btnSelectionCancel"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_icon_ripple"
                     android:contentDescription="Cancel selection mode"
                     android:padding="14dp"
                     android:scaleType="fitCenter"
@@ -161,7 +160,7 @@
                     android:id="@+id/btnSelectionActions"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_icon_ripple"
                     android:contentDescription="Selection actions"
                     android:padding="14dp"
                     android:scaleType="fitCenter"
@@ -172,7 +171,7 @@
                     android:id="@+id/btnSelectionToggles"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_icon_ripple"
                     android:contentDescription="Selection toggles"
                     android:padding="14dp"
                     android:scaleType="fitCenter"
@@ -184,7 +183,7 @@
                 android:id="@+id/btnRefresh"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_icon_ripple"
                 android:contentDescription="Refresh"
                 android:padding="14dp"
                 android:scaleType="fitCenter"
@@ -195,7 +194,7 @@
                 android:id="@+id/btnSearch"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_icon_ripple"
                 android:contentDescription="Search"
                 android:padding="14dp"
                 android:scaleType="fitCenter"
@@ -203,8 +202,7 @@
                 app:tint="?attr/colorOnSurface" />
         </LinearLayout>
 
-        <!-- Expandable search bar with smooth slide-down animation -->
-        <LinearLayout
+                <LinearLayout
             android:id="@+id/searchContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -244,7 +242,7 @@
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:layout_marginStart="6dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_icon_ripple"
                 android:contentDescription="Close search"
                 android:padding="10dp"
                 android:scaleType="fitCenter"
@@ -284,8 +282,7 @@
             </FrameLayout>
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-        <!-- Storage Locations root view (Browser home) -->
-        <ScrollView
+                <ScrollView
             android:id="@+id/storageLocationsView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
