@@ -1,14 +1,12 @@
 package com.flopster101.siliconplayer.ui.xml.settings
 
 import android.Manifest
-import android.animation.Animator
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
-import android.animation.TimeInterpolator
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -20,7 +18,6 @@ import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -31,23 +28,17 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.os.BundleCompat
-import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.view.updatePaddingRelative
 import androidx.core.widget.ImageViewCompat
+import androidx.interpolator.view.animation.FastOutLinearInInterpolator
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.SimpleItemAnimator
-import androidx.transition.Fade
-import androidx.transition.Transition
-import androidx.transition.TransitionListenerAdapter
-import androidx.transition.TransitionManager
-import androidx.transition.TransitionSet
-import androidx.transition.TransitionValues
-import androidx.transition.Visibility
 import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.AboutCatalog
 import com.flopster101.siliconplayer.AboutEntity
@@ -61,6 +52,7 @@ import com.flopster101.siliconplayer.PLAYBACK_CAP_LIVE_REPEAT_MODE
 import com.flopster101.siliconplayer.PLAYBACK_CAP_RELIABLE_DURATION
 import com.flopster101.siliconplayer.PLAYBACK_CAP_SEEK
 import com.flopster101.siliconplayer.R
+import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScale
 import com.flopster101.siliconplayer.ui.xml.common.XmlAnimationScaleFragment
 import com.flopster101.siliconplayer.REPEAT_CAP_TRACK
 import com.flopster101.siliconplayer.SETTINGS_PAGE_MAX_WIDTH
@@ -116,6 +108,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal fun settingsTransitionOffsets(direction: Int, width: Float, rtl: Boolean): Pair<Float, Float> {
+    val forward = direction > 0
+    val flow = if (rtl) -1f else 1f
+    val motion = if (forward) flow else -flow
+    val enterOffset = motion * width * if (forward) 1f else 0.25f
+    val exitOffset = -motion * width * 0.25f
+    return enterOffset to exitOffset
+}
+
 class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
     interface HostBridge {
@@ -134,6 +135,12 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         var firstVisibleOffset: Int = 0
     )
 
+    private data class OutgoingRoute(
+        val rows: List<SettingsRowItem>,
+        val firstVisiblePosition: Int,
+        val firstVisibleOffset: Int
+    )
+
     private var _binding: FragmentSettingsListBinding? = null
     private val binding get() = _binding!!
 
@@ -142,9 +149,12 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     }
 
     private lateinit var adapter: SettingsListAdapter
+    private lateinit var transitionAdapter: SettingsListAdapter
     private lateinit var itemTouchHelper: ItemTouchHelper
-    private var routeItemAnimator: RecyclerView.ItemAnimator? = null
     private var displayingLanding = true
+    private var routeTransitionGeneration = 0L
+    private var routeAnimator: AnimatorSet? = null
+    private var outgoingRouteForTransition: OutgoingRoute? = null
     private var expandedToolbarHeight: Int = 0
     private var expandedToolbarScrollFlags: Int = 0
     private var singlePaneMaxWidth: Int = 0
@@ -818,7 +828,12 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         adapter.stateRestorationPolicy = RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY
         adapter.configureRecycledPool(binding.settingsRecyclerView.recycledViewPool)
         (binding.settingsRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
-        routeItemAnimator = binding.settingsRecyclerView.itemAnimator
+
+        transitionAdapter = SettingsListAdapter()
+        binding.settingsRecyclerViewTransition.layoutManager = LinearLayoutManager(requireContext())
+        binding.settingsRecyclerViewTransition.adapter = transitionAdapter
+        binding.settingsRecyclerViewTransition.itemAnimator = null
+        transitionAdapter.configureRecycledPool(binding.settingsRecyclerViewTransition.recycledViewPool)
         itemTouchHelper.attachToRecyclerView(binding.settingsRecyclerView)
 
         val sectionsAdapter = SettingsListAdapter().apply {
@@ -905,6 +920,8 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
     }
 
     override fun onDestroyView() {
+        cancelRouteAnimator()
+        routeTransitionGeneration++
         cancelProjectMDownload()
         leaveSoundFontRoute()
         soundFontDownloadController?.dismiss()
@@ -923,8 +940,18 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         }
         if (resetHistory) {
             backStack.clear()
+            outgoingRouteForTransition = null
         } else {
             saveCurrentScrollPosition()
+            outgoingRouteForTransition = if (previous != SettingsRoute.Root && route != SettingsRoute.Root) {
+                OutgoingRoute(
+                    rows = buildRowsFor(current),
+                    firstVisiblePosition = current.firstVisiblePosition,
+                    firstVisibleOffset = current.firstVisibleOffset
+                )
+            } else {
+                null
+            }
         }
         pluginPriorityEditMode = false
         if (route == SettingsRoute.AudioPlugins) {
@@ -946,10 +973,22 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
     fun popRoute(): Boolean {
         if (backStack.size <= 1) return false
-        val popped = backStack.lastOrNull()?.route
-        pluginPriorityEditMode = false
+        val poppedEntry = backStack.last()
+        val popped = poppedEntry.route
+        saveCurrentScrollPosition()
         backStack.removeLast()
-        val cur = backStack.lastOrNull()?.route
+        val curEntry = backStack.last()
+        val cur = curEntry.route
+        outgoingRouteForTransition = if (popped != SettingsRoute.Root && cur != SettingsRoute.Root) {
+            OutgoingRoute(
+                rows = buildRowsFor(poppedEntry),
+                firstVisiblePosition = poppedEntry.firstVisiblePosition,
+                firstVisibleOffset = poppedEntry.firstVisibleOffset
+            )
+        } else {
+            null
+        }
+        pluginPriorityEditMode = false
         if (popped == SettingsRoute.SoundFont && cur != SettingsRoute.SoundFont) {
             leaveSoundFontRoute()
         }
@@ -1598,8 +1637,35 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
     private fun applyBottomPadding() {
         val basePad = (24 * resources.displayMetrics.density).toInt()
-        for (list in listOf(binding.settingsRecyclerView, binding.settingsSections, binding.settingsLandingList)) {
+        for (list in listOf(
+            binding.settingsRecyclerView,
+            binding.settingsRecyclerViewTransition,
+            binding.settingsSections,
+            binding.settingsLandingList
+        )) {
             list.setPaddingRelative(list.paddingStart, list.paddingTop, list.paddingEnd, basePad + bottomInsetPx)
+        }
+    }
+
+    private fun updateDetailLayout(wide: Boolean) {
+        val sections = binding.settingsSections
+        val detail = binding.settingsRecyclerView
+        val paneGap = sections.paddingEnd
+        binding.settingsDetail.updatePaddingRelative(start = if (wide) paneGap else 0)
+        val listPadding = if (wide) 0 else singlePaneListPadding
+        val maxWidth = if (wide) {
+            (SETTINGS_PAGE_MAX_WIDTH.value * resources.displayMetrics.density).toInt()
+        } else {
+            singlePaneMaxWidth
+        }
+        for (list in listOf(detail, binding.settingsRecyclerViewTransition)) {
+            list.setNestedScrollingEnabled(!wide)
+            list.updatePaddingRelative(start = listPadding, end = listPadding)
+            val params = list.layoutParams as ConstraintLayout.LayoutParams
+            if (params.matchConstraintMaxWidth != maxWidth) {
+                params.matchConstraintMaxWidth = maxWidth
+                list.layoutParams = params
+            }
         }
     }
 
@@ -1614,31 +1680,20 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
             }
             sections.isVisible = wide
             binding.settingsPaneDivider.isVisible = wide
-            val detail = binding.settingsRecyclerView
-            detail.setNestedScrollingEnabled(!wide)
-            val paneGap = sections.paddingEnd
-            binding.settingsDetail.updatePaddingRelative(start = if (wide) paneGap else 0)
-            val listPadding = if (wide) 0 else singlePaneListPadding
-            detail.updatePaddingRelative(start = listPadding, end = listPadding)
-            val detailParams = detail.layoutParams as ConstraintLayout.LayoutParams
-            detailParams.matchConstraintMaxWidth = if (wide) {
-                (SETTINGS_PAGE_MAX_WIDTH.value * resources.displayMetrics.density).toInt()
-            } else {
-                singlePaneMaxWidth
-            }
-            detail.layoutParams = detailParams
         }
+        updateDetailLayout(wide)
 
         val compactHeader = wide && route != SettingsRoute.Root
-        if (compactHeader == binding.compactTitle.isVisible) return
-        binding.compactTitle.isVisible = compactHeader
-        binding.collapsingToolbar.isTitleEnabled = !compactHeader
+        if (compactHeader != binding.compactTitle.isVisible) {
+            binding.compactTitle.isVisible = compactHeader
+            binding.collapsingToolbar.isTitleEnabled = !compactHeader
 
-        val toolbar = binding.collapsingToolbar
-        val appBarParams = toolbar.layoutParams as AppBarLayout.LayoutParams
-        appBarParams.height = if (compactHeader) binding.toolbar.layoutParams.height else expandedToolbarHeight
-        appBarParams.scrollFlags = if (compactHeader) 0 else expandedToolbarScrollFlags
-        toolbar.layoutParams = appBarParams
+            val toolbar = binding.collapsingToolbar
+            val appBarParams = toolbar.layoutParams as AppBarLayout.LayoutParams
+            appBarParams.height = if (compactHeader) binding.toolbar.layoutParams.height else expandedToolbarHeight
+            appBarParams.scrollFlags = if (compactHeader) 0 else expandedToolbarScrollFlags
+            toolbar.layoutParams = appBarParams
+        }
         binding.appBarLayout.setExpanded(true, false)
     }
 
@@ -1749,114 +1804,144 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
             .scrollToPositionWithOffset(entry.firstVisiblePosition, entry.firstVisibleOffset)
     }
 
-    private fun animateRouteTransition(rv: RecyclerView, direction: Int) {
-        rv.animate().cancel()
-        rv.doOnPreDraw {
-            rv.translationX = if (direction > 0) rv.width.toFloat() else -(rv.width / 4f)
-            rv.animate()
-                .translationX(0f)
-                .setDuration(300L)
-                .setInterpolator(FastOutSlowInInterpolator())
-                .start()
+    private fun cancelRouteAnimator() {
+        routeAnimator?.cancel()
+        routeAnimator = null
+    }
+
+    private fun startSlideFadeTransition(
+        incoming: View,
+        outgoing: View,
+        incomingOffset: Float,
+        outgoingOffset: Float,
+        generation: Long,
+        onFinished: () -> Unit
+    ) {
+        val scale = XmlAnimationScale.get(requireContext())
+        val finish = {
+            if (generation == routeTransitionGeneration) {
+                routeAnimator = null
+                onFinished()
+                outgoing.visibility = View.GONE
+                outgoing.alpha = 1f
+                outgoing.translationX = 0f
+                incoming.alpha = 1f
+                incoming.translationX = 0f
+            }
+        }
+        outgoing.animate().cancel()
+        incoming.animate().cancel()
+        outgoing.visibility = View.VISIBLE
+        outgoing.translationX = 0f
+        outgoing.alpha = 1f
+        incoming.visibility = View.VISIBLE
+        incoming.translationX = incomingOffset
+        incoming.alpha = 0f
+        if (scale <= 0f) {
+            finish()
+            return
+        }
+        val animator = AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(outgoing, View.TRANSLATION_X, 0f, outgoingOffset).apply {
+                    duration = (300L * scale).toLong()
+                    interpolator = FastOutSlowInInterpolator()
+                },
+                ObjectAnimator.ofFloat(outgoing, View.ALPHA, 1f, 0f).apply {
+                    duration = (120L * scale).toLong()
+                    interpolator = FastOutLinearInInterpolator()
+                },
+                ObjectAnimator.ofFloat(incoming, View.TRANSLATION_X, incomingOffset, 0f).apply {
+                    duration = (300L * scale).toLong()
+                    interpolator = FastOutSlowInInterpolator()
+                },
+                ObjectAnimator.ofFloat(incoming, View.ALPHA, 0f, 1f).apply {
+                    duration = (210L * scale).toLong()
+                    startDelay = (60L * scale).toLong()
+                    interpolator = LinearOutSlowInInterpolator()
+                }
+            )
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = finish()
+                override fun onAnimationCancel(animation: android.animation.Animator) = finish()
+            })
+        }
+        routeAnimator = animator
+        animator.start()
+    }
+
+    private fun animateRouteTransition(direction: Int) {
+        cancelRouteAnimator()
+        val generation = ++routeTransitionGeneration
+        val incoming = binding.settingsRecyclerView
+        val outgoing = binding.settingsRecyclerViewTransition
+        val width = incoming.width.takeIf { it > 0 }?.toFloat()
+            ?: resources.displayMetrics.widthPixels.toFloat()
+        val (enterOffset, exitOffset) = settingsTransitionOffsets(
+            direction,
+            width,
+            incoming.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        )
+        startSlideFadeTransition(incoming, outgoing, enterOffset, exitOffset, generation) {}
+    }
+
+    private fun animatePageLayout(showLanding: Boolean, direction: Int) {
+        cancelRouteAnimator()
+        val generation = ++routeTransitionGeneration
+        val incoming = if (showLanding) binding.settingsLanding else binding.settingsPages
+        val outgoing = if (showLanding) binding.settingsPages else binding.settingsLanding
+        val width = binding.root.width.takeIf { it > 0 }?.toFloat()
+            ?: resources.displayMetrics.widthPixels.toFloat()
+        val (incomingOffset, outgoingOffset) = settingsTransitionOffsets(
+            direction,
+            width,
+            binding.root.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        )
+        binding.settingsSections.translationX = 0f
+        binding.settingsDetail.translationX = 0f
+        startSlideFadeTransition(incoming, outgoing, incomingOffset, outgoingOffset, generation) {
+            finishPageTransition(showLanding)
         }
     }
 
-    private fun animatePageLayout(showLanding: Boolean) {
-        val sections = binding.settingsSections
-        val divider = binding.settingsPaneDivider
-        val detail = binding.settingsDetail
-        val outgoing = if (showLanding) binding.settingsPages else binding.settingsLanding
-        val slideDuration = 300L
-        val fadeDuration = 180L
-        val easing = FastOutSlowInInterpolator()
-        val motion = TimeInterpolator { time ->
-            if (showLanding) 1f - easing.getInterpolation(1f - time) else easing.getInterpolation(time)
+    private fun finishPageTransition(showLanding: Boolean) {
+        binding.settingsLanding.translationX = 0f
+        binding.settingsLanding.alpha = 1f
+        binding.settingsPages.translationX = 0f
+        binding.settingsPages.alpha = 1f
+        binding.settingsLanding.isVisible = showLanding
+        binding.settingsPages.isVisible = !showLanding
+        binding.settingsRecyclerViewTransition.visibility = View.GONE
+    }
+
+    private fun resetPageTransition(showLanding: Boolean) {
+        routeTransitionGeneration++
+        cancelRouteAnimator()
+        listOf(binding.settingsLanding, binding.settingsPages, binding.settingsRecyclerViewTransition).forEach {
+            it.animate().cancel()
         }
-
-        val fade = Fade(if (showLanding) Visibility.MODE_IN else Visibility.MODE_OUT).apply {
-            addTarget(binding.settingsLanding)
-            duration = fadeDuration
-            interpolator = motion
-            if (showLanding) startDelay = slideDuration - fadeDuration
-        }
-
-        fun paneAnimator(pages: View): Animator {
-            val direction = if (pages.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
-            val sectionsOffset = direction * (detail.width - pages.width).toFloat()
-            val detailOffset = direction * detail.width.toFloat()
-            fun translate(pane: View, offset: Float): Animator = if (showLanding) {
-                ObjectAnimator.ofFloat(pane, View.TRANSLATION_X, 0f, offset)
-            } else {
-                ObjectAnimator.ofFloat(pane, View.TRANSLATION_X, offset, 0f)
-            }
-            return AnimatorSet().apply {
-                playTogether(
-                    translate(sections, sectionsOffset),
-                    translate(divider, sectionsOffset),
-                    translate(detail, detailOffset)
-                )
-            }
-        }
-
-        val slide = object : Visibility() {
-            override fun onAppear(
-                sceneRoot: ViewGroup,
-                view: View,
-                startValues: TransitionValues?,
-                endValues: TransitionValues?
-            ): Animator = paneAnimator(view)
-
-            override fun onDisappear(
-                sceneRoot: ViewGroup,
-                view: View,
-                startValues: TransitionValues?,
-                endValues: TransitionValues?
-            ): Animator = paneAnimator(view)
-        }.apply {
-            mode = if (showLanding) Visibility.MODE_OUT else Visibility.MODE_IN
-            addTarget(binding.settingsPages)
-            duration = slideDuration
-            interpolator = motion
-        }
-
-        val originalTop = outgoing.top
-        // Fixed outgoing position across app bar height changes.
-        val keepPosition = ViewTreeObserver.OnPreDrawListener {
-            outgoing.translationY = (originalTop - outgoing.top).toFloat()
-            true
-        }
-        val transition = TransitionSet().addTransition(fade).addTransition(slide)
-        transition.addListener(object : TransitionListenerAdapter() {
-            override fun onTransitionStart(transition: Transition) {
-                keepPosition.onPreDraw()
-                outgoing.viewTreeObserver.addOnPreDrawListener(keepPosition)
-            }
-
-            override fun onTransitionEnd(transition: Transition) {
-                outgoing.viewTreeObserver.removeOnPreDrawListener(keepPosition)
-                outgoing.translationY = 0f
-                sections.translationX = 0f
-                divider.translationX = 0f
-                detail.translationX = 0f
-            }
-        })
-        TransitionManager.beginDelayedTransition(binding.root, transition)
+        binding.settingsRecyclerView.animate().cancel()
+        binding.settingsLanding.translationX = 0f
+        binding.settingsLanding.alpha = 1f
+        binding.settingsPages.translationX = 0f
+        binding.settingsPages.alpha = 1f
+        binding.settingsRecyclerView.translationX = 0f
+        binding.settingsRecyclerView.alpha = 1f
+        binding.settingsRecyclerViewTransition.translationX = 0f
+        binding.settingsRecyclerViewTransition.alpha = 1f
+        binding.settingsRecyclerViewTransition.visibility = View.GONE
+        binding.settingsLanding.isVisible = showLanding
+        binding.settingsPages.isVisible = !showLanding
     }
 
     private fun renderCurrentRoute(restoreScroll: Boolean, animateDirection: Int) {
         val current = backStack.last()
         val showLanding = current.route == SettingsRoute.Root
         val changesPageLayout = showLanding != displayingLanding
-        val animateLayout = changesPageLayout && animateDirection != 0 &&
-            resources.configuration.screenWidthDp >= SETTINGS_TWO_PANE_MIN_WIDTH.value
+        val animateRoute = animateDirection != 0
         if (changesPageLayout) {
-            TransitionManager.endTransitions(binding.root)
             if (showLanding && binding.settingsSections.isVisible) saveSettingsSectionsScrollPosition()
-            if (!showLanding && animateDirection != 0) restoreSettingsSectionsScrollPosition()
-            if (animateLayout) animatePageLayout(showLanding)
-            binding.settingsLanding.isVisible = showLanding
-            binding.settingsPages.isVisible = !showLanding
-            displayingLanding = showLanding
+            if (!showLanding && animateRoute) restoreSettingsSectionsScrollPosition()
         }
 
         val title = settingsSecondaryTitle(current.route, current.selectedCoreName) ?: "Settings"
@@ -1865,27 +1950,74 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         binding.compactTitle.text = title
         updateToolbarAction(current.route)
 
-        if (animateDirection != 0) {
+        if (animateRoute) {
             binding.appBarLayout.setExpanded(true, false)
         }
 
-        val list = if (showLanding) binding.settingsLandingList else binding.settingsRecyclerView
-        if (!showLanding) {
-            val rows = buildRowsFor(current)
-            if (animateDirection != 0) {
-                // Route content must be committed before the next layout.
-                list.itemAnimator = null
-                adapter.submitList(null)
-                list.doOnPreDraw { list.itemAnimator = routeItemAnimator }
+        val detailList = binding.settingsRecyclerView
+        val transitionList = binding.settingsRecyclerViewTransition
+        val landingList = binding.settingsLandingList
+        val outgoingRoute = outgoingRouteForTransition
+        outgoingRouteForTransition = null
+
+        if (changesPageLayout) {
+            displayingLanding = showLanding
+            if (!animateRoute) {
+                resetPageTransition(showLanding)
+                if (!showLanding) {
+                    adapter.submitList(buildRowsFor(current))
+                    restoreScrollPosition(detailList, current)
+                } else if (restoreScroll) {
+                    restoreScrollPosition(landingList, current)
+                }
+                return
             }
-            adapter.submitList(rows)
+            binding.settingsLanding.visibility = View.VISIBLE
+            binding.settingsPages.visibility = View.VISIBLE
+            transitionList.visibility = View.GONE
+            if (!showLanding) {
+                adapter.submitListNow(buildRowsFor(current))
+                detailList.scrollToPosition(0)
+            }
+            animatePageLayout(showLanding, animateDirection)
+            if (showLanding && restoreScroll) {
+                restoreScrollPosition(landingList, current)
+            }
+            return
         }
-        if (animateDirection != 0 || restoreScroll) restoreScrollPosition(list, current)
-        if (animateDirection != 0 && !animateLayout) {
-            animateRouteTransition(list, animateDirection)
-        } else if (changesPageLayout) {
-            list.animate().cancel()
-            list.translationX = 0f
+
+        if (!animateRoute) {
+            if (changesPageLayout) resetPageTransition(showLanding)
+            if (showLanding) {
+                if (restoreScroll) restoreScrollPosition(landingList, current)
+            } else {
+                adapter.submitList(buildRowsFor(current))
+                if (restoreScroll) restoreScrollPosition(detailList, current)
+            }
+            return
+        }
+
+        if (showLanding) {
+            resetPageTransition(showLanding = true)
+            if (restoreScroll) restoreScrollPosition(landingList, current)
+            return
+        }
+
+        val rows = buildRowsFor(current)
+        if (!outgoingRoute?.rows.isNullOrEmpty()) {
+            resetPageTransition(showLanding = false)
+            transitionAdapter.submitListNow(outgoingRoute.rows)
+            (transitionList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(
+                outgoingRoute.firstVisiblePosition,
+                outgoingRoute.firstVisibleOffset
+            )
+            adapter.submitListNow(rows)
+            if (restoreScroll) restoreScrollPosition(detailList, current) else detailList.scrollToPosition(0)
+            animateRouteTransition(animateDirection)
+        } else {
+            resetPageTransition(showLanding = false)
+            adapter.submitListNow(rows)
+            if (restoreScroll) restoreScrollPosition(detailList, current) else detailList.scrollToPosition(0)
         }
     }
 

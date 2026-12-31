@@ -4,6 +4,8 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -16,7 +18,6 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.DiffUtil
-import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.flopster101.siliconplayer.FluidSynthConfig
 import com.flopster101.siliconplayer.R
@@ -36,13 +37,72 @@ import com.flopster101.siliconplayer.databinding.ItemSettingSoundfontBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingSoundfontLoadedBinding
 import com.flopster101.siliconplayer.databinding.ItemSettingSwitchBinding
 import com.google.android.material.color.MaterialColors
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 internal class SettingsListAdapter(
     private val onStartDrag: ((RecyclerView.ViewHolder) -> Unit)? = null
-) : ListAdapter<SettingsRowItem, RecyclerView.ViewHolder>(DiffCallback) {
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private enum class GroupPosition { SINGLE, TOP, MIDDLE, BOTTOM }
+
+    private var items: List<SettingsRowItem> = emptyList()
+    private var submitGeneration = 0
+
+    val currentList: List<SettingsRowItem>
+        get() = items
+
+    fun submitList(list: List<SettingsRowItem>?, commitCallback: Runnable? = null) {
+        val next = list ?: emptyList()
+        if (next === items) {
+            commitCallback?.run()
+            return
+        }
+        val previous = items
+        val generation = ++submitGeneration
+        if (previous.isEmpty() || next.isEmpty()) {
+            items = next
+            if (previous.isEmpty()) {
+                notifyItemRangeInserted(0, next.size)
+            } else {
+                notifyItemRangeRemoved(0, previous.size)
+            }
+            commitCallback?.run()
+            return
+        }
+        diffExecutor.execute {
+            val result = runCatching {
+                DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                    override fun getOldListSize(): Int = previous.size
+                    override fun getNewListSize(): Int = next.size
+                    override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                        DiffCallback.areItemsTheSame(previous[oldItemPosition], next[newItemPosition])
+                    override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                        DiffCallback.areContentsTheSame(previous[oldItemPosition], next[newItemPosition])
+                })
+            }.getOrNull()
+            mainHandler.post {
+                if (generation != submitGeneration) return@post
+                items = next
+                if (result != null) {
+                    result.dispatchUpdatesTo(this@SettingsListAdapter)
+                } else {
+                    notifyDataSetChanged()
+                }
+                commitCallback?.run()
+            }
+        }
+    }
+
+    fun submitListNow(list: List<SettingsRowItem>) {
+        submitGeneration++
+        items = list
+        notifyDataSetChanged()
+    }
+
+    private fun getItem(position: Int): SettingsRowItem = items[position]
+
+    override fun getItemCount(): Int = items.size
 
     fun configureRecycledPool(pool: RecyclerView.RecycledViewPool) {
         pool.setMaxRecycledViews(VIEW_TYPE_HEADER, 16)
@@ -881,13 +941,13 @@ internal class SettingsListAdapter(
                         oldItem.gainPercent == newItem.gainPercent
                 else -> false
             }
-
-        override fun getChangePayload(oldItem: SettingsRowItem, newItem: SettingsRowItem): Any =
-            PAYLOAD_IN_PLACE
     }
 
     companion object {
-        private const val PAYLOAD_IN_PLACE = 1
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val diffExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "settings-list-diff").apply { isDaemon = true }
+        }
         private const val VIEW_TYPE_HEADER = 0
         private const val VIEW_TYPE_HINT = 1
         private const val VIEW_TYPE_NAV = 2
