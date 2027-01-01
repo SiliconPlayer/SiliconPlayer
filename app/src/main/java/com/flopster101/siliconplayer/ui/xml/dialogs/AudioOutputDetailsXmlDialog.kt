@@ -523,7 +523,6 @@ object AudioOutputDetailsXmlDialog {
         val chainOverlay = SignalChainContainerView(
             context = context,
             palette = palette,
-            stageCount = stages.size,
             bitPerfectSeams = seamsAreBitPerfect
         )
         val chainColumn = LinearLayout(context).apply {
@@ -543,7 +542,7 @@ object AudioOutputDetailsXmlDialog {
             )
             card.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                palette.dp(STAGE_CARD_HEIGHT_DP)
+                ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 if (index > 0) topMargin = palette.dp(STAGE_CARD_GAP_DP)
             }
@@ -666,6 +665,7 @@ object AudioOutputDetailsXmlDialog {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = palette.dp(STAGE_CARD_HEIGHT_DP)
             setPadding(palette.dp(16), palette.dp(14), palette.dp(16), palette.dp(14))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -1432,7 +1432,6 @@ object AudioOutputDetailsXmlDialog {
     private class SignalChainContainerView(
         context: Context,
         private val palette: XmlDialogPalette,
-        private val stageCount: Int,
         private val bitPerfectSeams: Boolean
     ) : FrameLayout(context) {
         private val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1472,10 +1471,11 @@ object AudioOutputDetailsXmlDialog {
             val borderRadius = palette.dpf(if (bitPerfectSeams) 9f else 8f)
             val fillRadius = palette.dpf(if (bitPerfectSeams) 7f else 6f)
             val chevronHalfWidth = palette.dpf(if (bitPerfectSeams) 3f else 2.5f)
-            for (seam in 0 until stageCount - 1) {
-                val y = (seam + 1) * palette.dpf(STAGE_CARD_HEIGHT_DP.toFloat()) +
-                    seam * palette.dpf(STAGE_CARD_GAP_DP.toFloat()) +
-                    palette.dpf(STAGE_CARD_GAP_DP / 2f)
+            val column = getChildAt(0) as? LinearLayout ?: return
+            for (seam in 0 until column.childCount - 1) {
+                val upperCard = column.getChildAt(seam)
+                val lowerCard = column.getChildAt(seam + 1)
+                val y = column.top + (upperCard.bottom + lowerCard.top) / 2f
                 canvas.drawLine(railX, y - palette.dpf(14f), railX, y + palette.dpf(14f), railPaint)
                 canvas.drawCircle(railX, y, borderRadius, borderPaint)
                 if (bitPerfectSeams) {
