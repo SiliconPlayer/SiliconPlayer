@@ -27,6 +27,7 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.flopster101.siliconplayer.AppPreferenceKeys
 import com.flopster101.siliconplayer.DomainStoreDirs
+import com.flopster101.siliconplayer.clearHomeEntries
 import com.flopster101.siliconplayer.FAVORITES_PLAYLIST_ID
 import com.flopster101.siliconplayer.NetworkNode
 import com.flopster101.siliconplayer.StorageDescriptor
@@ -173,20 +174,17 @@ class HomeXmlFragment : XmlAnimationScaleFragment() {
 
         binding.btnPinnedSectionMore.setOnClickListener { anchor ->
             showSectionClearMenu(anchor, "Clear all pinned items?") {
-                clearDomainFile(AppPreferenceKeys.PINNED_HOME_ENTRIES)
-                reloadFromStorage()
+                clearHomeSection(AppPreferenceKeys.PINNED_HOME_ENTRIES)
             }
         }
         binding.btnRecentFoldersMore.setOnClickListener { anchor ->
             showSectionClearMenu(anchor, "Clear all recent folders?") {
-                clearDomainFile(AppPreferenceKeys.RECENT_FOLDERS)
-                reloadFromStorage()
+                clearHomeSection(AppPreferenceKeys.RECENT_FOLDERS)
             }
         }
         binding.btnRecentFilesMore.setOnClickListener { anchor ->
             showSectionClearMenu(anchor, "Clear all recently played files?") {
-                clearDomainFile(AppPreferenceKeys.RECENT_PLAYED_FILES)
-                reloadFromStorage()
+                clearHomeSection(AppPreferenceKeys.RECENT_PLAYED_FILES)
             }
         }
 
@@ -1271,18 +1269,17 @@ class HomeXmlFragment : XmlAnimationScaleFragment() {
         }
     }
 
-    private fun clearDomainFile(prefKey: String) {
+    private fun clearHomeSection(prefKey: String) {
         val ctx = context ?: return
-        val prefs = ctx.corePreferences(AppPreferenceKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().remove(prefKey).apply()
+        val prefs = cachedPrefs
         val configDir = DomainStoreDirs.configDir ?: ctx.filesDir
-        val fileName = when (prefKey) {
-            AppPreferenceKeys.PINNED_HOME_ENTRIES -> "pinned.json"
-            AppPreferenceKeys.RECENT_FOLDERS -> "recent-folders.json"
-            AppPreferenceKeys.RECENT_PLAYED_FILES -> "recent-files.json"
-            else -> return
+        val previousReload = reloadJob
+        previousReload?.cancel()
+        viewLifecycleOwner.lifecycleScope.launch {
+            previousReload?.join()
+            withContext(Dispatchers.IO) { clearHomeEntries(configDir, prefs, prefKey) }
+            reloadFromStorage()
         }
-        runCatching { File(configDir, fileName).delete() }
     }
 
     private fun applyBottomPadding() {

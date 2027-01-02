@@ -2097,6 +2097,8 @@ class MainXmlShellHost(
                         clearArchiveCacheNowAction(activity, activity.lifecycleScope, activity.cacheDir)
                     }
 
+                    override fun onHomeRecentsCleared() = refreshHomeFragment()
+
                     override fun onPlaylistPackageImported() {
                         refreshLibraryFragment()
                         refreshHomeFragment()

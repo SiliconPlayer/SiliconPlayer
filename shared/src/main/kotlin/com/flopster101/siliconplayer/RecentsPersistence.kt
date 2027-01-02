@@ -322,6 +322,13 @@ internal fun writeRecentEntries(
     writeTextAtomic(domainFileForKey(configDir, key), encodeRecentEntries(entries, maxItems, perSubtuneRows))
 }
 
+internal fun clearHomeEntries(configDir: File, prefs: AppPreferences, vararg keys: String) {
+    prefs.edit().apply {
+        keys.forEach { remove(it) }
+    }.apply()
+    keys.forEach { deleteDomainFile(configDir, it) }
+}
+
 internal fun clearLegacyDomainKey(prefs: AppPreferences?, key: String) {
     if (prefs != null && prefs.contains(key)) {
         runCatching { prefs.edit().remove(key).apply() }

@@ -45,6 +45,8 @@ import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.AboutCatalog
 import com.flopster101.siliconplayer.AboutEntity
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.DomainStoreDirs
+import com.flopster101.siliconplayer.clearHomeEntries
 import com.flopster101.siliconplayer.DecoderNames
 import com.flopster101.siliconplayer.DecoderPlatform
 import com.flopster101.siliconplayer.FluidSynthConfig
@@ -128,6 +130,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
         fun onOpenAudioEffects() {}
         fun onClearCacheRequested(streamingOnly: Boolean)
         fun onClearArchiveCacheRequested()
+        fun onHomeRecentsCleared()
         fun onPlaylistPackageImported()
         fun onRefreshPlaylistMetadata(localOnly: Boolean)
     }
@@ -578,11 +581,19 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
                 .setTitle("Clear home recents?")
                 .setMessage("Remove recent folders and recently played shortcuts from the Home screen.")
                 .setPositiveButton("Clear") { _, _ ->
-                    prefs.edit()
-                        .remove(AppPreferenceKeys.RECENT_FOLDERS)
-                        .remove(AppPreferenceKeys.RECENT_PLAYED_FILES)
-                        .apply()
-                    onShowMessage("Home recents cleared")
+                    val configDir = DomainStoreDirs.configDir ?: requireContext().filesDir
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        withContext(Dispatchers.IO) {
+                            clearHomeEntries(
+                                configDir,
+                                prefs,
+                                AppPreferenceKeys.RECENT_FOLDERS,
+                                AppPreferenceKeys.RECENT_PLAYED_FILES
+                            )
+                        }
+                        hostBridge?.onHomeRecentsCleared()
+                        onShowMessage("Home recents cleared")
+                    }
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
