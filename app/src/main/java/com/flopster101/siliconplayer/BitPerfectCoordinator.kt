@@ -125,11 +125,7 @@ object BitPerfectCoordinator {
         val usbRates = queryUsbDeviceSampleRatesFromUsbManager(context)
         rates.addAll(usbRates)
 
-        return if (rates.isNotEmpty()) {
-            rates.sorted()
-        } else {
-            listOf(44100, 48000, 88200, 96000, 176400, 192000)
-        }
+        return rates.sorted()
     }
 
     fun isConnectedUsbAudioUac1(context: Context): Boolean {

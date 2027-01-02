@@ -834,7 +834,10 @@ object AudioOutputDetailsXmlDialog {
         val uacLastError = UacDriverCoordinator.lastErrorMessage.value
         val uacVolumeMode = UacDriverCoordinator.volumeMode.value
         val uacManualVolume = UacDriverCoordinator.manualVolume.value
-        val supportedRates = BitPerfectCoordinator.getUsbDeviceSupportedSampleRates(context)
+        val directRate = UacDriverCoordinator.getDiagnostics()?.sampleRateHz?.takeIf { it > 0 }
+        val currentRate = directRate ?: effectiveOutputRateHz
+        val reportedRates = BitPerfectCoordinator.getUsbDeviceSupportedSampleRates(context)
+        val supportedRates = if (directRate != null) (reportedRates + directRate).distinct().sorted() else reportedRates
         val uacLabel = if (BitPerfectCoordinator.isConnectedUsbAudioUac1(context)) "UAC 1.0" else "UAC 2.0"
         val showVolumeControls = isActive && driverMethod == BitPerfectDriverMethod.DirectUac
 
@@ -1054,7 +1057,7 @@ object AudioOutputDetailsXmlDialog {
         })
         val chipFlow = WrappingChipLayout(context, palette.dp(6), palette.dp(6))
         supportedRates.forEach { rate ->
-            val isCurrent = rate == effectiveOutputRateHz
+            val isCurrent = rate == currentRate
             val bg = if (isCurrent) palette.primaryContainer else palette.surfaceContainerHighest
             val fg = if (isCurrent) palette.onPrimaryContainer else palette.onSurfaceVariant
             val chip = LinearLayout(context).apply {
@@ -1087,7 +1090,15 @@ object AudioOutputDetailsXmlDialog {
             })
             chipFlow.addView(chip)
         }
-        ratesCard.addView(chipFlow)
+        if (supportedRates.isEmpty()) {
+            ratesCard.addView(TextView(context).apply {
+                text = "Sample rates unavailable"
+                TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                setTextColor(palette.onSurfaceVariant)
+            })
+        } else {
+            ratesCard.addView(chipFlow)
+        }
         section.addView(ratesCard)
 
         if (showVolumeControls) {

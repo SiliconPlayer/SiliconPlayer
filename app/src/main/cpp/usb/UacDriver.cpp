@@ -243,6 +243,8 @@ void UacDriver::close() {
         fd_ = -1;
         format_ = {};
     }
+    std::lock_guard<std::mutex> elock(errorMutex_);
+    supportedRates_.clear();
 }
 
 bool UacDriver::selectAltSetting(int sampleRateHz, int bitsPerSample, int channels, StreamFormat* outFmt) {
@@ -637,7 +639,6 @@ bool UacDriver::start(int sampleRateHz, int bitsPerSample, int channels) {
     {
         std::lock_guard<std::mutex> elock(errorMutex_);
         lastErrorDetail_.clear();
-        supportedRates_.clear();
     }
     if (!device_) {
         err(StartError::NoDevice, "start called before open");
