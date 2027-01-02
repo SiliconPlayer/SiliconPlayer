@@ -14,7 +14,7 @@ namespace silicon::vis {
 namespace {
 constexpr float kWaveCrtSoftnessPx = 0.75f;
 constexpr float kWaveCrtColumnOverlapPx = 0.5f;
-constexpr float kWaveFastSoftnessPx = 1.0f;
+constexpr float kWaveFastSoftnessPx = 0.75f;
 constexpr float kHeldTextOpacity = 0.42f;
 
 // Text slots are sized from the 8sp reference size, matching the layout
@@ -337,7 +337,12 @@ void ChannelScopeRenderer::buildGeometry() {
     const size_t segmentsPerChannel = histSize >= 2
         ? ((histSize - 2) / waveStride) + 1
         : 0;
-    waveformVertices_.reserve(channels * segmentsPerChannel * (waveRenderMode_ == 2 ? 18 : ((waveRenderMode_ == 1 && fastLinesEnabled_) ? 60 : 40)));
+    const bool feathered = waveRenderMode_ == 1 && fastLinesEnabled_;
+    const int waveVertexStride = waveRenderMode_ == 2 || feathered ? 3 : 2;
+    const int verticesPerSegment = waveRenderMode_ == 2 ? 6 : 18;
+    waveformVertices_.reserve(channels * segmentsPerChannel * verticesPerSegment * waveVertexStride);
+    std::vector<float> wavePoints;
+    if (waveRenderMode_ != 2) wavePoints.reserve((segmentsPerChannel + 1) * 2);
     gridVertices_.reserve(static_cast<size_t>(cols + rows) * 4);
     vuTrackVertices_.reserve(static_cast<size_t>(channels) * 12);
 
@@ -368,13 +373,6 @@ void ChannelScopeRenderer::buildGeometry() {
             float cellBottom = cellTop + cellH;
             float centerY = (cellTop + cellBottom) * 0.5f;
 
-            // Waveforms. Off and AA share one miter-joined ribbon per channel —
-            // a single triangle strip with shared vertices, the GL equivalent of
-            // a stroked path: no seams, no missing joins, filled corners. Off
-            // rasterizes aliased; MSAA resolves through the pipeline's
-            // multisample framebuffer; Fast carries across-distance triplets
-            // for the feathered wave-line shader. CRT uses columnar bars per
-            // decimated sample (OVGen analog-scope stroke) with hard column edges.
             const auto& hist = channelHistories_[ch];
             if (hist.size() >= 2) {
                 float stepX = cellW / static_cast<float>(hist.size() - 1);
@@ -382,7 +380,7 @@ void ChannelScopeRenderer::buildGeometry() {
                 const bool crtMode = waveRenderMode_ == 2;
                 const float halfW = lineWidthPx_ * 0.5f;
                 const float barHalf = halfW + kWaveCrtSoftnessPx;
-                const float boundMargin = crtMode ? barHalf : halfW;
+                const float boundMargin = crtMode ? barHalf : halfW + (feathered ? kWaveFastSoftnessPx : 0.0f);
                 float minY = cellTop + boundMargin;
                 float maxY = cellBottom - boundMargin;
                 if (minY > maxY) {
@@ -391,116 +389,20 @@ void ChannelScopeRenderer::buildGeometry() {
                 }
 
                 if (!crtMode) {
-                    // Round-join stroke, the GL equivalent of Agg's default:
-                    // per-segment quads with shared edge vertices, plus a screen-
-                    // aligned disc at every point where the direction turns. The
-                    // union has exactly lineWidth width everywhere regardless of
-                    // angle, so vertical runs keep uniform weight, and corners
-                    // are filled by the discs.
-                    static thread_local std::vector<float> px, py, nx, ny;
-                    px.clear(); py.clear(); nx.clear(); ny.clear();
-                    for (size_t i = 0; i < hist.size(); i += waveStride) {
-                        const float x = cellLeft + i * stepX;
-                        const float rawY = centerY - (hist[i] * maxAmp);
-                        const float y = waveformClipping_ ? std::clamp(rawY, minY, maxY) : rawY;
-                        if (!px.empty()) {
-                            const float ddx = x - px.back();
-                            const float ddy = y - py.back();
-                            if (ddx * ddx + ddy * ddy < 1e-8f) continue;
-                        }
-                        px.push_back(x);
-                        py.push_back(y);
-                    }
-                    const size_t lastIdx = hist.size() - 1;
-                    const float lastX = cellLeft + lastIdx * stepX;
-                    const float lastYRaw = centerY - (hist[lastIdx] * maxAmp);
-                    const float lastY = waveformClipping_ ? std::clamp(lastYRaw, minY, maxY) : lastYRaw;
-                    if (px.empty() || px.back() != lastX || py.back() != lastY) {
-                        px.push_back(lastX);
-                        py.push_back(lastY);
-                    }
-                    const size_t n = px.size();
-                    const bool feathered = waveRenderMode_ == 1 && fastLinesEnabled_;
-                    if (n >= 2) {
-                        for (size_t k = 0; k + 1 < n; ++k) {
-                            float dx = px[k + 1] - px[k];
-                            float dy = py[k + 1] - py[k];
-                            // Double-wide libm: float sqrt/atan2 resolve past Debian-stable glibc.
-                            const float segLen = std::sqrt(static_cast<double>(dx * dx + dy * dy));
-                            if (segLen < 1e-4f) {
-                                nx.push_back(0.0f);
-                                ny.push_back(0.0f);
-                                continue;
-                            }
-                            dx /= segLen;
-                            dy /= segLen;
-                            nx.push_back(dx);
-                            ny.push_back(dy);
-                            const float ox = -dy * halfW;
-                            const float oy = dx * halfW;
-
-                            waveformVertices_.push_back(px[k] + ox); waveformVertices_.push_back(py[k] + oy);
-                            if (feathered) waveformVertices_.push_back(halfW);
-                            waveformVertices_.push_back(px[k + 1] + ox); waveformVertices_.push_back(py[k + 1] + oy);
-                            if (feathered) waveformVertices_.push_back(halfW);
-                            waveformVertices_.push_back(px[k] - ox); waveformVertices_.push_back(py[k] - oy);
-                            if (feathered) waveformVertices_.push_back(-halfW);
-
-                            waveformVertices_.push_back(px[k + 1] + ox); waveformVertices_.push_back(py[k + 1] + oy);
-                            if (feathered) waveformVertices_.push_back(halfW);
-                            waveformVertices_.push_back(px[k + 1] - ox); waveformVertices_.push_back(py[k + 1] - oy);
-                            if (feathered) waveformVertices_.push_back(-halfW);
-                            waveformVertices_.push_back(px[k] - ox); waveformVertices_.push_back(py[k] - oy);
-                            if (feathered) waveformVertices_.push_back(-halfW);
-                        }
-
-                        // Turn-point discs: cap the joins where consecutive
-                        // segment directions differ.
-                        for (size_t k = 1; k + 1 < n; ++k) {
-                            const float d0x = nx[k - 1];
-                            const float d0y = ny[k - 1];
-                            const float d1x = nx[k];
-                            const float d1y = ny[k];
-                            if ((d0x == 0.0f && d0y == 0.0f) ||
-                                (d1x == 0.0f && d1y == 0.0f)) continue;
-                            const float dot = d0x * d1x + d0y * d1y;
-                            if (dot > 0.999f) continue;
-
-                            const float cx = px[k];
-                            const float cy = py[k];
-                            float prevX = cx - d0y * halfW;
-                            float prevY = cy + d0x * halfW;
-                            const float cross = d0x * d1y - d0y * d1x;
-                            const float sweep = static_cast<float>(
-                                std::atan2(static_cast<double>(cross), static_cast<double>(dot))
-                            );
-                            const int segments = std::max(
-                                1,
-                                static_cast<int>(std::ceil(std::abs(sweep) / (static_cast<float>(M_PI) / 10.0f)))
-                            );
-                            const float angleStep = sweep / segments;
-                            const float cosStep = std::cos(angleStep);
-                            const float sinStep = std::sin(angleStep);
-                            float radialX = -d0y * halfW;
-                            float radialY = d0x * halfW;
-                            for (int s = 1; s <= segments; ++s) {
-                                const float nextRadialX = radialX * cosStep - radialY * sinStep;
-                                const float nextRadialY = radialX * sinStep + radialY * cosStep;
-                                const float vx = cx + nextRadialX;
-                                const float vy = cy + nextRadialY;
-                                waveformVertices_.push_back(cx); waveformVertices_.push_back(cy);
-                                if (feathered) waveformVertices_.push_back(0.0f);
-                                waveformVertices_.push_back(prevX); waveformVertices_.push_back(prevY);
-                                if (feathered) waveformVertices_.push_back(halfW);
-                                waveformVertices_.push_back(vx); waveformVertices_.push_back(vy);
-                                if (feathered) waveformVertices_.push_back(halfW);
-                                prevX = vx;
-                                prevY = vy;
-                                radialX = nextRadialX;
-                                radialY = nextRadialY;
-                            }
-                        }
-                    }
+                    wavePoints.clear();
+                    auto appendPoint = [&](size_t index) {
+                        const float x = cellLeft + index * stepX;
+                        const float rawY = centerY - hist[index] * maxAmp;
+                        wavePoints.push_back(x);
+                        wavePoints.push_back(waveformClipping_ ? std::clamp(rawY, minY, maxY) : rawY);
+                    };
+                    const size_t lastIndex = hist.size() - 1;
+                    for (size_t i = 0; i < lastIndex; i += waveStride) appendPoint(i);
+                    appendPoint(lastIndex);
+                    gl::appendWaveRibbon(
+                        waveformVertices_, wavePoints.data(), wavePoints.size() / 2,
+                        halfW, feathered ? kWaveFastSoftnessPx : 0.0f
+                    );
                 } else {
                     for (size_t i = 0; i + 1 < hist.size(); i += waveStride) {
                         size_t j = std::min(i + static_cast<size_t>(waveStride), hist.size() - 1);

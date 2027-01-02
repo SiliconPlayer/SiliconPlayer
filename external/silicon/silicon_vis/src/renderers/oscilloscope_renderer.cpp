@@ -6,17 +6,22 @@
 
 namespace silicon::vis {
 
+namespace {
+constexpr float kWaveSoftnessPx = 0.75f;
+}
+
 OscilloscopeRenderer::OscilloscopeRenderer() {
     pcmLeft_.resize(512, 0.0f);
     pcmRight_.resize(512, 0.0f);
 }
 
 bool OscilloscopeRenderer::initGl() {
-    return flatRenderer_.init();
+    return flatRenderer_.init() && waveRenderer_.init();
 }
 
 void OscilloscopeRenderer::releaseGl() {
     flatRenderer_.release();
+    waveRenderer_.release();
 }
 
 void OscilloscopeRenderer::resize(int32_t widthPx, int32_t heightPx, float density) {
@@ -123,7 +128,6 @@ void OscilloscopeRenderer::buildGeometry() {
         }
     }
 
-    // 2. Waveforms as solid ribbons, the channel scope stroke idiom.
     if (stereo_) {
         float midY1 = h * 0.25f;
         float midY2 = h * 0.75f;
@@ -155,8 +159,8 @@ void OscilloscopeRenderer::buildGeometry() {
         }
     }
     const float halfW = lineWidthPx_ * 0.5f;
-    gl::appendRoundJoinRibbon(waveStripLeft_, waveLinesLeft_.data(), waveLinesLeft_.size() / 2, halfW);
-    gl::appendRoundJoinRibbon(waveStripRight_, waveLinesRight_.data(), waveLinesRight_.size() / 2, halfW);
+    gl::appendWaveRibbon(waveStripLeft_, waveLinesLeft_.data(), waveLinesLeft_.size() / 2, halfW, kWaveSoftnessPx);
+    gl::appendWaveRibbon(waveStripRight_, waveLinesRight_.data(), waveLinesRight_.size() / 2, halfW, kWaveSoftnessPx);
 }
 
 void OscilloscopeRenderer::render() {
@@ -173,25 +177,16 @@ void OscilloscopeRenderer::render() {
         );
     }
 
-    if (!waveStripLeft_.empty()) {
-        flatRenderer_.drawTriangles(
-            waveStripLeft_.data(),
-            static_cast<int>(waveStripLeft_.size() / 2),
-            waveColorArgb_,
-            static_cast<float>(widthPx_),
-            static_cast<float>(heightPx_)
+    auto drawRibbon = [&](const std::vector<float>& vertices) {
+        if (vertices.empty()) return;
+        waveRenderer_.draw(
+            vertices.data(), static_cast<int>(vertices.size() / 3),
+            waveColorArgb_, lineWidthPx_ * 0.5f, kWaveSoftnessPx,
+            static_cast<float>(widthPx_), static_cast<float>(heightPx_)
         );
-    }
-
-    if (!waveStripRight_.empty()) {
-        flatRenderer_.drawTriangles(
-            waveStripRight_.data(),
-            static_cast<int>(waveStripRight_.size() / 2),
-            waveColorArgb_,
-            static_cast<float>(widthPx_),
-            static_cast<float>(heightPx_)
-        );
-    }
+    };
+    drawRibbon(waveStripLeft_);
+    drawRibbon(waveStripRight_);
 }
 
 void OscilloscopeRenderer::renderVk(
@@ -233,10 +228,10 @@ void OscilloscopeRenderer::renderVk(
         size_t sizeBytes = verts.size() * sizeof(float);
         size_t offset = dynBuffer->allocate(verts.data(), sizeBytes);
         if (offset == static_cast<size_t>(-1)) return;
-        prims->bindFlatTriangles(cmd, width, height, withAlpha(argb));
+        prims->bindWaveLines(cmd, width, height, withAlpha(argb), lineWidthPx_ * 0.5f, kWaveSoftnessPx);
         VkDeviceSize bufOffset = static_cast<VkDeviceSize>(offset);
         table.vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &bufOffset);
-        table.vkCmdDraw(cmd, static_cast<uint32_t>(verts.size() / 2), 1, 0, 0);
+        table.vkCmdDraw(cmd, static_cast<uint32_t>(verts.size() / 3), 1, 0, 0);
     };
 
     // Grid first, waves over it: same order as the GL path.

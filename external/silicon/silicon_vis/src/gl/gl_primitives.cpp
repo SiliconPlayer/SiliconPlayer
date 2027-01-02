@@ -5,7 +5,7 @@
 namespace silicon::vis::gl {
 
 static const char* FLAT_VERTEX_SHADER = R"(
-    precision mediump float;
+    precision highp float;
     attribute vec2 aPosition;
     uniform vec2 uResolution;
     void main() {
@@ -256,11 +256,11 @@ void GlFlatColorRenderer::drawLines(
 }
 
 static const char* WAVE_LINE_VERTEX_SHADER = R"(
-    precision mediump float;
+    precision highp float;
     attribute vec2 aPosition;
     attribute float aDist;
     uniform vec2 uResolution;
-    varying float vDist;
+    varying mediump float vDist;
     void main() {
         vec2 zeroToOne = aPosition / uResolution;
         vec2 zeroToTwo = zeroToOne * 2.0;
@@ -334,88 +334,139 @@ void GlWaveLineRenderer::draw(
     glDisableVertexAttribArray(distLoc_);
 }
 
-void appendRoundJoinRibbon(std::vector<float>& outPairs, const float* positions2D, size_t pointCount, float halfWidthPx) {
-    if (!positions2D || pointCount < 2 || halfWidthPx <= 0.0f) return;
-    // Channel scope stroke idiom: per-segment quads plus a disc fan wherever
-    // the path turns, so corners keep full width. Opaque flat finish; MSAA
-    // resolves the silhouette.
-    std::vector<float> cx;
-    std::vector<float> cy;
-    cx.reserve(pointCount);
-    cy.reserve(pointCount);
-    for (size_t i = 0; i < pointCount; ++i) {
-        const float x = positions2D[i * 2];
-        const float y = positions2D[i * 2 + 1];
-        if (!cx.empty()) {
-            const float ddx = x - cx.back();
-            const float ddy = y - cy.back();
-            if (ddx * ddx + ddy * ddy < 1e-8f) continue;
+void appendWaveRibbon(
+    std::vector<float>& vertices,
+    const float* positions,
+    size_t pointCount,
+    float halfWidthPx,
+    float softnessPx
+) {
+    if (pointCount < 2 || halfWidthPx <= 0.0f) return;
+
+    struct Segment {
+        float dx, dy, length;
+    };
+    struct Offset {
+        float x, y;
+    };
+    const float extent = halfWidthPx + softnessPx;
+    auto segmentAt = [&](size_t index) {
+        const float dx = positions[2 * index + 2] - positions[2 * index];
+        const float dy = positions[2 * index + 3] - positions[2 * index + 1];
+        const float length = std::sqrt(static_cast<double>(dx * dx + dy * dy));
+        if (length < 1e-4f) return Segment{1.0f, 0.0f, length};
+        return Segment{dx / length, dy / length, length};
+    };
+    struct Edges {
+        Offset positive, negative;
+    };
+    auto edgesFor = [&](Segment segment) {
+        const Offset normal{-segment.dy * extent, segment.dx * extent};
+        return Edges{normal, {-normal.x, -normal.y}};
+    };
+    auto pointAt = [&](size_t index) {
+        return Offset{positions[index * 2], positions[index * 2 + 1]};
+    };
+    auto emit = [&](Offset position, Offset offset, float distance) {
+        vertices.push_back(position.x + offset.x);
+        vertices.push_back(position.y + offset.y);
+        if (softnessPx > 0.0f) vertices.push_back(distance);
+    };
+    constexpr Offset center{0.0f, 0.0f};
+
+    Segment incoming = segmentAt(0);
+    Edges previous = edgesFor(incoming);
+    for (size_t index = 1; index < pointCount; ++index) {
+        const Segment segment = incoming;
+        const Edges nominal = edgesFor(segment);
+        const Offset startPoint = pointAt(index - 1);
+        const Offset endPoint = pointAt(index);
+        Edges end = nominal;
+        Edges next = end;
+        if (index + 1 < pointCount) {
+            const Segment outgoing = segmentAt(index);
+            next = edgesFor(outgoing);
+            const float dot = incoming.dx * outgoing.dx + incoming.dy * outgoing.dy;
+            const float cross = incoming.dx * outgoing.dy - incoming.dy * outgoing.dx;
+            if (std::abs(cross) > 1e-5f || dot < 0.0f) {
+                const bool innerPositive = cross >= 0.0f;
+                const float inside = innerPositive ? 1.0f : -1.0f;
+                const float slide = 0.45f * std::min(incoming.length, outgoing.length);
+                // Short segments limit the inside join only.
+                const float scale = std::min(
+                    extent / std::max(0.0001f, 1.0f + dot),
+                    slide / std::max(1e-5f, std::abs(cross))
+                );
+                const Offset inner{
+                    -(incoming.dy + outgoing.dy) * scale * inside,
+                    (incoming.dx + outgoing.dx) * scale * inside
+                };
+                (innerPositive ? end.positive : end.negative) = inner;
+                (innerPositive ? next.positive : next.negative) = inner;
+
+                const Offset outerStart = innerPositive ? end.negative : end.positive;
+                const Offset outerEnd = innerPositive ? next.negative : next.positive;
+                const float sweep = std::atan2(static_cast<double>(cross), static_cast<double>(dot));
+                const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(sweep) / (static_cast<float>(M_PI) / 8.0f))));
+                const float angleStep = sweep / steps;
+                const float cosine = std::cos(static_cast<double>(angleStep));
+                const float sine = std::sin(static_cast<double>(angleStep));
+                const float outerDistance = -inside * extent;
+                Offset radial = outerStart;
+                for (int step = 1; step <= steps; ++step) {
+                    const Offset edge = step == steps ? outerEnd : Offset{
+                        radial.x * cosine - radial.y * sine,
+                        radial.x * sine + radial.y * cosine
+                    };
+                    emit(endPoint, center, 0.0f);
+                    emit(endPoint, radial, outerDistance);
+                    emit(endPoint, edge, outerDistance);
+                    radial = edge;
+                }
+            } else {
+                next = end;
+            }
+            incoming = outgoing;
         }
-        cx.push_back(x);
-        cy.push_back(y);
-    }
-    // Keep the tail sample; a dropped endpoint shortens the trace.
-    const float lastX = positions2D[(pointCount - 1) * 2];
-    const float lastY = positions2D[(pointCount - 1) * 2 + 1];
-    if (cx.empty() || cx.back() != lastX || cy.back() != lastY) {
-        cx.push_back(lastX);
-        cy.push_back(lastY);
-    }
-    const size_t n = cx.size();
-    if (n < 2) return;
-    for (size_t k = 0; k + 1 < n; ++k) {
-        float dx = cx[k + 1] - cx[k];
-        float dy = cy[k + 1] - cy[k];
-        // Double-wide libm: float sqrt/atan2 resolve past Debian-stable glibc.
-        const float len = std::sqrt(static_cast<double>(dx * dx + dy * dy));
-        if (len < 1e-4f) continue;
-        dx /= len;
-        dy /= len;
-        const float ox = -dy * halfWidthPx;
-        const float oy = dx * halfWidthPx;
-        outPairs.push_back(cx[k] + ox); outPairs.push_back(cy[k] + oy);
-        outPairs.push_back(cx[k + 1] + ox); outPairs.push_back(cy[k + 1] + oy);
-        outPairs.push_back(cx[k] - ox); outPairs.push_back(cy[k] - oy);
-        outPairs.push_back(cx[k + 1] + ox); outPairs.push_back(cy[k + 1] + oy);
-        outPairs.push_back(cx[k + 1] - ox); outPairs.push_back(cy[k + 1] - oy);
-        outPairs.push_back(cx[k] - ox); outPairs.push_back(cy[k] - oy);
-    }
-    const int segments = 10;
-    for (size_t k = 1; k + 1 < n; ++k) {
-        float d0x = cx[k] - cx[k - 1];
-        float d0y = cy[k] - cy[k - 1];
-        float d1x = cx[k + 1] - cx[k];
-        float d1y = cy[k + 1] - cy[k];
-        const float l0 = std::sqrt(static_cast<double>(d0x * d0x + d0y * d0y));
-        const float l1 = std::sqrt(static_cast<double>(d1x * d1x + d1y * d1y));
-        if (l0 < 1e-4f || l1 < 1e-4f) continue;
-        d0x /= l0;
-        d0y /= l0;
-        d1x /= l1;
-        d1y /= l1;
-        const float dot = d0x * d1x + d0y * d1y;
-        if (dot > 0.999f) continue;
-        const float px = cx[k];
-        const float py = cy[k];
-        float prevX = px - d0y * halfWidthPx;
-        float prevY = py + d0x * halfWidthPx;
-        const float endX = px - d1y * halfWidthPx;
-        const float endY = py + d1x * halfWidthPx;
-        const float angle0 = std::atan2(static_cast<double>(prevY - py), static_cast<double>(prevX - px));
-        const float angle1 = std::atan2(static_cast<double>(endY - py), static_cast<double>(endX - px));
-        float sweep = angle1 - angle0;
-        if (sweep > static_cast<float>(M_PI)) sweep -= 2.0f * static_cast<float>(M_PI);
-        if (sweep < -static_cast<float>(M_PI)) sweep += 2.0f * static_cast<float>(M_PI);
-        for (int s = 1; s <= segments; ++s) {
-            const float a = angle0 + sweep * (static_cast<float>(s) / segments);
-            const float vx = px + std::cos(a) * halfWidthPx;
-            const float vy = py + std::sin(a) * halfWidthPx;
-            outPairs.push_back(px); outPairs.push_back(py);
-            outPairs.push_back(prevX); outPairs.push_back(prevY);
-            outPairs.push_back(vx); outPairs.push_back(vy);
-            prevX = vx;
-            prevY = vy;
-        }
+        auto emitHalf = [&](Offset start, Offset finish, Offset normal, float distance) {
+            auto emitQuad = [&](Offset from, Offset fromOffset, Offset to, Offset toOffset) {
+                emit(from, center, 0.0f);
+                emit(from, fromOffset, distance);
+                emit(to, toOffset, distance);
+                emit(from, center, 0.0f);
+                emit(to, toOffset, distance);
+                emit(to, center, 0.0f);
+            };
+            auto recoveryLength = [&](Offset offset) {
+                const float projectedWidth = (offset.x * normal.x + offset.y * normal.y) / extent;
+                if (projectedWidth >= extent - 0.01f) return 0.0f;
+                const float along = offset.x * segment.dx + offset.y * segment.dy;
+                return std::max(2.0f * extent, std::abs(along) + extent);
+            };
+            const float startRecovery = recoveryLength(start);
+            const float endRecovery = recoveryLength(finish);
+            if (startRecovery + endRecovery >= segment.length) {
+                emitQuad(startPoint, start, endPoint, finish);
+                return;
+            }
+
+            Offset coreStart = startPoint;
+            if (startRecovery > 0.0f) {
+                coreStart = {startPoint.x + segment.dx * startRecovery, startPoint.y + segment.dy * startRecovery};
+                emitQuad(startPoint, start, coreStart, normal);
+                start = normal;
+            }
+            Offset coreEnd = endPoint;
+            if (endRecovery > 0.0f) {
+                coreEnd = {endPoint.x - segment.dx * endRecovery, endPoint.y - segment.dy * endRecovery};
+                emitQuad(coreEnd, normal, endPoint, finish);
+                finish = normal;
+            }
+            emitQuad(coreStart, start, coreEnd, finish);
+        };
+        emitHalf(previous.positive, end.positive, nominal.positive, extent);
+        emitHalf(previous.negative, end.negative, nominal.negative, -extent);
+        previous = next;
     }
 }
 

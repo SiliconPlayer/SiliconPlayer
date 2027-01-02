@@ -24,6 +24,7 @@ public:
     void setAlpha(float alpha) override {
         alpha_ = alpha;
         flatRenderer_.setAlpha(alpha);
+        waveRenderer_.setAlpha(alpha);
     }
 
     void renderVk(
@@ -73,6 +74,7 @@ private:
     float alpha_ = 1.0f;
 
     gl::GlFlatColorRenderer flatRenderer_;
+    gl::GlWaveLineRenderer waveRenderer_;
     std::vector<float> gridLines_;
     std::vector<float> waveLinesLeft_;
     std::vector<float> waveLinesRight_;
