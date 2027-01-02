@@ -28,13 +28,22 @@ import com.flopster101.siliconplayer.library.LibraryScanRoot
 import com.flopster101.siliconplayer.library.LibrarySourceStatus
 import com.flopster101.siliconplayer.library.SCANNER_CONVENTIONAL_EXTENSIONS
 import com.flopster101.siliconplayer.platform.CorePreferences
+import com.flopster101.siliconplayer.BitPerfectCoordinator
+import com.flopster101.siliconplayer.BitPerfectDriverMethod
+import com.flopster101.siliconplayer.BitPerfectSupportStatus
+import com.flopster101.siliconplayer.NativeBridge
+import com.flopster101.siliconplayer.ui.xml.dialogs.showSteppedIntSliderDialog
+import com.flopster101.siliconplayer.usb.DirectUacVolumeMode
+import com.flopster101.siliconplayer.usb.UacDriverCoordinator
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal object SettingsRoutesBuilder {
 
     interface HostCallbacks {
         fun onNavigate(route: SettingsRoute)
         fun onThemeChanged()
+        fun onUsbAudioRoutingChanged(enabled: Boolean, method: BitPerfectDriverMethod)
         fun onOpenAudioEffects()
         fun onClearSavedAudioParameters()
         fun onClearCacheRequested(streamingOnly: Boolean)
@@ -186,6 +195,7 @@ internal object SettingsRoutesBuilder {
     )
 
     fun buildGeneralAudio(
+        context: Context,
         prefs: CorePreferences,
         callbacks: HostCallbacks
     ): List<SettingsRowItem> {
@@ -431,7 +441,98 @@ internal object SettingsRoutesBuilder {
             }
         )
 
-        return rows
+        return rows + buildUsbAudioRows(context, prefs, callbacks)
+    }
+
+    private fun buildUsbAudioRows(
+        context: Context,
+        prefs: CorePreferences,
+        callbacks: HostCallbacks
+    ): List<SettingsRowItem> = buildList {
+        val method = BitPerfectDriverMethod.fromStorage(
+            prefs.getString(AppPreferenceKeys.BIT_PERFECT_DRIVER_METHOD, null)
+        )
+        val enabled = prefs.getBoolean(AppPreferenceKeys.BIT_PERFECT_USB_AUDIO, false)
+        val description = when (BitPerfectCoordinator.checkBitPerfectSupport(context, method)) {
+            BitPerfectSupportStatus.Supported -> "Bypass the Android mixer for bit-perfect output."
+            BitPerfectSupportStatus.UnsupportedAudioHal -> "This audio HAL does not support platform bit-perfect routing."
+            BitPerfectSupportStatus.UnsupportedApiLevel -> "Platform bit-perfect routing requires Android 14 or higher."
+            BitPerfectSupportStatus.NoUsbDeviceConnected -> "No compatible USB audio device connected."
+        }
+        add(SettingsRowItem.SectionHeader("sec_usb_audio", "USB audio"))
+        add(SettingsRowItem.Switch(
+            id = "bit_perfect_usb_audio",
+            title = "Bit-perfect USB audio",
+            description = description,
+            checked = enabled,
+            badgeText = method.displayName,
+            errorText = UacDriverCoordinator.lastErrorMessage.value.takeIf { method == BitPerfectDriverMethod.DirectUac },
+            onCheckedChange = { callbacks.onUsbAudioRoutingChanged(it, method) }
+        ))
+        add(SettingsRowItem.Navigation(
+            id = "bit_perfect_driver",
+            title = "Bit-perfect driver mode",
+            description = "Choose between the Android audio HAL and the direct UAC driver.",
+            valueText = method.displayName,
+            showChevron = false,
+            onClick = {
+                callbacks.onShowSingleChoice(
+                    title = "Bit-perfect driver mode",
+                    options = BitPerfectDriverMethod.entries.map { it.storageValue to it.displayName },
+                    selectedKey = method.storageValue
+                ) { callbacks.onUsbAudioRoutingChanged(enabled, BitPerfectDriverMethod.fromStorage(it)) }
+            }
+        ))
+        if (method != BitPerfectDriverMethod.DirectUac) return@buildList
+
+        add(SettingsRowItem.Switch(
+            id = "uac_settle_pilot_tone",
+            title = "USB DAC settle pilot tone",
+            description = "Emit a near-silent tone for about 60 ms on fresh USB starts to help the DAC lock channel sync.",
+            checked = prefs.getBoolean(AppPreferenceKeys.UAC_SETTLE_PILOT_TONE, false),
+            onCheckedChange = {
+                prefs.edit().putBoolean(AppPreferenceKeys.UAC_SETTLE_PILOT_TONE, it).apply()
+                NativeBridge.setUacSettlePilotTone(it)
+                callbacks.onRefresh()
+            }
+        ))
+        val volumeMode = DirectUacVolumeMode.fromStorage(prefs.getString(AppPreferenceKeys.DIRECT_UAC_VOLUME_MODE, null))
+        add(SettingsRowItem.Navigation(
+            id = "uac_volume_scaling",
+            title = "Direct UAC volume scaling",
+            description = "Choose how output volume sent to the USB DAC is scaled.",
+            valueText = volumeMode.displayName,
+            showChevron = false,
+            onClick = {
+                callbacks.onShowSingleChoice(
+                    title = "Direct UAC volume scaling",
+                    options = DirectUacVolumeMode.entries.map { it.storageValue to it.displayName },
+                    selectedKey = volumeMode.storageValue
+                ) {
+                    UacDriverCoordinator.setVolumeMode(context, DirectUacVolumeMode.fromStorage(it))
+                    callbacks.onRefresh()
+                }
+            }
+        ))
+        if (volumeMode == DirectUacVolumeMode.Manual) {
+            val percent = (prefs.getFloat(
+                AppPreferenceKeys.DIRECT_UAC_MANUAL_VOLUME,
+                AppDefaults.OutputPipeline.directUacManualVolume
+            ) * 100f).roundToInt().coerceIn(0, 100)
+            add(SettingsRowItem.Navigation(
+                id = "uac_manual_volume",
+                title = "Manual volume level",
+                description = "Set the output volume level sent to the USB DAC.",
+                valueText = "$percent%",
+                showChevron = false,
+                onClick = {
+                    showSteppedIntSliderDialog(context, "Manual volume level", 0..100, 1, percent, { "$it%" }) {
+                        UacDriverCoordinator.setManualVolume(context, it / 100f)
+                        callbacks.onRefresh()
+                    }
+                }
+            ))
+        }
     }
 
     data class LibraryState(

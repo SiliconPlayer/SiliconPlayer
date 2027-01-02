@@ -45,6 +45,9 @@ import com.flopster101.siliconplayer.ui.xml.common.SiliconTypeface
 import com.flopster101.siliconplayer.AboutCatalog
 import com.flopster101.siliconplayer.AboutEntity
 import com.flopster101.siliconplayer.AppPreferenceKeys
+import com.flopster101.siliconplayer.BitPerfectCoordinator
+import com.flopster101.siliconplayer.BitPerfectDriverMethod
+import com.flopster101.siliconplayer.usb.UacDriverCoordinator
 import com.flopster101.siliconplayer.DomainStoreDirs
 import com.flopster101.siliconplayer.clearHomeEntries
 import com.flopster101.siliconplayer.DecoderNames
@@ -518,6 +521,41 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
         override fun onThemeChanged() {
             activity?.recreate()
+        }
+
+        override fun onUsbAudioRoutingChanged(enabled: Boolean, method: BitPerfectDriverMethod) {
+            val context = requireContext()
+            val useDirectUac = enabled && method == BitPerfectDriverMethod.DirectUac
+            viewLifecycleOwner.lifecycleScope.launch {
+                val device = if (useDirectUac) UacDriverCoordinator.findUsbAudioDevice(context) else null
+                if (device != null && !UacDriverCoordinator.requestPermission(context, device)) {
+                    onRefresh()
+                    onShowMessage("USB permission not granted")
+                    return@launch
+                }
+
+                val releasedDirectUac = !useDirectUac && UacDriverCoordinator.isOpen.value
+                withContext(Dispatchers.IO) {
+                    if (releasedDirectUac) UacDriverCoordinator.close()
+                    if (useDirectUac) BitPerfectCoordinator.clearBitPerfectMixer(context)
+                    prefs.edit()
+                        .putBoolean(AppPreferenceKeys.BIT_PERFECT_USB_AUDIO, enabled)
+                        .putString(AppPreferenceKeys.BIT_PERFECT_DRIVER_METHOD, method.storageValue)
+                        .apply()
+                }
+                onPlaybackServiceSettingsChanged()
+                onRefresh()
+                if (releasedDirectUac && !enabled) {
+                    showFloatingConfirmDialog(
+                        context = context,
+                        title = "Device reconnect notice",
+                        message = "You may need to reconnect the USB DAC to restore Android's standard audio routing.",
+                        confirmText = "Got it",
+                        dismissText = null,
+                        onConfirm = {}
+                    )
+                }
+            }
         }
 
         override fun onOpenAudioEffects() {
@@ -2136,7 +2174,7 @@ class SettingsHostXmlFragment : XmlAnimationScaleFragment() {
 
     private fun buildRowsFor(entry: RouteEntry): List<SettingsRowItem> = when (entry.route) {
         SettingsRoute.Root -> SettingsRoutesBuilder.buildRoot(routeCallbacks)
-        SettingsRoute.GeneralAudio -> SettingsRoutesBuilder.buildGeneralAudio(prefs, routeCallbacks)
+        SettingsRoute.GeneralAudio -> SettingsRoutesBuilder.buildGeneralAudio(requireContext(), prefs, routeCallbacks)
         SettingsRoute.AudioPlugins -> PluginSettingsXmlBuilder.buildAudioPluginsList(
             prefs = prefs,
             editMode = pluginPriorityEditMode,
