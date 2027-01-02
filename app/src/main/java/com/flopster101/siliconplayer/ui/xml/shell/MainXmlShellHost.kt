@@ -30,6 +30,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
@@ -443,6 +444,8 @@ class MainXmlShellHost(
     @Volatile
     private var artworkGeneration: Int = 0
     private var lastPublishedMiniState: MiniPlayerViewController.UiState? = null
+    private val playerSlideToken = PlayerAnimations.Token()
+    private var playerSlideInProgress = false
     private val miniOverlayAnimToken = PlayerAnimations.Token()
     private var miniOverlayTargetVisible = false
     private var lastPublishedPlayerState: PlayerViewController.UiState? = null
@@ -852,7 +855,10 @@ class MainXmlShellHost(
 
     private fun reinflateExpandedPlayer() {
         val container = binding.expandedPlayerOverlayContainer
-        container.animate().cancel()
+        playerSlideToken.invalidate()
+        container.animate().setUpdateListener(null).cancel()
+        playerSlideInProgress = false
+        collapseDragInProgress = false
         container.removeAllViews()
         val newBinding = ViewPlayerScreenBinding.inflate(
             activity.layoutInflater,
@@ -876,6 +882,8 @@ class MainXmlShellHost(
         lastPublishedPlayerState = null
         container.translationY = 0f
         container.isVisible = isPlayerExpanded
+        updateMainContentVisibility()
+        syncMiniOverlayVisibility(animated = false)
         pushPlaybackUiState(lastKnownPlaying)
     }
 
@@ -1304,6 +1312,8 @@ class MainXmlShellHost(
     }
 
     fun onDestroy() {
+        playerSlideToken.invalidate()
+        binding.expandedPlayerOverlayContainer.animate().setUpdateListener(null).cancel()
         remoteOpenJob?.cancel()
         trackLoadJob?.cancel()
         togglePlayPauseJob?.cancel()
@@ -1369,7 +1379,9 @@ class MainXmlShellHost(
 
     private fun setMiniOverlayVisible(visible: Boolean, animated: Boolean) {
         val container = binding.miniPlayerOverlayContainer
-        if (miniOverlayTargetVisible == visible && container.isVisible == visible) return
+        if (miniOverlayTargetVisible == visible && (animated ||
+                container.isVisible == visible && container.alpha == 1f && container.translationY == 0f)
+        ) return
         miniOverlayTargetVisible = visible
         val token = miniOverlayAnimToken.next()
         container.animate().cancel()
@@ -1430,7 +1442,27 @@ class MainXmlShellHost(
 
     fun renderMiniPlayer(state: MiniPlayerViewController.UiState) {
         miniPlayerController.render(state)
-        setMiniOverlayVisible(state.visible && !isPlayerExpanded, animated = true)
+        syncMiniOverlayVisibility(animated = true)
+    }
+
+    private fun syncMiniOverlayVisibility(animated: Boolean) {
+        val handingOff = playerSlideInProgress || collapseDragInProgress
+        val visible = isPlayerSurfaceVisible && (!isPlayerExpanded || handingOff)
+        val mini = binding.miniPlayerOverlayContainer
+        if (!handingOff || miniOverlayTargetVisible != visible || mini.isVisible != visible) {
+            setMiniOverlayVisible(visible, animated = animated && !handingOff)
+        }
+        updateChildBottomInsets()
+    }
+
+    private fun updateMiniPlayerHandoff(playerOffset: Float, slideDistance: Float) {
+        val mini = binding.miniPlayerOverlayContainer
+        if (!mini.isVisible) return
+        val density = activity.resources.displayMetrics.density
+        val revealDistance = (mini.height.takeIf { it > 0 }?.toFloat() ?: 128f * density) + 24f * density
+        val visibleFraction = (1f - (slideDistance - playerOffset) / revealDistance).coerceIn(0f, 1f)
+        mini.alpha = visibleFraction
+        mini.translationY = 16f * density * (1f - visibleFraction)
     }
 
     fun renderExpandedPlayer(state: PlayerViewController.UiState) {
@@ -1441,66 +1473,69 @@ class MainXmlShellHost(
         if (!expanded && isVisualizationFullscreen) {
             setVisualizationFullscreen(false)
         }
+        val container = binding.expandedPlayerOverlayContainer
+        val token = playerSlideToken.next()
+        container.animate().setUpdateListener(null).cancel()
+        val animateSlide = animated && XmlAnimationScale.get(activity) != 0f &&
+            (expanded || container.isVisible)
+        playerSlideInProgress = animateSlide
+        isPlayerExpanded = expanded
         if (expanded) {
             playerController.resetTransientState()
-        }
-        isPlayerExpanded = expanded
-        if (!expanded) {
+        } else {
             miniExpandPreviewActive = false
         }
         syncChannelScopeCapture()
         if (expanded) {
             if (hasTrackLoaded) syncLivePlaybackUi() else pushPlaybackUiState(false)
         }
-        val container = binding.expandedPlayerOverlayContainer
-        val content = binding.mainContentContainer
         updateKeepScreenOnFlag()
-        container.animate().cancel()
-        if (!animated || XmlAnimationScale.get(activity) == 0f) {
+
+        fun finishSlide() {
+            playerSlideInProgress = false
             container.isVisible = expanded
             container.translationY = 0f
             updateMainContentVisibility()
-            setMiniOverlayVisible(!expanded && isPlayerSurfaceVisible, animated = false)
+            syncMiniOverlayVisibility(animated = false)
             if (!expanded && (pendingHomeRefresh || pendingLibraryRefresh)) {
                 schedulePlaybackListRefresh(320L)
             }
+        }
+        if (!animateSlide) {
+            finishSlide()
             return
         }
 
+        updateMainContentVisibility()
+        setMiniOverlayVisible(isPlayerSurfaceVisible, animated = false)
         val slideDistance = binding.mainShellRoot.height.takeIf { it > 0 }?.toFloat()
             ?: activity.resources.displayMetrics.heightPixels.toFloat()
-        content.visibility = android.view.View.VISIBLE
-        if (expanded) {
-            if (!container.isVisible) container.translationY = slideDistance
-            container.isVisible = true
-            container.animate()
-                .translationY(0f)
-                .setDuration(PLAYER_EXPAND_DURATION_MS)
-                .setInterpolator(FastOutSlowInInterpolator())
-                .withEndAction { updateMainContentVisibility() }
-                .start()
-            setMiniOverlayVisible(false, animated = false)
-        } else {
-            container.animate()
-                .translationY(slideDistance)
-                .setDuration(PLAYER_COLLAPSE_DURATION_MS)
-                .setInterpolator(FastOutSlowInInterpolator())
-                .withEndAction {
-                    if (!isPlayerExpanded) {
-                        container.isVisible = false
-                        container.translationY = 0f
-                        setMiniOverlayVisible(isPlayerSurfaceVisible, animated = true)
-                        if (pendingHomeRefresh || pendingLibraryRefresh) {
-                            schedulePlaybackListRefresh(320L)
+        val needsFirstLayout = expanded && !container.isVisible
+        if (needsFirstLayout) container.translationY = slideDistance
+        container.isVisible = true
+        updateMiniPlayerHandoff(container.translationY, slideDistance)
+        val startSlide = {
+            if (playerSlideToken.matches(token)) {
+                container.animate()
+                    .setUpdateListener { updateMiniPlayerHandoff(container.translationY, slideDistance) }
+                    .translationY(if (expanded) 0f else slideDistance)
+                    .setDuration(if (expanded) PLAYER_EXPAND_DURATION_MS else PLAYER_COLLAPSE_DURATION_MS)
+                    .setInterpolator(FastOutSlowInInterpolator())
+                    .withEndAction {
+                        if (playerSlideToken.matches(token)) {
+                            container.animate().setUpdateListener(null)
+                            finishSlide()
                         }
                     }
-                }.start()
+                    .start()
+            }
         }
+        if (needsFirstLayout) container.doOnPreDraw { startSlide() } else startSlide()
     }
 
     private fun updateMainContentVisibility() {
         binding.mainContentContainer.visibility = if (
-            shouldDrawXmlPlayerBackground(isPlayerExpanded, collapseDragInProgress)
+            shouldDrawXmlPlayerBackground(isPlayerExpanded, collapseDragInProgress || playerSlideInProgress)
         ) {
             android.view.View.VISIBLE
         } else {
@@ -4651,7 +4686,7 @@ class MainXmlShellHost(
             lastPublishedMiniState = miniState
             renderMiniPlayer(miniState)
         } else if (isPlayerSurfaceVisible) {
-            setMiniOverlayVisible(!isPlayerExpanded, animated = !isPlayerExpanded)
+            syncMiniOverlayVisibility(animated = !isPlayerExpanded)
         }
         updateKeepScreenOnFlag()
         val swipePrevKey = swipeAdjacentFileKey(-1)
@@ -4744,7 +4779,7 @@ class MainXmlShellHost(
     }
 
     private fun updateChildBottomInsets() {
-        val miniHeight = if (binding.miniPlayerOverlayContainer.isVisible) {
+        val miniHeight = if (isPlayerSurfaceVisible || binding.miniPlayerOverlayContainer.isVisible) {
             (84 * activity.resources.displayMetrics.density).toInt()
         } else {
             0
@@ -5022,7 +5057,7 @@ class MainXmlShellHost(
         }
         clearTrackState()
         pushPlaybackUiState(false)
-        setMiniOverlayVisible(isPlayerSurfaceVisible && !isPlayerExpanded, animated = true)
+        syncMiniOverlayVisibility(animated = true)
         clearResumeCheckpoint()
         clearManualSmbSessionCredentialCache()
         lastServiceSyncSignature = null
@@ -5501,6 +5536,14 @@ class MainXmlShellHost(
         override fun onCollapseDragProgressChanged(inProgress: Boolean) {
             collapseDragInProgress = inProgress
             updateMainContentVisibility()
+            if (inProgress) {
+                setMiniOverlayVisible(isPlayerSurfaceVisible, animated = false)
+            } else {
+                syncMiniOverlayVisibility(animated = false)
+            }
+        }
+        override fun onCollapseDragOffsetChanged(offset: Float, height: Float) {
+            updateMiniPlayerHandoff(offset, height)
         }
         override fun onOutputRouteClick() = showAudioOutputDetailsDialog()
         override fun onOpenPlaylist() = showActivePlaylistSelector()
@@ -5602,8 +5645,8 @@ class MainXmlShellHost(
     }
 
     companion object {
-        private const val PLAYER_EXPAND_DURATION_MS = 360L
-        private const val PLAYER_COLLAPSE_DURATION_MS = 320L
+        private const val PLAYER_EXPAND_DURATION_MS = 420L
+        private const val PLAYER_COLLAPSE_DURATION_MS = 380L
         private const val CHANNEL_SCOPE_ACTIVE_OPTION = "visualization.channel_scope_active"
         private val channelScopeExecutor = Executors.newSingleThreadExecutor()
         private var appliedChannelScopeCore: String? = null

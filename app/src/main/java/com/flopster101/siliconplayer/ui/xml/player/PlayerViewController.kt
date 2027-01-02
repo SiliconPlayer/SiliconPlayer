@@ -48,6 +48,7 @@ class PlayerViewController(
         fun onCollapse()
         fun onCollapseFromSwipe()
         fun onCollapseDragProgressChanged(inProgress: Boolean)
+        fun onCollapseDragOffsetChanged(offset: Float, height: Float)
         fun onOutputRouteClick()
         fun onOpenPlaylist()
         fun onToggleFavorite()
@@ -616,7 +617,7 @@ class PlayerViewController(
 
     fun resetTransientState() {
         TransitionManager.endTransitions(binding.playerBodyContent)
-        binding.playerRoot.animate().cancel()
+        binding.playerRoot.animate().setUpdateListener(null).cancel()
         binding.playerRoot.translationY = 0f
         draggingDown = false
         dragTranslation = 0f
@@ -1557,13 +1558,14 @@ class PlayerViewController(
                     }
                     if (!draggingDown && dy > slop) {
                         collapseDragAnimToken.invalidate()
-                        v.animate().cancel()
+                        v.animate().setUpdateListener(null).cancel()
                         draggingDown = true
                         setCollapseDragInProgress(true)
                     }
                     if (draggingDown) {
                         dragTranslation = dy.coerceAtLeast(0f)
                         v.translationY = dragTranslation
+                        callbacks.onCollapseDragOffsetChanged(dragTranslation, v.height.toFloat())
                     }
                     true
                 }
@@ -1619,33 +1621,30 @@ class PlayerViewController(
                     if (draggingDown) {
                         val token = collapseDragAnimToken.next()
                         val rootHeight = v.height.coerceAtLeast(1)
-                        if (dragTranslation >= decisionThreshold) {
+                        val commit = event.actionMasked == MotionEvent.ACTION_UP && dragTranslation >= decisionThreshold
+                        val duration = if (commit) {
                             val remaining = (rootHeight - dragTranslation).coerceAtLeast(0f)
-                            val duration = (130f + 190f * (remaining / rootHeight)).toLong()
-                            v.animate()
-                                .translationY(rootHeight.toFloat())
-                                .setDuration(duration)
-                                .withEndAction {
-                                    callbacks.onCollapseFromSwipe()
-                                    v.translationY = 0f
-                                    if (collapseDragAnimToken.matches(token)) {
-                                        setCollapseDragInProgress(false)
-                                    }
-                                }
-                                .start()
+                            (130f + 190f * (remaining / rootHeight)).toLong()
                         } else {
-                            val duration = (190f + 170f * (dragTranslation / decisionThreshold)
-                                .coerceIn(0f, 1f)).toLong()
-                            v.animate()
-                                .translationY(0f)
-                                .setDuration(duration)
-                                .withEndAction {
-                                    if (collapseDragAnimToken.matches(token)) {
-                                        setCollapseDragInProgress(false)
-                                    }
-                                }
-                                .start()
+                            (190f + 170f * (dragTranslation / decisionThreshold).coerceIn(0f, 1f)).toLong()
                         }
+                        v.animate()
+                            .setUpdateListener {
+                                callbacks.onCollapseDragOffsetChanged(v.translationY, rootHeight.toFloat())
+                            }
+                            .translationY(if (commit) rootHeight.toFloat() else 0f)
+                            .setDuration(duration)
+                            .withEndAction {
+                                if (collapseDragAnimToken.matches(token)) {
+                                    v.animate().setUpdateListener(null)
+                                    if (commit) {
+                                        callbacks.onCollapseFromSwipe()
+                                        v.translationY = 0f
+                                    }
+                                    setCollapseDragInProgress(false)
+                                }
+                            }
+                            .start()
                     }
                     draggingDown = false
                     dragTranslation = 0f

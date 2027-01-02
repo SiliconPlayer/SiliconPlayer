@@ -58,7 +58,6 @@ class MiniPlayerViewController(
     private var previewProgress = 0f
     private var previewSettling = false
     private var previewAnimator: android.animation.ValueAnimator? = null
-    private var suppressNextClick = false
     private val density = binding.root.resources.displayMetrics.density
     private val expandThresholdPx = 112f * density
     private val expandPreviewDistancePx =
@@ -385,7 +384,6 @@ class MiniPlayerViewController(
                         if (verticalDrag) {
                             val upward = (downY - event.rawY).coerceAtLeast(0f)
                             if (upward > 0f || previewProgress > 0f) {
-                                suppressNextClick = true
                                 applyPreviewProgress(
                                     (upward / expandPreviewDistancePx).coerceIn(0f, 1f)
                                 )
@@ -411,7 +409,7 @@ class MiniPlayerViewController(
                             animatePreviewTo(releaseProgress, 1f, duration) {
                                 previewSettling = false
                                 previewProgress = 0f
-                                resetPreviewVisuals()
+                                resetPreviewVisuals(clearProgress = false)
                                 callbacks.onExpandPreviewCommit()
                             }
                         } else {
@@ -427,15 +425,11 @@ class MiniPlayerViewController(
                         return@setOnTouchListener true
                     }
                     if (!dragged) {
-                        if (suppressNextClick) {
-                            suppressNextClick = false
-                        } else {
-                            v.translationX = 0f
-                            v.translationY = 0f
-                            binding.miniBackdropScrim.translationX = 0f
-                            binding.miniBackdropScrim.translationY = 0f
-                            v.performClick()
-                        }
+                        v.translationX = 0f
+                        v.translationY = 0f
+                        binding.miniBackdropScrim.translationX = 0f
+                        binding.miniBackdropScrim.translationY = 0f
+                        if (event.actionMasked == MotionEvent.ACTION_UP) v.performClick()
                     } else {
                         v.animate().translationX(0f).translationY(0f).setDuration(160L).start()
                         binding.miniBackdropScrim.animate().translationX(0f).translationY(0f).setDuration(160L).start()
